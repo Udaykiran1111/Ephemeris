@@ -14,13 +14,20 @@ O(n^2) and not something to run naively against the full catalog. This
 implementation deliberately checks conjunctions only among a bounded,
 already-cataloged subset (active payloads + stations), which is both a
 performance necessity and an honest scope limitation worth stating.
+
+Results are "TLE-based screening, not operational": sampled 5-minute steps,
+no covariance, no probability of collision. Same-assembly pairs (station
+modules, docked vehicles) are excluded and counted (backend.alerting.assemblies).
+Severity is stored at write time (backend.alerting.severity).
 """
 
 from datetime import datetime, timezone, timedelta
 import json
 import asyncpg
 
-from backend.elements import ElementSetError, satrec_from_record
+from backend.alerting.assemblies import STATION_CORE_NORADS, same_assembly_reason
+from backend.alerting.severity import SCREENING_LABEL, classify
+from backend.elements import ElementSetError, international_designator, satrec_from_record
 from backend.propagation import _propagate_satrec
 
 CONJUNCTION_DISTANCE_KM_THRESHOLD = 5.0     # closest-approach distance considered risky
@@ -28,10 +35,29 @@ CONJUNCTION_LOOKAHEAD_HOURS = 24
 CONJUNCTION_STEP_MINUTES = 5
 CO_ORBITAL_MANEUVER_WINDOW_DAYS = 7          # a maneuver within this many days of a close approach
 
+# Outcome counters of the most recent check_conjunctions() call (logs/tests).
+last_run_stats: dict[str, int] = {}
+
+
+def watchlist_query() -> tuple[str, list]:
+    """Station modules by NORAD id + the 50 most recently seen non-decayed payloads.
+
+    Replaces name matching: ILIKE '%ISS%' also matched 'ISS DEB' and 'ISS OBJECT ...'.
+    """
+    sql = (
+        "(SELECT id FROM entities WHERE norad_id = ANY($1::int[])) "
+        "UNION "
+        "(SELECT id FROM entities WHERE object_type = 'payload' AND decay_date IS NULL "
+        "ORDER BY last_seen DESC LIMIT 50)"
+    )
+    return sql, [sorted(STATION_CORE_NORADS)]
+
 
 async def _latest_tle(conn: asyncpg.Connection, entity_id: int) -> dict | None:
     row = await conn.fetchrow(
-        "SELECT line1, line2, element_format, omm FROM tle_history_usable WHERE entity_id = $1 ORDER BY epoch DESC LIMIT 1",
+        "SELECT t.line1, t.line2, t.element_format, t.omm, t.epoch, e.norad_id "
+        "FROM tle_history_usable t JOIN entities e ON e.id = t.entity_id "
+        "WHERE t.entity_id = $1 ORDER BY t.epoch DESC LIMIT 1",
         entity_id,
     )
     return dict(row) if row else None
@@ -51,6 +77,9 @@ def _closest_approach(rec_a: dict, rec_b: dict, hours: int, step_minutes: int) -
 
     min_distance = None
     min_time = None
+    min_rel_speed = None
+    separations: list[float] = []
+    rel_speeds: list[float] = []
 
     for i in range(steps):
         t = now + timedelta(minutes=i * step_minutes)
@@ -62,14 +91,20 @@ def _closest_approach(rec_a: dict, rec_b: dict, hours: int, step_minutes: int) -
         ax, ay, az = pos_a["position_km"]
         bx, by, bz = pos_b["position_km"]
         distance = ((ax - bx) ** 2 + (ay - by) ** 2 + (az - bz) ** 2) ** 0.5
+        va, vb = pos_a["velocity_km_s"], pos_b["velocity_km_s"]
+        rel_speed = sum((p - q) ** 2 for p, q in zip(va, vb)) ** 0.5
+        separations.append(distance)
+        rel_speeds.append(rel_speed)
 
         if min_distance is None or distance < min_distance:
             min_distance = distance
             min_time = t
+            min_rel_speed = rel_speed
 
     if min_distance is None:
         return None
-    return {"distance_km": min_distance, "time": min_time}
+    return {"distance_km": min_distance, "time": min_time, "rel_speed_kms": min_rel_speed,
+            "separations_km": separations, "rel_speeds_kms": rel_speeds}
 
 
 async def check_conjunctions(conn: asyncpg.Connection, entity_ids: list[int]) -> int:
@@ -78,7 +113,10 @@ async def check_conjunctions(conn: asyncpg.Connection, entity_ids: list[int]) ->
     bounded watchlist -- stations + a curated set of payloads -- not the
     full catalog) for close approaches in the next CONJUNCTION_LOOKAHEAD_HOURS.
     """
+    global last_run_stats
     alerts_written = 0
+    stats = {"pairs": 0, "below_threshold": 0, "excluded_same_assembly": 0, "suppressed_duplicate": 0}
+    last_run_stats = stats
     tles = {}
     for eid in entity_ids:
         tle = await _latest_tle(conn, eid)
@@ -89,12 +127,32 @@ async def check_conjunctions(conn: asyncpg.Connection, entity_ids: list[int]) ->
     for i in range(len(ids)):
         for j in range(i + 1, len(ids)):
             entity_a, entity_b = ids[i], ids[j]
+            stats["pairs"] += 1
+            rec_a, rec_b = tles[entity_a], tles[entity_b]
             approach = _closest_approach(
-                tles[entity_a], tles[entity_b],
+                rec_a, rec_b,
                 CONJUNCTION_LOOKAHEAD_HOURS, CONJUNCTION_STEP_MINUTES,
             )
             if approach is None or approach["distance_km"] > CONJUNCTION_DISTANCE_KM_THRESHOLD:
                 continue
+            stats["below_threshold"] += 1
+
+            assembly = same_assembly_reason(rec_a.get("norad_id"), rec_b.get("norad_id"),
+                                            approach["separations_km"], approach["rel_speeds_kms"])
+            if assembly:
+                stats["excluded_same_assembly"] += 1
+                print(f"[CONJUNCTION] excluded same-assembly pair "
+                      f"{rec_a.get('norad_id')}-{rec_b.get('norad_id')} ({assembly})")
+                continue
+
+            computed_at = datetime.now(timezone.utc)
+            ages = [(computed_at - r["epoch"]).total_seconds() / 86400.0
+                    for r in (rec_a, rec_b) if r.get("epoch") is not None]
+            max_age = max(ages) if len(ages) == 2 else None
+            launch_a, launch_b = international_designator(rec_a), international_designator(rec_b)
+            sev_ctx = dict(max_element_age_days=max_age, launch_a=launch_a, launch_b=launch_b,
+                           rel_speed_kms=approach["rel_speed_kms"])
+            conj_sev = classify("conjunction_risk", approach["distance_km"], {}, **sev_ctx)
 
             already_flagged = await conn.fetchval(
                 """
@@ -106,15 +164,25 @@ async def check_conjunctions(conn: asyncpg.Connection, entity_ids: list[int]) ->
                 entity_a, entity_b,
             )
             if already_flagged:
+                stats["suppressed_duplicate"] += 1
                 continue
 
             await conn.execute(
                 """
-                INSERT INTO alerts (entity_id, related_entity_id, rule, trigger_value, threshold_value, detail)
-                VALUES ($1, $2, 'conjunction_risk', $3, $4, $5::jsonb)
+                INSERT INTO alerts (entity_id, related_entity_id, rule, trigger_value, threshold_value, detail,
+                                    severity, severity_reason, severity_model)
+                VALUES ($1, $2, 'conjunction_risk', $3, $4, $5::jsonb, $6, $7, $8)
                 """,
                 entity_a, entity_b, approach["distance_km"], CONJUNCTION_DISTANCE_KM_THRESHOLD,
-                json.dumps({"closest_approach_time": approach["time"].isoformat()}),
+                json.dumps({
+                    "closest_approach_time": approach["time"].isoformat(),
+                    "relative_speed_km_s": round(approach["rel_speed_kms"], 4),
+                    "max_element_age_days": None if max_age is None else round(max_age, 3),
+                    "international_designators": [launch_a, launch_b],
+                    "sampling_step_minutes": CONJUNCTION_STEP_MINUTES,
+                    "screening_basis": SCREENING_LABEL,
+                }),
+                conj_sev.level, conj_sev.reason, conj_sev.model,
             )
             alerts_written += 1
 
@@ -131,10 +199,12 @@ async def check_conjunctions(conn: asyncpg.Connection, entity_ids: list[int]) ->
                 entity_a, entity_b, str(CO_ORBITAL_MANEUVER_WINDOW_DAYS),
             )
             if recent_maneuver:
+                prox_sev = classify("co_orbital_proximity", approach["distance_km"], {}, **sev_ctx)
                 proximity_alert = await conn.fetchrow(
                     """
-                    INSERT INTO alerts (entity_id, related_entity_id, rule, trigger_value, threshold_value, detail)
-                    VALUES ($1, $2, 'co_orbital_proximity', $3, $4, $5::jsonb)
+                    INSERT INTO alerts (entity_id, related_entity_id, rule, trigger_value, threshold_value, detail,
+                                        severity, severity_reason, severity_model)
+                    VALUES ($1, $2, 'co_orbital_proximity', $3, $4, $5::jsonb, $6, $7, $8)
                     RETURNING id
                     """,
                     recent_maneuver["entity_id"],
@@ -150,7 +220,10 @@ async def check_conjunctions(conn: asyncpg.Connection, entity_ids: list[int]) ->
                             "consistent with deliberate rendezvous, not just coincidental proximity. "
                             "Requires analyst review to confirm; not asserted as fact."
                         ),
+                        "screening_basis": SCREENING_LABEL,
+                        "maneuver_signal": "experimental",
                     }),
+                    prox_sev.level, prox_sev.reason, prox_sev.model,
                 )
                 alerts_written += 1
 

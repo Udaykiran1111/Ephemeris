@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.db import init_pool, close_pool, get_pool
-from backend.routers import entities, alerts, auth, cases, correlate, reports, assistant, launches, lookangle, public, subscriptions, plan, mission
+from backend.routers import entities, alerts, auth, cases, correlate, reports, assistant, launches, lookangle, public, subscriptions, plan, mission, ingestion
 
 
 # Runtime status files live under logs/ (gitignored), never the repo root.
@@ -74,21 +74,17 @@ async def run_anomaly_background_loop():
     print(f"[{datetime.now().isoformat()}] [ANOMALY] Starting initial anomaly detection cycle after 300s delay...")
     while True:
         try:
-            from backend.anomaly import (
-                check_orbit_decay_and_maneuvers,
-                check_catalog_gaps,
-            )
+            # Per-object catalog_gap alerts are no longer written: staleness is
+            # one ingestion status (pipeline.status / GET /ingestion/status).
+            from backend.anomaly import check_orbit_decay_and_maneuvers
             pool = get_pool()
             t0 = time.perf_counter()
             async with pool.acquire() as conn:
                 decay_maneuver_count = await check_orbit_decay_and_maneuvers(conn)
-            async with pool.acquire() as conn:
-                gap_count = await check_catalog_gaps(conn)
             elapsed = time.perf_counter() - t0
             print(
                 f"[ANOMALY] Cycle complete in {elapsed:.1f}s — "
-                f"decay/maneuver alerts written: {decay_maneuver_count}, "
-                f"catalog_gap alerts written: {gap_count}"
+                f"decay/maneuver alerts written: {decay_maneuver_count}"
             )
         except asyncio.CancelledError:
             break
@@ -160,18 +156,13 @@ async def run_conjunction_background_loop():
     print(f"[{datetime.now().isoformat()}] [CONJUNCTION] Starting initial conjunction check cycle after 600s delay...")
     while True:
         try:
-            from backend.conjunction import check_conjunctions
+            from backend.conjunction import check_conjunctions, watchlist_query
             pool = get_pool()
             t0 = time.perf_counter()
             async with pool.acquire() as conn:
-                # Build watchlist: stations + 50 most recently tracked payloads
-                watchlist_rows = await conn.fetch(
-                    """
-                    (SELECT id FROM entities WHERE name ILIKE '%ISS%' OR name ILIKE '%TIANGONG%' OR name ILIKE '%CSS%')
-                    UNION
-                    (SELECT id FROM entities WHERE object_type = 'payload' ORDER BY last_seen DESC LIMIT 50)
-                    """
-                )
+                # Watchlist: station modules by NORAD id + 50 most recently seen payloads
+                wl_sql, wl_args = watchlist_query()
+                watchlist_rows = await conn.fetch(wl_sql, *wl_args)
                 entity_ids = [r["id"] for r in watchlist_rows]
                 if len(entity_ids) < 2:
                     print(f"[CONJUNCTION] Watchlist too small ({len(entity_ids)} entities), skipping")
@@ -191,6 +182,11 @@ async def run_conjunction_background_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Refuse to start with an unset/placeholder JWT secret (unless the explicit dev flag is set).
+    from backend.config import dev_jwt_allowed, resolve_jwt_secret
+    resolve_jwt_secret()  # raises JwtSecretError -> startup fails
+    if dev_jwt_allowed():
+        print("[main] WARNING: EPHEMERIS_ALLOW_DEV_JWT_SECRET is set; dev JWT secret may be in use.")
     await init_pool()
     
     # Run DB pruning and seeding
@@ -268,6 +264,7 @@ app.include_router(public.router)
 app.include_router(subscriptions.router)
 app.include_router(plan.router)
 app.include_router(mission.router)
+app.include_router(ingestion.router)
 
 
 @app.get("/health")

@@ -54,6 +54,9 @@ export type EntityStats = {
   without_tle: number;
 };
 
+export type AlertSeverity = "critical" | "high" | "medium" | "low" | "info";
+export type AlertStatus = "open" | "acknowledged" | "closed" | "dismissed";
+
 export type Alert = {
   id: number;
   entity_id: number;
@@ -63,8 +66,75 @@ export type Alert = {
   threshold_value: number | null;
   detail: Record<string, unknown>;
   created_at: string;
-  status: string;
+  status: AlertStatus | string;
+  // Remediation Step 4 (optional for older API responses)
+  severity?: AlertSeverity | null;
+  severity_reason?: string | null;
+  severity_model?: string | null;
+  severity_provisional?: boolean;
+  label?: string | null;
+  experimental?: boolean;
+  suppressed_reason?: string | null;
+  acknowledged_by?: string | null;
+  acknowledged_at?: string | null;
+  closed_by?: string | null;
+  closed_at?: string | null;
+  close_reason?: string | null;
 };
+
+export type AlertQuery = {
+  minSeverity?: AlertSeverity;       // API default: "high" (Critical + High)
+  status?: AlertStatus;
+  includeSuppressed?: boolean;
+};
+
+export type IngestionStatus = {
+  state: "OK" | "DEGRADED" | "STALE";
+  label: string;
+  reasons: string[];
+  last_success_at: string | null;
+  newest_epoch: string | null;
+  required_groups: string[];
+  failing_groups: string[];
+  checked_at: string;
+};
+
+function authHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  const token = localStorage.getItem("ephemeris_token");
+  return token ? { Authorization: `Bearer ${token}`, ...extra } : { ...extra };
+}
+
+async function errorText(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = await res.json();
+    if (typeof body?.detail === "string") return body.detail;
+  } catch {
+    /* non-JSON error body */
+  }
+  return `${fallback} (HTTP ${res.status})`;
+}
+
+export async function acknowledgeAlert(alertId: number): Promise<Alert> {
+  const res = await fetch(`${API_BASE}/alerts/${alertId}/acknowledge`, { method: "POST", headers: authHeaders() });
+  if (!res.ok) throw new Error(await errorText(res, "Failed to acknowledge alert"));
+  return res.json();
+}
+
+export async function closeAlert(alertId: number, reason: string): Promise<Alert> {
+  const res = await fetch(`${API_BASE}/alerts/${alertId}/close`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ reason }),
+  });
+  if (!res.ok) throw new Error(await errorText(res, "Failed to close alert"));
+  return res.json();
+}
+
+export async function fetchIngestionStatus(signal?: AbortSignal): Promise<IngestionStatus> {
+  const res = await fetch(`${API_BASE}/ingestion/status`, { signal });
+  if (!res.ok) throw new Error(await errorText(res, "Failed to fetch ingestion status"));
+  return res.json();
+}
 
 export async function fetchEntityStats(
   filter: CatalogFilterTier = "active",
@@ -75,12 +145,13 @@ export async function fetchEntityStats(
   return res.json();
 }
 
-export async function fetchRecentAlerts(hours = 24): Promise<Alert[]> {
-  const token = localStorage.getItem("ephemeris_token");
-  const res = await fetch(`${API_BASE}/alerts?hours=${hours}`, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  if (!res.ok) throw new Error("Failed to fetch alerts");
+export async function fetchRecentAlerts(hours = 24, query: AlertQuery = {}): Promise<Alert[]> {
+  const params = new URLSearchParams({ hours: String(hours) });
+  if (query.minSeverity) params.set("min_severity", query.minSeverity);
+  if (query.status) params.set("status", query.status);
+  if (query.includeSuppressed) params.set("include_suppressed", "true");
+  const res = await fetch(`${API_BASE}/alerts?${params.toString()}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error(await errorText(res, "Failed to fetch alerts"));
   return res.json();
 }
 
@@ -192,15 +263,8 @@ export type Case = {
   notes: string | null;
 };
 
-export async function updateAlertStatus(alertId: number, status: 'open' | 'acknowledged' | 'dismissed'): Promise<Alert> {
-  const token = localStorage.getItem("ephemeris_token");
-  const res = await fetch(`${API_BASE}/alerts/${alertId}/status?new_status=${status}`, {
-    method: "PATCH",
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  });
-  if (!res.ok) throw new Error("Failed to update alert status");
-  return res.json();
-}
+// updateAlertStatus (PATCH ?new_status=dismissed) was removed in remediation Step 4:
+// use acknowledgeAlert() or closeAlert(id, reason). 'dismissed' is no longer accepted.
 
 export async function fetchCases(status?: string): Promise<Case[]> {
   const token = localStorage.getItem("ephemeris_token");

@@ -29,6 +29,7 @@ import json
 from datetime import datetime, timezone
 from uuid import uuid4
 import asyncpg
+from backend.alerting.severity import classify
 from backend.maneuver_provenance import (
     MANEUVER_ALGORITHM_VERSION,
     build_maneuver_provenance,
@@ -61,6 +62,11 @@ MANEUVER_COOLDOWN_DAYS = 7
 DECAY_COOLDOWN_DAYS = 7
 MANEUVER_HISTORY_WINDOW_DAYS = 14
 MANEUVER_MINIMUM_GAP_SECONDS = 3600
+
+
+def _severity_args(rule: str, trigger: float, detail: dict) -> tuple[str, str, str]:
+    sev = classify(rule, trigger, detail)
+    return sev.level, sev.reason, sev.model
 
 
 async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
@@ -183,8 +189,9 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
                     await conn.execute(
                         """
                         INSERT INTO alerts
-                          (entity_id, rule, trigger_value, threshold_value, detail)
-                        VALUES ($1, 'maneuver_detected', $2, $3, $4::jsonb)
+                          (entity_id, rule, trigger_value, threshold_value, detail,
+                           severity, severity_reason, severity_model)
+                        VALUES ($1, 'maneuver_detected', $2, $3, $4::jsonb, $5, $6, $7)
                         """,
                         entity_id,
                         inc_rate,
@@ -196,7 +203,9 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
                             days_elapsed=days_elapsed,
                             current_epoch=curr_epoch,
                             provenance=maneuver_provenance,
-                        ))
+                        )),
+                        # severity args appended AFTER detail (detail stays positional arg 4)
+                        *_severity_args("maneuver_detected", inc_rate, {}),
                     )
                     alerts_written += 1
 
@@ -229,8 +238,9 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
                     await conn.execute(
                         """
                         INSERT INTO alerts
-                          (entity_id, rule, trigger_value, threshold_value, detail)
-                        VALUES ($1, 'orbit_decay_anomaly', $2, $3, $4::jsonb)
+                          (entity_id, rule, trigger_value, threshold_value, detail,
+                           severity, severity_reason, severity_model)
+                        VALUES ($1, 'orbit_decay_anomaly', $2, $3, $4::jsonb, $5, $6, $7)
                         """,
                         entity_id,
                         decay_rate,
@@ -241,7 +251,8 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
                             "decay_rate_km_per_day": round(decay_rate, 3),
                             "days_elapsed":        round(days_elapsed, 3),
                             "curr_epoch":          curr_epoch.isoformat(),
-                        })
+                        }),
+                        *_severity_args("orbit_decay_anomaly", decay_rate, {"curr_perigee_km": curr_per}),
                     )
                     alerts_written += 1
 
@@ -250,6 +261,10 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
 
 async def check_catalog_gaps(conn: asyncpg.Connection) -> int:
     """
+    DEPRECATED (remediation Step 4): no longer scheduled. Per-object gap alerts
+    flooded the alert list (38k+ rows); staleness is now one ingestion status
+    (pipeline.status). Kept for reference; do not schedule.
+
     Flags entities that have gone quiet — no new TLE in CATALOG_GAP_DAYS_THRESHOLD days
     — but were actively tracked (at least one TLE in the last 60 days).
 

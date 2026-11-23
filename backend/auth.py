@@ -6,7 +6,7 @@ the prior project -- minimal, self-contained, no external OAuth provider.
 import time
 import jwt
 from fastapi import Depends, HTTPException, Header
-from backend.config import load_settings
+from backend.config import resolve_jwt_secret
 
 ROLES = ("analyst", "supervisor", "admin")
 ROLE_RANK = {r: i for i, r in enumerate(ROLES)}
@@ -15,20 +15,20 @@ ROLE_RANK = {r: i for i, r in enumerate(ROLES)}
 def create_token(username: str, role: str, expires_in_hours: int = 12) -> str:
     if role not in ROLES:
         raise ValueError(f"Unknown role: {role}")
-    settings = load_settings()
+    secret = resolve_jwt_secret()  # refuses unset/placeholder secrets
     payload = {
         "sub": username,
         "role": role,
         "iat": int(time.time()),
         "exp": int(time.time()) + expires_in_hours * 3600,
     }
-    return jwt.encode(payload, settings.jwt_secret, algorithm="HS256")
+    return jwt.encode(payload, secret, algorithm="HS256")
 
 
 def decode_token(token: str) -> dict:
-    settings = load_settings()
+    secret = resolve_jwt_secret()
     try:
-        return jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+        return jwt.decode(token, secret, algorithms=["HS256"])
     except jwt.PyJWTError as exc:
         raise HTTPException(401, f"Invalid or expired token: {exc}")
 

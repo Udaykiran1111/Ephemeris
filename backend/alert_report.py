@@ -22,7 +22,11 @@ except ImportError:
 
 # ─── Severity helper (same thresholds as reports.py) ─────────────────────────
 
+from backend.alerting.severity import DEFAULT_VISIBLE, display_severity  # noqa: E402
+
+
 def _compute_severity(trigger: float, threshold: float) -> tuple[str, float]:
+    """DEPRECATED for severity (inverts conjunctions). Only the ratio is still shown."""
     if not threshold or threshold <= 0:
         return ("Low", 1.0)
     ratio = trigger / threshold
@@ -49,12 +53,14 @@ async def _fetch_alerts(
             e.name        AS entity_name,
             e.norad_id    AS norad_id,
             re.name       AS related_name,
-            re.norad_id   AS related_norad_id
+            re.norad_id   AS related_norad_id,
+            a.severity    AS stored_severity
         FROM alerts a
         JOIN entities e ON e.id = a.entity_id
         LEFT JOIN entities re ON re.id = a.related_entity_id
         WHERE a.created_at > now() - ($1 * interval '1 hour')
           AND ($2::text IS NULL OR a.status = $2)
+          AND a.suppressed_reason IS NULL AND a.rule <> 'catalog_gap'
         ORDER BY a.created_at DESC
         """,
         hours, status_filter,
@@ -70,7 +76,10 @@ async def _fetch_alerts(
                 detail = json.loads(detail)
             except Exception:
                 detail = {}
-        severity, ratio = _compute_severity(trigger, threshold)
+        _legacy, ratio = _compute_severity(trigger, threshold)  # ratio kept for display only
+        severity = display_severity(r["rule"], trigger, detail, r["stored_severity"])
+        if severity.lower() not in DEFAULT_VISIBLE:
+            continue  # alerts PDF shows Critical and High only
         result.append({
             "id":               r["id"],
             "rule":             r["rule"],

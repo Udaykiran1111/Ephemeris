@@ -50,6 +50,19 @@ class AlertOut(BaseModel):
     detail: dict
     created_at: datetime
     status: str
+    # Added in remediation Step 4 (all optional for backward compatibility)
+    severity: str | None = None
+    severity_reason: str | None = None
+    severity_model: str | None = None
+    severity_provisional: bool = False
+    label: str | None = None
+    experimental: bool = False
+    suppressed_reason: str | None = None
+    acknowledged_by: str | None = None
+    acknowledged_at: datetime | None = None
+    closed_by: str | None = None
+    closed_at: datetime | None = None
+    close_reason: str | None = None
 
 
 class CaseOut(BaseModel):

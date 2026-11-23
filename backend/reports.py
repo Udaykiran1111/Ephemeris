@@ -38,7 +38,11 @@ def _asset_path(filename: str) -> Optional[Path]:
     return p if p.exists() else None
 
 
+from backend.alerting.severity import display_severity  # noqa: E402
+
+
 def _compute_severity(trigger: float, threshold: float) -> tuple[str, float]:
+    """DEPRECATED for severity (inverts conjunctions). Only the ratio is still used, in text."""
     if not threshold or threshold <= 0:
         return ("Low", 1.0)
     ratio = trigger / threshold
@@ -340,11 +344,13 @@ async def _fetch_window_alerts(conn: asyncpg.Connection, start_hours: int, end_h
     rows = await conn.fetch(
         """
         SELECT a.id, a.rule, a.trigger_value, a.threshold_value,
-               a.created_at, e.name AS entity_name, e.norad_id, a.status, a.detail
+               a.created_at, e.name AS entity_name, e.norad_id, a.status, a.detail,
+               a.severity AS stored_severity, a.suppressed_reason
         FROM alerts a
         JOIN entities e ON e.id = a.entity_id
         WHERE a.created_at > now() - ($1 * interval '1 hour')
           AND a.created_at <= now() - ($2 * interval '1 hour')
+          AND a.suppressed_reason IS NULL AND a.rule <> 'catalog_gap'
         ORDER BY a.created_at DESC
         """,
         start_hours, end_hours
@@ -369,7 +375,8 @@ async def _fetch_window_alerts(conn: asyncpg.Connection, start_hours: int, end_h
         if is_bad_tle_outlier:
             continue
 
-        sev, ratio = _compute_severity(trigger, threshold)
+        _legacy_sev, ratio = _compute_severity(trigger, threshold)  # ratio kept for text only
+        sev = display_severity(r["rule"], trigger, detail, r["stored_severity"])
         valid.append({
             "id": r["id"],
             "rule": r["rule"],
@@ -396,7 +403,7 @@ async def build_situation_report(conn: asyncpg.Connection, hours: int = 24) -> b
     alerts_list = await _fetch_window_alerts(conn, hours, 0)
 
     rule_counts = {"catalog_gap": 0, "orbit_decay_anomaly": 0, "maneuver_detected": 0}
-    severity_counts = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0}
+    severity_counts = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0, "Info": 0}
     constellations = {
         "STARLINK": 0, "ONEWEB": 0, "KUIPER": 0, "GALILEO": 0,
         "QIANFAN": 0, "BEIDOU": 0, "FENGYUN": 0, "COSMOS": 0, "OTHER": 0

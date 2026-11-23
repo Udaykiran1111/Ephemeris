@@ -11,10 +11,18 @@ os.environ.setdefault("DATABASE_URL", "postgresql://offline-test/unused")
 class _RecordingConn:
     """Records every SQL statement; returns configured rows for fetch()."""
 
-    def __init__(self, fetch_rows=None, fetchrow_result=None):
+    def __init__(self, fetch_rows=None, fetchrow_result=None, fetchval_result=None):
         self.statements = []
         self._fetch_rows = list(fetch_rows or [])
         self._fetchrow_result = fetchrow_result
+        self._fetchval_result = fetchval_result
+
+    @asynccontextmanager
+    async def _tx(self):
+        yield self
+
+    def transaction(self):
+        return self._tx()
 
     async def fetch(self, sql, *args):
         self.statements.append(("fetch", sql, args))
@@ -26,7 +34,7 @@ class _RecordingConn:
 
     async def fetchval(self, sql, *args):
         self.statements.append(("fetchval", sql, args))
-        return None
+        return self._fetchval_result
 
     async def execute(self, sql, *args):
         self.statements.append(("execute", sql, args))
@@ -48,9 +56,14 @@ class _FakePool:
 
 class DeleteMockRouteRemoved(unittest.TestCase):
     def test_route_not_registered(self):
+        # NOTE: app.routes hides included routers in FastAPI >= 0.140, which made the
+        # original version of this check vacuous. registered_paths walks them.
         from backend.main import app
-        paths = {getattr(r, "path", "") for r in app.routes}
+        from tests.routes import registered_paths
+        paths = registered_paths(app)
+        self.assertIn("/public/apod", paths)            # proves the walk sees router paths
         self.assertNotIn("/public/delete-mock", paths)
+        self.assertNotIn("/entities/debug/db-check", paths)
 
 
 class IngestionPollingOff(unittest.TestCase):
@@ -83,7 +96,8 @@ class IngestionPollingOff(unittest.TestCase):
                 pass
 
         conn = _RecordingConn()
-        with mock.patch.dict(os.environ, {"ENABLE_BACKGROUND_JOBS": "true", "SEED_DEMO_DATA": "false"}), \
+        with mock.patch.dict(os.environ, {"ENABLE_BACKGROUND_JOBS": "true", "SEED_DEMO_DATA": "false",
+                                          "JWT_SECRET": "x" * 48}), \
              mock.patch.object(main, "init_pool", mock.AsyncMock()), \
              mock.patch.object(main, "close_pool", mock.AsyncMock()), \
              mock.patch.object(main, "get_pool", return_value=_FakePool(conn)), \
@@ -129,7 +143,7 @@ class AlertStatusPatch(unittest.TestCase):
         row = {"id": 7, "entity_id": 1, "related_entity_id": None, "rule": "orbit_decay_anomaly",
                "trigger_value": 6.0, "threshold_value": 5.0, "detail": '{"a": 1}',
                "created_at": datetime.now(timezone.utc), "status": "acknowledged"}
-        conn = _RecordingConn(fetchrow_result=row)
+        conn = _RecordingConn(fetchrow_result=row, fetchval_result="open")  # current status
         with mock.patch.object(alerts_router, "get_pool", return_value=_FakePool(conn)), \
              mock.patch.object(alerts_router, "log_action", mock.AsyncMock()):
             out = asyncio.run(alerts_router.update_alert_status(7, "acknowledged", {"username": "t"}))
