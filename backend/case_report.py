@@ -108,7 +108,7 @@ async def _fetch_case_data(conn: asyncpg.Connection, case_id: int) -> dict:
                 t.mean_motion_rev_per_day
             FROM entities e
             LEFT JOIN LATERAL (
-                SELECT * FROM tle_history
+                SELECT * FROM tle_history_usable
                 WHERE entity_id = e.id
                 ORDER BY epoch DESC LIMIT 1
             ) t ON true

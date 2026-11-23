@@ -7,15 +7,17 @@ import httpx
 from fastapi import APIRouter, HTTPException, Query, Response
 from backend.db import get_pool
 from backend.schemas import EntityOut, LivePositionOut, TleHistoryPointOut
-from backend.propagation import propagate_position, propagate_positions_vectorized, eci_to_geodetic, _gmst_from_jd, EARTH_RADIUS_KM_VAL, MU_EARTH, elements_from_tle
+from backend.propagation import propagate_position, propagate_record, propagate_positions_vectorized, eci_to_geodetic, _gmst_from_jd, EARTH_RADIUS_KM_VAL, MU_EARTH, elements_from_tle, elements_from_record
+from backend.elements import international_designator, rev_at_epoch as elements_rev_at_epoch
 from backend.audit import log_action
 from backend.rag import retrieve_similar, get_client
 
 router = APIRouter(prefix="/entities", tags=["entities"])
 
 
-@router.get("/debug/db-check")
-async def debug_db_check():
+# Formerly an unauthenticated GET /entities/debug/db-check that fetched CelesTrak
+# live on every request. Unrouted: no request may trigger an external feed fetch.
+async def debug_db_check_unrouted():
     pool = get_pool()
     async with pool.acquire() as conn:
         iss_rows = await conn.fetch(
@@ -176,7 +178,7 @@ async def entity_stats_summary(
         if active_ids:
             with_tle_count = await conn.fetchval(
                 """
-                SELECT count(DISTINCT entity_id) FROM tle_history
+                SELECT count(DISTINCT entity_id) FROM tle_history_usable
                 WHERE entity_id = ANY($1)
                   AND epoch > now() - interval '30 days'
                 """,
@@ -308,7 +310,7 @@ async def get_bulk_positions(
                 WITH latest_tles AS (
                     SELECT DISTINCT ON (e.id)
                         e.id AS entity_id, e.norad_id, e.name, e.object_type,
-                        t.line1, t.line2, e.metadata,
+                        t.line1, t.line2, t.element_format, t.omm, e.metadata,
                         CASE
                             WHEN LOWER(e.norad_id::text) = LOWER($3) THEN 1
                             WHEN LOWER(CASE WHEN jsonb_typeof(e.metadata->'satcat') = 'object' THEN e.metadata->'satcat'->>'COSPAR_ID' ELSE NULL END) = LOWER($3)
@@ -323,7 +325,7 @@ async def get_bulk_positions(
                             ELSE 10
                         END as rank
                     FROM entities e
-                    JOIN tle_history t ON t.entity_id = e.id
+                    JOIN tle_history_usable t ON t.entity_id = e.id
                     WHERE ($1::text IS NULL OR e.object_type = $1)
                       {active_cond}
                       AND (
@@ -336,7 +338,7 @@ async def get_bulk_positions(
                       )
                     ORDER BY e.id, t.epoch DESC
                 )
-                SELECT entity_id, norad_id, name, object_type, line1, line2, metadata, rank
+                SELECT entity_id, norad_id, name, object_type, line1, line2, element_format, omm, metadata, rank
                 FROM latest_tles
                 ORDER BY rank ASC, name ASC
                 LIMIT $2
@@ -348,9 +350,9 @@ async def get_bulk_positions(
                 f"""
                 SELECT DISTINCT ON (e.id)
                     e.id AS entity_id, e.norad_id, e.name, e.object_type,
-                    t.line1, t.line2, e.metadata
+                    t.line1, t.line2, t.element_format, t.omm, e.metadata
                 FROM entities e
-                JOIN tle_history t ON t.entity_id = e.id
+                JOIN tle_history_usable t ON t.entity_id = e.id
                 WHERE ($1::text IS NULL OR e.object_type = $1)
                   {active_cond}
                 ORDER BY e.id, t.epoch DESC
@@ -439,7 +441,7 @@ async def get_live_position(entity_id: int, actor: str = Query("anonymous")):
 
         tle = await conn.fetchrow(
             """
-            SELECT line1, line2 FROM tle_history
+            SELECT line1, line2, element_format, omm FROM tle_history_usable
             WHERE entity_id = $1
             ORDER BY epoch DESC
             LIMIT 1
@@ -449,7 +451,7 @@ async def get_live_position(entity_id: int, actor: str = Query("anonymous")):
     if not tle:
         raise HTTPException(404, "No TLE data available for this entity yet")
 
-    result = propagate_position(tle["line1"], tle["line2"])
+    result = propagate_record(tle)
     if result is None:
         raise HTTPException(500, "SGP4 propagation failed for this TLE (likely a decayed/invalid orbit)")
 
@@ -481,7 +483,7 @@ async def get_tle_history(
         rows = await conn.fetch(
             """
             SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day
-            FROM tle_history
+            FROM tle_history_usable
             WHERE entity_id = $1
               AND epoch > now() - ($2 * interval '1 day')
             ORDER BY epoch ASC
@@ -492,7 +494,7 @@ async def get_tle_history(
             rows = await conn.fetch(
                 """
                 SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day
-                FROM tle_history
+                FROM tle_history_usable
                 WHERE entity_id = $1
                 ORDER BY epoch DESC
                 LIMIT 50
@@ -609,14 +611,14 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
             raise HTTPException(404, "Entity not found")
 
         tle_rec = await conn.fetchrow(
-            "SELECT line1, line2, epoch, apogee_km, perigee_km FROM tle_history WHERE entity_id = $1 ORDER BY epoch DESC LIMIT 1",
+            "SELECT line1, line2, element_format, omm, epoch, apogee_km, perigee_km FROM tle_history_usable WHERE entity_id = $1 ORDER BY epoch DESC LIMIT 1",
             entity_id
         )
         if not tle_rec:
             raise HTTPException(404, "No TLE data available for this entity")
 
         history = await conn.fetch(
-            "SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day, bstar FROM tle_history WHERE entity_id = $1 ORDER BY epoch ASC",
+            "SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day, bstar FROM tle_history_usable WHERE entity_id = $1 ORDER BY epoch ASC",
             entity_id
         )
 
@@ -626,8 +628,7 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
         )
 
     # 1. Parsing and deriving Keplerian parameters
-    line1, line2 = tle_rec["line1"], tle_rec["line2"]
-    elements = elements_from_tle(line1, line2)
+    elements = elements_from_record(tle_rec)
 
     mean_motion = elements["mean_motion_rev_per_day"]
     inclination = elements["inclination_deg"]
@@ -640,13 +641,9 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
     semi_major_axis_km = (apogee_km + perigee_km + 2.0 * EARTH_RADIUS_KM_VAL) / 2.0
     period_min = 1440.0 / mean_motion if mean_motion > 0 else 0
 
-    rev_at_epoch = 0
-    try:
-        rev_at_epoch = int(line2[63:68].strip())
-    except:
-        pass
+    rev_at_epoch = elements_rev_at_epoch(tle_rec) or 0
 
-    cospar_id = parse_cospar_id(line1)
+    cospar_id = international_designator(tle_rec) or "N/A"
 
     avg_alt = (apogee_km + perigee_km) / 2.0
     if eccentricity > 0.25 and apogee_km > 10000:
@@ -681,7 +678,7 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
 
     # 3. Dynamic SGP4 propagation
     now_dt = datetime.now(timezone.utc)
-    prop = propagate_position(line1, line2, now_dt)
+    prop = propagate_record(tle_rec, now_dt)
     dynamic = {}
     eci_pos = [0.0, 0.0, 0.0]
     vel_vec = [0.0, 0.0, 0.0]
@@ -715,7 +712,7 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
         track_step = period_min / 60.0
         for i in range(-30, 31):
             t_offset = now_dt + timedelta(minutes=i * track_step)
-            p = propagate_position(line1, line2, t_offset)
+            p = propagate_record(tle_rec, t_offset)
             if p:
                 g = eci_to_geodetic(p["position_km"], p["jd"], p["fr"])
                 ground_track.append({
@@ -730,7 +727,7 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
         ellipse_step = period_min / 120.0
         for i in range(120):
             t_offset = now_dt + timedelta(minutes=i * ellipse_step)
-            p = propagate_position(line1, line2, t_offset)
+            p = propagate_record(tle_rec, t_offset)
             if p:
                 orbit_ellipse.append({
                     "x": p["position_km"][0],
@@ -790,9 +787,9 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
             """
             SELECT DISTINCT ON (e.id)
                 e.id AS entity_id, e.name, e.object_type, e.norad_id,
-                t.line1, t.line2
+                t.line1, t.line2, t.element_format, t.omm
             FROM entities e
-            JOIN tle_history t ON t.entity_id = e.id
+            JOIN tle_history_usable t ON t.entity_id = e.id
             WHERE e.id != $1
               AND t.apogee_km >= $2
               AND t.perigee_km <= $3
@@ -802,7 +799,7 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
         )
 
     for r in all_tles:
-        p = propagate_position(r["line1"], r["line2"], now_dt)
+        p = propagate_record(r, now_dt)
         if not p:
             continue
         p_other = p["position_km"]

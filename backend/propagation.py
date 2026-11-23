@@ -19,36 +19,18 @@ MU_EARTH = 398600.4418  # km^3/s^2, standard gravitational parameter
 
 def elements_from_tle(line1: str, line2: str) -> dict:
     """Parse a TLE into human-readable orbital elements (no propagation needed)."""
-    sat = Satrec.twoline2rv(line1, line2)
-
-    mean_motion_rev_per_day = sat.no_kozai * (1440.0 / (2 * 3.141592653589793))
-    semi_major_axis_km = (MU_EARTH / (sat.no_kozai / 60.0) ** 2) ** (1 / 3)
-    eccentricity = sat.ecco
-    apogee_km = semi_major_axis_km * (1 + eccentricity) - EARTH_RADIUS_KM_VAL
-    perigee_km = semi_major_axis_km * (1 - eccentricity) - EARTH_RADIUS_KM_VAL
-
-    return {
-        "inclination_deg": sat.inclo * (180.0 / 3.141592653589793),
-        "eccentricity": eccentricity,
-        "raan_deg": sat.nodeo * (180.0 / 3.141592653589793),
-        "arg_perigee_deg": sat.argpo * (180.0 / 3.141592653589793),
-        "mean_anomaly_deg": sat.mo * (180.0 / 3.141592653589793),
-        "mean_motion_rev_per_day": mean_motion_rev_per_day,
-        "bstar": sat.bstar,
-        "apogee_km": apogee_km,
-        "perigee_km": perigee_km,
-        "epoch": sat.jdsatepoch + sat.jdsatepochF,  # Julian date; converted to datetime by caller if needed
-    }
+    from backend.elements import elements_from_satrec
+    return elements_from_satrec(Satrec.twoline2rv(line1, line2))
 
 
-def propagate_position(line1: str, line2: str, at_time: datetime | None = None) -> dict | None:
-    """
-    Returns ECI position (km) and velocity (km/s) for a TLE at a given time
-    (defaults to now, UTC). Returns None if propagation fails for this epoch.
-    """
+def elements_from_record(rec) -> dict:
+    """Mean elements from a tle_history row carrying TLE lines or OMM JSON."""
+    from backend.elements import elements_from_satrec, satrec_from_record
+    return elements_from_satrec(satrec_from_record(rec))
+
+
+def _propagate_satrec(sat, at_time: datetime | None) -> dict | None:
     at_time = at_time or datetime.now(timezone.utc)
-    sat = Satrec.twoline2rv(line1, line2)
-
     jd, fr = jday(
         at_time.year, at_time.month, at_time.day,
         at_time.hour, at_time.minute, at_time.second + at_time.microsecond / 1e6,
@@ -56,13 +38,30 @@ def propagate_position(line1: str, line2: str, at_time: datetime | None = None) 
     error_code, position, velocity = sat.sgp4(jd, fr)
     if error_code != 0:
         return None
-
     return {
-        "position_km": position,   # (x, y, z) in ECI frame
+        "position_km": position,   # (x, y, z) TEME (legacy name: "ECI")
         "velocity_km_s": velocity,
         "jd": jd,
         "fr": fr,
     }
+
+
+def propagate_record(rec, at_time: datetime | None = None) -> dict | None:
+    """Propagate a tle_history-style row (TLE lines or OMM JSON). None on any failure."""
+    from backend.elements import ElementSetError, satrec_from_record
+    try:
+        sat = satrec_from_record(rec)
+    except (ElementSetError, ValueError):
+        return None
+    return _propagate_satrec(sat, at_time)
+
+
+def propagate_position(line1: str, line2: str, at_time: datetime | None = None) -> dict | None:
+    """
+    Returns ECI position (km) and velocity (km/s) for a TLE at a given time
+    (defaults to now, UTC). Returns None if propagation fails for this epoch.
+    """
+    return _propagate_satrec(Satrec.twoline2rv(line1, line2), at_time)
 
 
 def eci_to_geodetic(position_km: tuple, jd: float, fr: float) -> dict:
@@ -121,12 +120,13 @@ def propagate_positions_vectorized(tle_records: list[dict], at_time: datetime | 
         at_time.hour, at_time.minute, at_time.second + at_time.microsecond / 1e6,
     )
 
-    # 1. Parse TLE lines into Satrec objects
+    # 1. Build Satrec objects from TLE lines or OMM JSON
+    from backend.elements import satrec_from_record
     sats = []
     valid_indices = []
     for idx, rec in enumerate(tle_records):
         try:
-            sat = Satrec.twoline2rv(rec["line1"], rec["line2"])
+            sat = satrec_from_record(rec)
             sats.append(sat)
             valid_indices.append(idx)
         except Exception:

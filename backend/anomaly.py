@@ -95,9 +95,9 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
                 id,
                 epoch,
                 inclination_deg,
-                perigee_km, line1, line2, source, fetched_at,
+                perigee_km, line1, line2, omm, element_format, source, fetched_at,
                 ROW_NUMBER() OVER (PARTITION BY entity_id ORDER BY epoch DESC) AS rn
-            FROM tle_history
+            FROM tle_history_usable
             WHERE epoch > now() - interval '14 days'
         ),
         latest  AS (SELECT * FROM ranked WHERE rn = 1),
@@ -113,6 +113,10 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
             l.line2              AS curr_line2,
             s.line1              AS prev_line1,
             s.line2              AS prev_line2,
+            l.omm                AS curr_omm,
+            s.omm                AS prev_omm,
+            l.element_format     AS curr_element_format,
+            s.element_format     AS prev_element_format,
             l.source             AS curr_source,
             s.source             AS prev_source,
             l.fetched_at         AS curr_fetched_at,
@@ -255,7 +259,7 @@ async def check_catalog_gaps(conn: asyncpg.Connection) -> int:
         """
         SELECT e.id AS entity_id, MAX(t.epoch) AS last_epoch
         FROM entities e
-        JOIN tle_history t ON t.entity_id = e.id
+        JOIN tle_history_usable t ON t.entity_id = e.id
         WHERE t.epoch > now() - interval '60 days'
         GROUP BY e.id
         HAVING MAX(t.epoch) < now() - ($1 || ' days')::interval

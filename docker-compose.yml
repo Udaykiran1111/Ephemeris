@@ -13,7 +13,13 @@ services:
       - "5435:5432"
     volumes:
       - ephemeris_pgdata:/var/lib/postgresql/data
-      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      # Init scripts run in name order ONLY when the data volume is empty (fresh
+      # install). Existing databases must have migrations applied explicitly.
+      # Data actions (e.g. 003b_quarantine_*) are deliberately not mounted.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./db/migrations/002_add_satcat_columns.sql:/docker-entrypoint-initdb.d/02_add_satcat_columns.sql:ro
+      - ./db/migrations/003_omm_elements_and_ingestion_runs.sql:/docker-entrypoint-initdb.d/03_omm_elements_and_ingestion_runs.sql:ro
+      - ./db/migrations/003b_element_set_quarantine.sql:/docker-entrypoint-initdb.d/03b_element_set_quarantine.sql:ro
 
 volumes:
   ephemeris_pgdata:

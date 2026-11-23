@@ -118,7 +118,8 @@ async def get_case_tracking(case_id: int, user: dict = Depends(get_current_user)
     Designed to power continuous monitoring on the case detail screen.
     """
     import json as _json
-    from backend.propagation import propagate_position, eci_to_geodetic
+    from backend.propagation import propagate_record, eci_to_geodetic
+    from backend.elements import has_elements
 
     pool = get_pool()
     async with pool.acquire() as conn:
@@ -146,9 +147,9 @@ async def get_case_tracking(case_id: int, user: dict = Depends(get_current_user)
             # Latest TLE
             tle_row = await conn.fetchrow(
                 """
-                SELECT line1, line2, epoch, inclination_deg, eccentricity,
+                SELECT line1, line2, element_format, omm, epoch, inclination_deg, eccentricity,
                        perigee_km, apogee_km, mean_motion_rev_per_day
-                FROM tle_history
+                FROM tle_history_usable
                 WHERE entity_id = $1
                 ORDER BY epoch DESC LIMIT 1
                 """,
@@ -156,9 +157,9 @@ async def get_case_tracking(case_id: int, user: dict = Depends(get_current_user)
             )
 
             position = None
-            if tle_row and tle_row["line1"] and tle_row["line2"]:
+            if tle_row and has_elements(tle_row):
                 try:
-                    prop = propagate_position(tle_row["line1"], tle_row["line2"])
+                    prop = propagate_record(tle_row)
                     if prop:
                         geo = eci_to_geodetic(prop["position_km"], prop["jd"], prop["fr"])
                         position = {

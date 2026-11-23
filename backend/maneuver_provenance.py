@@ -18,6 +18,9 @@ PROVENANCE_SCHEMA_VERSION = "maneuver-provenance-v1"
 MANEUVER_ALGORITHM_VERSION = "inclination-rate-v1"
 HASH_ALGORITHM = "sha256"
 RAW_TLE_HASH_FORMAT = "ephemeris-tle-lines-v1"
+# OMM element sets (line1/line2 NULL) are hashed over canonical OMM JSON:
+# sorted keys, compact separators, ASCII. See backend.elements.canonical_omm_json.
+RAW_OMM_HASH_FORMAT = "ephemeris-omm-json-v1"
 
 
 def _canonical_json(value: Any) -> str:
@@ -34,6 +37,35 @@ def raw_tle_hash(line1: str | None, line2: str | None) -> str | None:
         return None
     payload = f"{RAW_TLE_HASH_FORMAT}\x00{line1}\n{line2}"
     return _sha256_text(payload)
+
+
+def _omm_dict(value: Any) -> dict | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = json.loads(value)
+    return dict(value) if isinstance(value, Mapping) else None
+
+
+def raw_omm_hash(omm: Any) -> str | None:
+    """Hash an OMM record via its canonical JSON, with a versioned prefix."""
+    fields = _omm_dict(omm)
+    if fields is None:
+        return None
+    return _sha256_text(f"{RAW_OMM_HASH_FORMAT}\x00{_canonical_json(fields)}")
+
+
+def element_set_hash(line1: str | None, line2: str | None, omm: Any) -> tuple[str | None, str | None, str | None]:
+    """Return (element_format, hash_format, sha256) for one tle_history row.
+
+    TLE lines take precedence when present (unchanged legacy hash). When the
+    lines are NULL the row's canonical OMM JSON is hashed instead.
+    """
+    if line1 is not None and line2 is not None:
+        return "TLE", RAW_TLE_HASH_FORMAT, raw_tle_hash(line1, line2)
+    if omm is not None:
+        return "OMM", RAW_OMM_HASH_FORMAT, raw_omm_hash(omm)
+    return None, None, None
 
 
 def canonical_configuration(
@@ -126,6 +158,10 @@ def build_maneuver_provenance(
     previous_line2 = _row_value(previous, "prev_line2")
     current_line1 = _row_value(current, "curr_line1")
     current_line2 = _row_value(current, "curr_line2")
+    previous_omm = _row_value(previous, "prev_omm")
+    current_omm = _row_value(current, "curr_omm")
+    prev_fmt, prev_hash_fmt, prev_hash = element_set_hash(previous_line1, previous_line2, previous_omm)
+    curr_fmt, curr_hash_fmt, curr_hash = element_set_hash(current_line1, current_line2, current_omm)
 
     source_revision = source_revision if source_revision is not None else os.getenv("EPHEMERIS_SOURCE_REVISION")
     config = dict(configuration)
@@ -140,10 +176,11 @@ def build_maneuver_provenance(
         "current_tle_history_id": current_id,
         "previous_epoch": previous_epoch,
         "current_epoch": current_epoch,
-        "previous_line1": previous_line1,
-        "previous_line2": previous_line2,
-        "current_line1": current_line1,
-        "current_line2": current_line2,
+        # An OMM row (NULL lines) satisfies the element requirement via its JSON.
+        **({"previous_omm": previous_omm} if prev_fmt == "OMM" else
+           {"previous_line1": previous_line1, "previous_line2": previous_line2}),
+        **({"current_omm": current_omm} if curr_fmt == "OMM" else
+           {"current_line1": current_line1, "current_line2": current_line2}),
         "elapsed_seconds": elapsed_seconds,
         "previous_inclination_deg": previous_inclination_deg,
         "current_inclination_deg": current_inclination_deg,
@@ -174,6 +211,9 @@ def build_maneuver_provenance(
                 "raw_tle_hash_algorithm": HASH_ALGORITHM,
                 "raw_tle_hash_format": RAW_TLE_HASH_FORMAT,
                 "raw_tle_sha256": raw_tle_hash(previous_line1, previous_line2),
+                "element_format": prev_fmt,
+                "raw_element_hash_format": prev_hash_fmt,
+                "raw_element_sha256": prev_hash,
             },
             "current": {
                 "tle_history_id": current_id,
@@ -183,6 +223,9 @@ def build_maneuver_provenance(
                 "raw_tle_hash_algorithm": HASH_ALGORITHM,
                 "raw_tle_hash_format": RAW_TLE_HASH_FORMAT,
                 "raw_tle_sha256": raw_tle_hash(current_line1, current_line2),
+                "element_format": curr_fmt,
+                "raw_element_hash_format": curr_hash_fmt,
+                "raw_element_sha256": curr_hash,
             },
         },
         "calculation": {

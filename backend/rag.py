@@ -97,6 +97,45 @@ _hf_cache = _os.path.join(_os.path.expanduser("~"), ".cache", "huggingface")
 _os.environ.setdefault("HF_HOME", _hf_cache)
 _os.environ.setdefault("SENTENCE_TRANSFORMERS_HOME", _os.path.join(_hf_cache, "sentence_transformers"))
 
+EMBEDDING_MODEL_REPO = "sentence-transformers/all-MiniLM-L6-v2"
+
+
+def embedding_model_cached(model_repo: str = EMBEDDING_MODEL_REPO) -> bool:
+    """True when a complete snapshot of the model is already on disk.
+
+    Checks both HF hub layouts (HF_HOME/hub and SENTENCE_TRANSFORMERS_HOME).
+    A snapshot counts only if it has weights and a config, so a partial
+    download never forces offline mode.
+    """
+    folder = "models--" + model_repo.replace("/", "--")
+    roots = [_os.path.join(_os.environ.get("HF_HOME", _hf_cache), "hub"),
+             _os.environ.get("SENTENCE_TRANSFORMERS_HOME", "")]
+    for root in roots:
+        snaps = _os.path.join(root, folder, "snapshots")
+        if not _os.path.isdir(snaps):
+            continue
+        for snap in _os.listdir(snaps):
+            d = _os.path.join(snaps, snap)
+            has_weights = any(_os.path.exists(_os.path.join(d, w))
+                              for w in ("model.safetensors", "pytorch_model.bin"))
+            if has_weights and _os.path.exists(_os.path.join(d, "config.json")):
+                return True
+    return False
+
+
+def apply_offline_mode_if_cached() -> bool:
+    """Set HF_HUB_OFFLINE=1 when the model is cached, so loading never contacts the Hub.
+
+    An explicit HF_HUB_OFFLINE in the environment always wins. Returns the
+    effective offline flag.
+    """
+    if "HF_HUB_OFFLINE" not in _os.environ and embedding_model_cached():
+        _os.environ["HF_HUB_OFFLINE"] = "1"
+    return _os.environ.get("HF_HUB_OFFLINE", "0").strip().lower() in ("1", "true", "yes")
+
+
+apply_offline_mode_if_cached()
+
 
 def _make_embedding_fn():
     """Create the SentenceTransformer embedding function, preferring local cache."""

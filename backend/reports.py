@@ -443,7 +443,7 @@ async def build_situation_report(conn: asyncpg.Connection, hours: int = 24) -> b
             count(*) as cnt
         FROM (
             SELECT DISTINCT ON (entity_id) eccentricity, perigee_km, apogee_km
-            FROM tle_history
+            FROM tle_history_usable
             ORDER BY entity_id, epoch DESC
         ) sub
         GROUP BY orbit_class

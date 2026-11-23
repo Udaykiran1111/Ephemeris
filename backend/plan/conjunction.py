@@ -20,6 +20,7 @@ from typing import Any
 
 import numpy as np
 from sgp4.api import Satrec
+from backend.elements import epoch_datetime, satrec_from_record
 
 from backend.propagation import propagate_positions_vectorized
 from backend.plan.models import TrajectoryTimeline, ConjunctionReport, ConjunctionMatch
@@ -57,10 +58,11 @@ async def fetch_catalog_tles(conn: Any) -> list[dict]:
         return []
     rows = await conn.fetch(
         """
-        SELECT DISTINCT ON (e.id) e.id as entity_id, e.norad_id, e.name, e.object_type, th.line1, th.line2
+        SELECT DISTINCT ON (e.id) e.id as entity_id, e.norad_id, e.name, e.object_type,
+               th.line1, th.line2, th.element_format, th.omm
         FROM entities e
-        JOIN tle_history th ON th.entity_id = e.id
-        WHERE th.line1 IS NOT NULL AND th.line2 IS NOT NULL
+        JOIN tle_history_usable th ON th.entity_id = e.id
+        WHERE (th.line1 IS NOT NULL AND th.line2 IS NOT NULL) OR th.omm IS NOT NULL
         ORDER BY e.id, th.epoch DESC
         """
     )
@@ -122,9 +124,11 @@ async def escalate_fuse_case(
 
 
 def get_sat_epoch_dt_from_rec(rec: dict) -> datetime | None:
-    """Extracts the TLE epoch as a datetime from a record carrying line1/line2."""
+    """Element-set epoch as a UTC datetime from a record carrying TLE lines or OMM JSON."""
     try:
-        sat = Satrec.twoline2rv(rec["line1"], rec["line2"])
+        sat = satrec_from_record(rec)
+        if rec.get("omm") is not None and not (rec.get("line1") and rec.get("line2")):
+            return epoch_datetime(sat)
         year = 2000 + sat.epochyr if sat.epochyr < 57 else 1900 + sat.epochyr
         start_of_year = datetime(year, 1, 1, tzinfo=timezone.utc)
         return start_of_year + timedelta(days=sat.epochdays - 1.0)
@@ -166,7 +170,7 @@ def prefilter_catalog_by_altitude(catalog: list[dict], max_trajectory_alt_km: fl
 
     for sat in catalog:
         try:
-            rec = Satrec.twoline2rv(sat["line1"], sat["line2"])
+            rec = satrec_from_record(sat)
             n_rad_sec = rec.no / 60.0  # Satrec.no is Brouwer mean motion in rad/min
             if n_rad_sec <= 0:
                 continue

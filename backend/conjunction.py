@@ -20,7 +20,8 @@ from datetime import datetime, timezone, timedelta
 import json
 import asyncpg
 
-from backend.propagation import propagate_position
+from backend.elements import ElementSetError, satrec_from_record
+from backend.propagation import _propagate_satrec
 
 CONJUNCTION_DISTANCE_KM_THRESHOLD = 5.0     # closest-approach distance considered risky
 CONJUNCTION_LOOKAHEAD_HOURS = 24
@@ -30,14 +31,21 @@ CO_ORBITAL_MANEUVER_WINDOW_DAYS = 7          # a maneuver within this many days 
 
 async def _latest_tle(conn: asyncpg.Connection, entity_id: int) -> dict | None:
     row = await conn.fetchrow(
-        "SELECT line1, line2 FROM tle_history WHERE entity_id = $1 ORDER BY epoch DESC LIMIT 1",
+        "SELECT line1, line2, element_format, omm FROM tle_history_usable WHERE entity_id = $1 ORDER BY epoch DESC LIMIT 1",
         entity_id,
     )
     return dict(row) if row else None
 
 
-def _closest_approach(line1_a, line2_a, line1_b, line2_b, hours: int, step_minutes: int) -> dict | None:
-    """Steps forward in time, returns the minimum distance (km) and when it occurs."""
+def _closest_approach(rec_a: dict, rec_b: dict, hours: int, step_minutes: int) -> dict | None:
+    """Steps forward in time, returns the minimum sampled distance (km) and when it occurs.
+
+    Each record may carry TLE lines or OMM JSON; the Satrec is built once per object.
+    """
+    try:
+        sat_a, sat_b = satrec_from_record(rec_a), satrec_from_record(rec_b)
+    except (ElementSetError, ValueError):
+        return None
     now = datetime.now(timezone.utc)
     steps = int((hours * 60) / step_minutes)
 
@@ -46,8 +54,8 @@ def _closest_approach(line1_a, line2_a, line1_b, line2_b, hours: int, step_minut
 
     for i in range(steps):
         t = now + timedelta(minutes=i * step_minutes)
-        pos_a = propagate_position(line1_a, line2_a, t)
-        pos_b = propagate_position(line1_b, line2_b, t)
+        pos_a = _propagate_satrec(sat_a, t)
+        pos_b = _propagate_satrec(sat_b, t)
         if pos_a is None or pos_b is None:
             continue
 
@@ -82,8 +90,7 @@ async def check_conjunctions(conn: asyncpg.Connection, entity_ids: list[int]) ->
         for j in range(i + 1, len(ids)):
             entity_a, entity_b = ids[i], ids[j]
             approach = _closest_approach(
-                tles[entity_a]["line1"], tles[entity_a]["line2"],
-                tles[entity_b]["line1"], tles[entity_b]["line2"],
+                tles[entity_a], tles[entity_b],
                 CONJUNCTION_LOOKAHEAD_HOURS, CONJUNCTION_STEP_MINUTES,
             )
             if approach is None or approach["distance_km"] > CONJUNCTION_DISTANCE_KM_THRESHOLD:
