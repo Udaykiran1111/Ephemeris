@@ -1,0 +1,91 @@
+# Ephemeris remediation — plan and current state
+
+Last updated: 2026-11-24 (Asia/Kolkata). Branch: `remediation/audit-2026-11`.
+Read this first when resuming. Background audit: `arectretrue/` (read-only evidence).
+Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `docs/tmp_classification.md`.
+
+---
+
+## 1. Decisions made
+
+| Area | Decision |
+|---|---|
+| Launch screening | **OEM-first.** Customer-supplied CCSDS OEM ephemeris is the primary Plan input. Provided Trajectory V1 is TEME-only; other frames are rejected, not converted, until a validated transform exists. Absolute ephemerides are never time-shifted to other launch times (`CANNOT_SCREEN`). |
+| Ingestion | **Staged pipeline** (`pipeline/`): fetch → validate → normalize, one `ingestion_runs` row per stage. Manual, one group per run, ≥ 2 h per group. Never started by the API (`INGESTION_POLLING_ENABLED = False`). |
+| Feed | **CelesTrak GP as OMM JSON**, honest User-Agent `Ephemeris/0.3 (...)`. 403 "not updated" = `not_modified`; 404/other 403/5xx = `http_error`; empty and plain-text bodies explicit. Catalogue numbers > 339999 rejected (sgp4 Alpha-5 limit). Element sets > 24 h in the future rejected. |
+| Ingestion status | One status OK / DEGRADED / STALE from the `ingestion_runs` ledger only. STALE until the required group `active` has a recorded success < 24 h old with elements < 3 d old. Replaces per-object Catalog Gap alerts. |
+| Vehicle simulator | **Parked.** Reference/Custom vehicle code stays behind `VITE_ENABLE_LEGACY_TRAJECTORY_TIERS`; its tmp/ verification scripts are archived. |
+| Maneuver detector | **Experimental.** Severity capped at Medium, labelled "Experimental: inclination-change heuristic, not a validated maneuver detector". Threshold unchanged (0.1 deg/day). |
+| Severity (`severity-v2`) | Conjunction: **Critical < 1 km, High 1–5 km**; → Medium if either element set > 3 d old at alert time (only element sets fetched before the alert count) or age unknown. Co-orbital proximity: High. Decay: High if perigee < 200 km, else Medium. Maneuver: Medium. Catalog gap: Info. Default views show Critical + High only. |
+| Conjunction label | Conjunction-type alerts carry "TLE-based screening, not operational". |
+| Same-assembly rule | **Suppressed** (hidden, counted): station-module registry (ISS 25544, 25575, 26400, 26700, 49044, 36086; CSS 48274, 53239, 54216) or co-moving pair (< 1 km and < 1 m/s for the whole 24 h window). |
+| Co-deployed rule | **Downgraded to Medium, not suppressed**: same launch (`YYYY-NNN`) and relative speed at closest approach ≤ 10 m/s. Applies to conjunction and co-orbital alerts. |
+| Quarantine | Bad element sets are quarantined in `element_set_quarantine`; rows are never modified or deleted. Read paths use view `tle_history_usable`. |
+| Future-dated rows | The 43 older future-dated element sets (high-orbit science missions) are left in place; the 24 h cutoff is kept. |
+| Legacy dismissed alerts | Script written (`004_data_close_legacy_dismissed.sql`), **not run** (0 rows on live). |
+
+---
+
+## 2. Status of Steps 0–4
+
+| Step | Commit | Summary |
+|---|---|---|
+| 0 Baseline | `4696e65` | `git init`, `.gitignore`, baseline commit; DB backup moved to `D:\Downloads\backups\`. |
+| 1 Stop harm | `41d1baa` | Ingestion polling hard-off; unauthenticated `POST /public/delete-mock` unrouted; demo seeding touches demo rows only; alert PATCH crash fixed; `.dockerignore`. |
+| 2 Hygiene | `4c9d3a4` | 218 files classified/moved (tmp/ and root); `tools/run_tests.py`; hard-coded tmp paths removed; `.gitattributes`. |
+| 3 Pipeline | `30e88f6` | OMM pipeline + ledger + status; `backend/elements.py` (TLE/OMM); OMM provenance hashing; migrations 003, 003b (applied live); one `active` fetch (13,396 rows); CXO row 732568 quarantined; compose wiring. |
+| 4 Alerts | `a0cb19f` | Severity v2, same-assembly suppression, co-deployed downgrade, acknowledge/close API, ingestion-status endpoint, JWT_SECRET guard, frontend alerts panel; migration 004 + re-rate applied live. Default view 41,048 → 50. |
+
+Live database state: migrations `003, 003b, 004`; 41,048 alerts on `severity-v2`; ingestion status OK
+after the 2026-11-23 `active` fetch (it becomes STALE after 24 h without a new recorded success).
+Tests: 115/115 offline; frontend build passes.
+
+Backups (outside the repo, never delete): `D:\Downloads\backups\`
+- `ephemeris_backup.sql` (pre-remediation, moved in Step 0)
+- `ephemeris_pre003_20261123T1923Z.sql`
+- `ephemeris_pre004_20261123T2019Z.sql`
+
+---
+
+## 3. Remaining steps (in this order)
+
+| Step | Scope |
+|---|---|
+| **4b** Co-orbital severity-v3 *(pending owner approval)* | Apply the stale-data downgrade (> 3 d) to `co_orbital_proximity`; bump to `severity-v3`; re-rate with `--rerate` (scratch first, then live after approval). Resolve the IMAGE/KUIPER alerts (see open items). |
+| **5** Assistant "not found" | Remove hard-coded narratives from `_ask_mock`; relevance cutoff in `rag.retrieve_similar`; short-circuit to "Not found in Ephemeris records" when every tool result is empty; cite retrieved document ids; fix `"iss" in q` substring matching. Tests for empty corpus, no invented text, citations. |
+| **6** Single source for catalog counts | `backend/catalog_stats.py` with defined tiers (total, in-orbit, active payloads, with current elements, plottable) + `as_of`; used by stats endpoint, both PDFs, assistant, Dashboard, Explore (currently capped at 5,000), Globe via one `useCatalogCounts` hook. Remove the fabricated "INGEST now−5 min" system-log line. |
+| **8** Charts and alerts PDF redesign *(before 7, by decision)* | Load the dataviz skill first. Alerts PDF: ingestion-status banner, Critical/High counts, tables by rule (miss distance, TCA, data age, ack/close), experimental appendix, methods/limitations footer. Replace ratio-based "severity distribution" chart; redesign JourneyPanel / TrajectoryOverlayChart / Dashboard charts. |
+| **7** OEM-first Plan | CCSDS OEM (KVN) parser/validator (`backend/plan/oem.py`), `POST /plan/oem/validate`, immutable trajectory storage with hash, screens persisted in DB (not process memory). Relabel maneuver detector as experimental in Docs/Home copy (Docs still says "inclination or RAAN"). |
+| **9** Final verification *(proposed; scope to be confirmed by owner)* | View the frontend in a browser; full offline suite + build; read-only v2 snapshot; drop scratch databases after approval; review `_to_delete/` with owner; final report. |
+
+---
+
+## 4. Standing rules
+
+1. **Never delete.** Move unwanted files to `_to_delete/` (gitignored, kept on disk). Database rows are never deleted; use quarantine/suppression.
+2. **Never run `tmp/` scripts** (now in `archive/` and `_to_delete/`); `archive/tmp_2026/DESTRUCTIVE_do_not_run/` especially.
+3. **Show migration SQL and wait for approval** before touching the live database. Test on a scratch restore first.
+4. **Fresh `pg_dump`** to `D:\Downloads\backups\` before each live migration; verify size, `CREATE TABLE` present, and the "dump complete" trailer. Stop if any check fails.
+5. **Secret scan before each commit**: no `.env` values (incl. JWT_SECRET, API keys), no key patterns, no DB URL other than the compose dev URL. Stage explicit paths; never `git add -A`.
+6. **`ENABLE_BACKGROUND_JOBS=false`** for any test/API run (`backend/.env` sets it to `true`, which starts alert-writing loops).
+7. **No live CelesTrak requests** except single fetches explicitly approved by the owner; tests mock 403/404/empty.
+8. **One commit per step**, after tests and the frontend build pass.
+9. Live data writes (backfills, re-rates, quarantines) are dry-run first, scratch second, live only after approval.
+
+---
+
+## 5. Open items
+
+| Item | Detail |
+|---|---|
+| IMAGE / KUIPER-00502 3.42 km | Alerts 396844–396849 (Aug 14) record a 3.420 km miss that cannot be reproduced from any stored element set (recomputed minimum ≈ 28,966 km; never < ~11,800 km in 24 h). Cause unknown. |
+| Co-orbital severity-v3 | The two IMAGE/KUIPER co-orbital alerts remain High (no stale downgrade for that rule in v2). Recommended: v3 stale downgrade. **Pending owner approval.** |
+| Frontend not viewed in a browser | Alerts panel verified by build and API smoke test against scratch only. |
+| Scratch databases | `ephemeris_scratch_003` and `ephemeris_scratch_freshinit` on the `ephemeris1-db` server; drop only after owner approval. |
+| Minor | Missing `Authorization` header returns 422 rather than 401 (pre-existing). The obsolete `version:` key in `docker-compose.yml` triggers a warning. |
+
+---
+
+## 6. Model plan
+
+Remaining steps (4b, 5, 6, 8, 7, 9) run on **Opus**.
