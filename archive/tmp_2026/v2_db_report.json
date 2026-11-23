@@ -1,0 +1,51 @@
+{
+  "v1_count": 18777,
+  "v2_count": 18777,
+  "min_norad": 900,
+  "max_norad": 69998,
+  "ge_60k": 8266,
+  "ge_100k": 0,
+  "raw_types": [
+    {
+      "raw_object_type": "DEB",
+      "object_type": "debris",
+      "count": 10
+    },
+    {
+      "raw_object_type": "DEBRIS",
+      "object_type": "debris",
+      "count": 2644
+    },
+    {
+      "raw_object_type": "PAY",
+      "object_type": "payload",
+      "count": 45
+    },
+    {
+      "raw_object_type": "PAY",
+      "object_type": "rocket_body",
+      "count": 1
+    },
+    {
+      "raw_object_type": "PAYLOAD",
+      "object_type": "payload",
+      "count": 16053
+    },
+    {
+      "raw_object_type": "PAYLOAD",
+      "object_type": "rocket_body",
+      "count": 11
+    },
+    {
+      "raw_object_type": "ROCKET BODY",
+      "object_type": "rocket_body",
+      "count": 13
+    }
+  ],
+  "sources": [
+    {
+      "source_feed": "celestrak_satcat_catalog",
+      "count": 18777
+    }
+  ]
+}

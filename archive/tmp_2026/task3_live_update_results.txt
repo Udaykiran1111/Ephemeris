@@ -1,0 +1,94 @@
+=== TASK 3 LIVE UPDATE & BLANK STATUS INVESTIGATION RESULTS ===
+
+--- PRE-TRANSACTION ALERTS AND CASES COUNTS ---
+SELECT COUNT(*) FROM alerts; => 5016
+SELECT COUNT(*) FROM cases;  => 1
+
+--- EXECUTING TRANSACTIONAL LIVE UPDATE ON ENTITIES TABLE ---
+Entities update execution status: UPDATE 18777
+
+--- POST-TRANSACTION ALERTS AND CASES COUNTS ---
+SELECT COUNT(*) FROM alerts; => 5016
+SELECT COUNT(*) FROM cases;  => 1
+
+Alerts Delta: 0 | Cases Delta: 0
+Side-effects verification: PASSED (0 side effects)
+
+
+--- POST-UPDATE ENTITIES TABLE OBJECT_TYPE BREAKDOWN ---
+ object_type | count 
+-------------+-------
+ payload     | 16115
+ debris      |  2655
+ rocket_body |     6
+ unknown     |     1
+(4 rows)
+
+
+--- INVESTIGATION: 5 SAMPLE BLANK-STATUS OBJECTS LAUNCHED IN LAST 90 DAYS ---
+SQL:
+SELECT norad_id, name, raw_object_type, object_type, ops_status_code, owner, launch_date, decay_date, intl_designator
+            FROM satcat_staging
+            WHERE (ops_status_code = '' OR ops_status_code IS NULL)
+              AND launch_date >= CURRENT_DATE - INTERVAL '90 days'
+            ORDER BY launch_date DESC
+            LIMIT 5;
+
+Raw Records:
+{
+  "norad_id": 100244,
+  "name": "ELECTRON KICK STAGE R/B",
+  "raw_object_type": "R/B",
+  "object_type": "rocket_body",
+  "ops_status_code": "",
+  "owner": "US",
+  "launch_date": "2026-08-06",
+  "decay_date": null,
+  "intl_designator": "2026-180B"
+}
+{
+  "norad_id": 100245,
+  "name": "ELECTRON R/B",
+  "raw_object_type": "R/B",
+  "object_type": "rocket_body",
+  "ops_status_code": "",
+  "owner": "US",
+  "launch_date": "2026-08-06",
+  "decay_date": null,
+  "intl_designator": "2026-180C"
+}
+{
+  "norad_id": 100239,
+  "name": "JIELONG-3 R/B",
+  "raw_object_type": "R/B",
+  "object_type": "rocket_body",
+  "ops_status_code": "",
+  "owner": "PRC",
+  "launch_date": "2026-08-05",
+  "decay_date": null,
+  "intl_designator": "2026-178C"
+}
+{
+  "norad_id": 100212,
+  "name": "CZ-8A R/B",
+  "raw_object_type": "R/B",
+  "object_type": "rocket_body",
+  "ops_status_code": "",
+  "owner": "PRC",
+  "launch_date": "2026-08-04",
+  "decay_date": null,
+  "intl_designator": "2026-176K"
+}
+{
+  "norad_id": 100175,
+  "name": "CZ-6A DEB",
+  "raw_object_type": "DEB",
+  "object_type": "debris",
+  "ops_status_code": "",
+  "owner": "PRC",
+  "launch_date": "2026-07-30",
+  "decay_date": null,
+  "intl_designator": "2026-173B"
+}
+
+Total blank-status objects launched in last 90 days: 33 (vs 1,122 with explicit '+' status)

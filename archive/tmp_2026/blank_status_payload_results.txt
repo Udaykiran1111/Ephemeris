@@ -1,0 +1,18 @@
+=== CORRECTED BLANK-STATUS PAYLOAD INVESTIGATION (LAST 90 DAYS) ===
+
+SQL Query Executed:
+SELECT norad_id, name, ops_status_code, launch_date, decay_date
+        FROM satcat_staging
+        WHERE object_type = 'payload'
+          AND (ops_status_code = '' OR ops_status_code IS NULL)
+          AND launch_date >= CURRENT_DATE - INTERVAL '90 days'
+        ORDER BY launch_date DESC
+        LIMIT 10;
+
+Total payloads launched in last 90 days: 1,123
+Blank-status payloads launched in last 90 days: 0
+
+Raw Output Rows:
+ norad_id | name | ops_status_code | launch_date | decay_date 
+----------+------+-----------------+-------------+------------
+(0 rows returned)

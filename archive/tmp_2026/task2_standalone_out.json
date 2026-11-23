@@ -1,0 +1,89 @@
+{
+  "stats": {
+    "total_records": 70244,
+    "min_norad_id": 1,
+    "max_norad_id": 100245,
+    "norad_ge_60k": 10245,
+    "norad_ge_100k": 246,
+    "raw_object_types": {
+      "R/B": 6877,
+      "PAY": 27373,
+      "DEB": 35834,
+      "UNK": 160
+    },
+    "mapped_object_types": {
+      "rocket_body": 6877,
+      "payload": 27373,
+      "debris": 35834,
+      "unknown": 160
+    },
+    "elapsed_sec": 10.76
+  },
+  "sample_records": [
+    {
+      "norad_id": 1,
+      "name": "SL-1 R/B",
+      "object_id": "1957-001A",
+      "raw_object_type": "R/B",
+      "object_type": "rocket_body",
+      "ops_status_code": "D",
+      "owner": "CIS",
+      "launch_date": "1957-10-04",
+      "decay_date": "1957-12-01",
+      "launch_site": "TYMSC",
+      "source_feed": "celestrak_satcat_csv"
+    },
+    {
+      "norad_id": 2,
+      "name": "SPUTNIK 1",
+      "object_id": "1957-001B",
+      "raw_object_type": "PAY",
+      "object_type": "payload",
+      "ops_status_code": "D",
+      "owner": "CIS",
+      "launch_date": "1957-10-04",
+      "decay_date": "1958-01-03",
+      "launch_site": "TYMSC",
+      "source_feed": "celestrak_satcat_csv"
+    },
+    {
+      "norad_id": 3,
+      "name": "SPUTNIK 2",
+      "object_id": "1957-002A",
+      "raw_object_type": "PAY",
+      "object_type": "payload",
+      "ops_status_code": "D",
+      "owner": "CIS",
+      "launch_date": "1957-11-03",
+      "decay_date": "1958-04-14",
+      "launch_site": "TYMSC",
+      "source_feed": "celestrak_satcat_csv"
+    },
+    {
+      "norad_id": 4,
+      "name": "EXPLORER 1",
+      "object_id": "1958-001A",
+      "raw_object_type": "PAY",
+      "object_type": "payload",
+      "ops_status_code": "D",
+      "owner": "US",
+      "launch_date": "1958-02-01",
+      "decay_date": "1970-03-31",
+      "launch_site": "AFETR",
+      "source_feed": "celestrak_satcat_csv"
+    },
+    {
+      "norad_id": 5,
+      "name": "VANGUARD 1",
+      "object_id": "1958-002B",
+      "raw_object_type": "PAY",
+      "object_type": "payload",
+      "ops_status_code": "",
+      "owner": "US",
+      "launch_date": "1958-03-17",
+      "decay_date": null,
+      "launch_site": "AFETR",
+      "source_feed": "celestrak_satcat_csv"
+    }
+  ]
+}

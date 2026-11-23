@@ -31,7 +31,7 @@ def map_satcat_object_type(raw_type: str) -> str:
     - String containing 'PAY' -> 'payload'
     - String containing 'ROCKET', 'R/B', 'STAGE' -> 'rocket_body'
     - String containing 'DEB' -> 'debris'
-    - Default fallback -> 'payload'
+    - Default fallback -> 'unknown'
     """
     if not raw_type:
         return "unknown"
@@ -56,12 +56,20 @@ def map_satcat_object_type(raw_type: str) -> str:
     return "unknown"
 
 
-def fetch_raw_satcat_csv(url: str = CELESTRAK_BULK_SATCAT_URL, timeout_sec: int = 90, cache_path: str = "d:/Downloads/ephemeris1/tmp/satcat_bulk_cache.csv") -> str:
+def default_satcat_cache_path() -> str:
+    """Offline fallback cache location (gitignored). Override with EPHEMERIS_CACHE_DIR."""
+    import os
+    return os.path.join(os.getenv("EPHEMERIS_CACHE_DIR", "data/cache"), "satcat_bulk_cache.csv")
+
+
+def fetch_raw_satcat_csv(url: str = CELESTRAK_BULK_SATCAT_URL, timeout_sec: int = 90, cache_path: str | None = None) -> str:
     """
     Fetches raw CSV content from CelesTrak bulk SATCAT endpoint.
     Uses curl.exe with direct file output (-o) to prevent stdout pipe buffering stalls.
     """
     import os
+    if cache_path is None:
+        cache_path = default_satcat_cache_path()
     norm_path = os.path.normpath(os.path.abspath(cache_path))
     logger.info(f"Fetching SATCAT bulk CSV from {url} to {norm_path} (timeout={timeout_sec}s)...")
     t0 = time.time()
@@ -307,7 +315,10 @@ if __name__ == "__main__":
         "stats": stats,
         "sample_records": records[:5]
     }
-    with open("d:/Downloads/ephemeris1/tmp/task2_standalone_out.json", "w") as f:
+    import os
+    probe_out = os.path.join(os.getenv("EPHEMERIS_LOG_DIR", "logs"), "satcat_standalone_probe.json")
+    os.makedirs(os.path.dirname(probe_out), exist_ok=True)
+    with open(probe_out, "w") as f:
         json.dump(out_dump, f, indent=2)
-        
-    print("\nSaved standalone probe to d:/Downloads/ephemeris1/tmp/task2_standalone_out.json", flush=True)
+
+    print(f"\nSaved standalone probe to {probe_out}", flush=True)

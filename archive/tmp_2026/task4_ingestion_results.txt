@@ -1,0 +1,57 @@
+=== TASK 4: NEW NORAD CATALOG INGESTION & TLE COVERAGE GAP ANALYSIS ===
+
+--- 1. PRE-INSERT OVERLAP & TLE COVERAGE ANALYSIS ---
+Existing entities count: 18,777
+Total satcat_staging catalog size: 70,244
+New NORAD IDs to insert: 51,467
+New NORAD IDs with existing TLE coverage: 0
+
+--- 2. PRE-TRANSACTION ALERTS AND CASES COUNTS ---
+SELECT COUNT(*) FROM alerts; => 5016
+SELECT COUNT(*) FROM cases;  => 1
+
+--- 3. EXECUTING TRANSACTIONAL INSERT OF NEW NORAD IDS ---
+Entities bulk INSERT status: INSERT 0 51467
+
+--- 4. POST-TRANSACTION ALERTS AND CASES COUNTS ---
+SELECT COUNT(*) FROM alerts; => 5016
+SELECT COUNT(*) FROM cases;  => 1
+
+Alerts Delta: 0 | Cases Delta: 0
+Side-effects verification: PASSED (0 side effects)
+
+--- 5. POST-INSERT ENTITIES SUMMARY METRICS ---
+Total entities count post-INSERT: 70,244 (reconciles 18,777 + 51,467 = 70,244)
+
+--- NEWLY INSERTED ENTITIES BREAKDOWN BY OBJECT_TYPE ---
+ object_type | count 
+-------------+-------
+ debris      | 33179
+ payload     | 11258
+ rocket_body |  6871
+ unknown     |   159
+(4 rows)
+
+--- 6. TLE COVERAGE GAP ANALYSIS ---
+Entities WITH TLE history: 239,002
+Entities WITHOUT TLE history (TLE Gap): 51,467
+
+ object_type | ops_status_code | count_without_tle 
+-------------+-----------------+-------------------
+ debris      | D               | 23328
+ debris      | <empty>         |  9851
+ payload     | D               |  7537
+ rocket_body | D               |  4457
+ rocket_body | <empty>         |  2414
+ payload     | <empty>         |  1508
+ payload     | -               |  1496
+ payload     | +               |   704
+ unknown     | D               |   110
+ unknown     | <empty>         |    49
+ payload     | X               |     7
+ payload     | P               |     6
+(12 rows)
+
+--- 7. EXPLICIT TLE COVERAGE OUTCOME DECLARATION ---
+OUTCOME: (b)
+EXPLANATION: The 51,467 newly-discovered catalog objects inserted into the entities table currently have 0 TLE records in the tle_history table. They are cataloged metadata records (with ops_status_code, satcat_object_type, country, launch_date, decay_date) but will remain classified-but-invisible on the 3D globe dashboard until a TLE ingestion process populates their orbital elements in tle_history.

@@ -1,0 +1,65 @@
+=== TASK 6: RAW API RESPONSE COUNTS FOR ?filter=active vs ?filter=all ===
+
+--- 1. GET /entities/stats/summary ---
+GET /entities/stats/summary?filter=active [Status: 200]:
+{
+  "total_entities": 70244,
+  "active_entities": 16806,
+  "by_type": {
+    "payload": 16806
+  },
+  "alerts_last_24h": 158,
+  "open_cases": 1,
+  "filter_applied": "active"
+}
+
+GET /entities/stats/summary?filter=all [Status: 200]:
+{
+  "total_entities": 70244,
+  "active_entities": 16806,
+  "by_type": {
+    "debris": 35834,
+    "payload": 27373,
+    "rocket_body": 6877,
+    "unknown": 160
+  },
+  "alerts_last_24h": 158,
+  "open_cases": 1,
+  "filter_applied": "all"
+}
+
+--- 2. GET /entities (listing) ---
+GET /entities?filter=active&limit=5000: Count = 5,000
+Sample Active Entity: {
+  "id": 187251,
+  "norad_id": 41173,
+  "name": "DAMPE",
+  "object_type": "payload",
+  "country": "PRC",
+  "launch_date": "2015-12-17",
+  "first_seen": "2026-07-30T18:49:45.371571Z",
+  "last_seen": "2026-08-09T10:43:06.094193Z",
+  "ops_status_code": "+",
+  "satcat_object_type": "PAY",
+  "decay_date": null
+}
+GET /entities?filter=all&limit=5000: Count = 5,000
+Sample All Entity: {
+  "id": 4033291,
+  "norad_id": 100245,
+  "name": "ELECTRON R/B",
+  "object_type": "rocket_body",
+  "country": "US",
+  "launch_date": "2026-08-06",
+  "first_seen": "2026-08-09T10:33:56.166412Z",
+  "last_seen": "2026-08-09T10:43:06.094193Z",
+  "ops_status_code": "",
+  "satcat_object_type": "R/B",
+  "decay_date": null
+}
+
+--- 3. GET /entities/positions/bulk ---
+GET /entities/positions/bulk?filter=active&limit=20000: Count = 16,089
+GET /entities/positions/bulk?filter=all&limit=20000: Count = 18,766
+
+=== TASK 6 API FILTERING TEST COMPLETE ===

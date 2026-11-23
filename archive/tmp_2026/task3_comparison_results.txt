@@ -1,0 +1,59 @@
+=== TASK 3 SECTION 5.4 COMPARISON QUERIES RAW OUTPUT ===
+
+--- QUERY 1: OBJECT_TYPE DIFF (entities vs satcat_staging) ---
+SQL:
+SELECT e.object_type AS entity_type, s.object_type AS satcat_type, COUNT(*)
+            FROM entities e
+            JOIN satcat_staging s ON e.norad_id = s.norad_id
+            GROUP BY e.object_type, s.object_type
+            ORDER BY e.object_type, s.object_type;
+
+Raw Output:
+ entity_type | satcat_type | count 
+-------------+-------------+-------
+ debris      | debris      |  2654
+ payload     | payload     | 16097
+ payload     | unknown     |     1
+ rocket_body | debris      |     1
+ rocket_body | payload     |    18
+ rocket_body | rocket_body |     6
+(6 rows)
+
+
+--- QUERY 2: SATCAT_STAGING BREAKDOWN BY OBJECT_TYPE ---
+SQL:
+SELECT object_type, COUNT(*)
+            FROM satcat_staging
+            GROUP BY object_type
+            ORDER BY COUNT(*) DESC;
+
+Raw Output:
+ object_type | count 
+-------------+-------
+ debris      | 35834
+ payload     | 27373
+ rocket_body |  6877
+ unknown     |   160
+(4 rows)
+
+
+--- QUERY 3: OPS_STATUS_CODE DISTRIBUTION IN SATCAT_STAGING ---
+SQL:
+SELECT ops_status_code, COUNT(*)
+            FROM satcat_staging
+            GROUP BY ops_status_code
+            ORDER BY COUNT(*) DESC;
+
+Raw Output:
+ ops_status_code | count 
+-----------------+-------
+ D               | 35449
+ <empty>         | 16481
+ +               | 16265
+ -               |  1500
+ P               |   504
+ B               |    23
+ X               |    16
+ S               |     6
+(8 rows)
+

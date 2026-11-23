@@ -1,0 +1,15 @@
+=== CORRECTED TLE COVERAGE QUERY & OVERLAP ANALYSIS ===
+
+--- 1. DISTINCT ENTITY TLE COVERAGE (RECONCILED TO 70,244 TOTAL ENTITIES) ---
+Total DISTINCT Entities: 70,244
+DISTINCT Entities WITH TLE history: 18,777
+DISTINCT Entities WITHOUT TLE history (TLE Gap): 51,467
+Reconciliation Check: 18,777 + 51,467 = 70,244 (PASSED)
+
+--- 2. OVERLAP ANALYSIS FOR 51,467 NEWLY INSERTED NORAD IDS ---
+Newly inserted NORAD IDs (51,467) with existing TLE coverage: 0
+
+--- 3. EXPLICIT ANSWER TO TLE COVERAGE AUTOMATION ---
+QUESTION: Will any of the 51,467 newly-inserted objects get TLE coverage automatically through existing TLE group ingestion?
+ANSWER: ZERO (0).
+EXPLANATION: The existing CelesTrak TLE group ingestion (stations, starlink, active, cosmos-1408-debris, fengyun-1c-debris, iridium-33-debris, cosmos-2251-debris, last-30-days, science, geostationary) pulls TLEs for ~18,777 active/popular objects. None of the 51,467 newly-inserted objects (primarily historic/decayed debris, rocket bodies, and inactive catalog entries) are included in those selective groups. Therefore, these 51,467 objects are classified-but-invisible on the 3D globe and will NEVER automatically get position data unless TLE ingestion scope is separately expanded to fetch full-catalog bulk TLEs (e.g., via Space-Track or CelesTrak full bulk TLE files) in a future brief.

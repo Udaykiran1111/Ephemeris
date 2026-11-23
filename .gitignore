@@ -31,3 +31,6 @@ _to_delete/
 *.sql.gz
 ephemeris_backup*.sql
 *.zip
+
+# --- Local caches (e.g. SATCAT offline fallback) ---
+data/cache/

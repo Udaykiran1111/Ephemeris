@@ -1,0 +1,51 @@
+{
+  "pub_satcat_json_err": "Expecting value: line 1 column 1 (char 0)",
+  "pub_satcat_csv": {
+    "url": "https://celestrak.org/pub/satcat.csv",
+    "status_code": 200,
+    "elapsed_sec": 19.76,
+    "total_records": 70244,
+    "max_norad_id": 100245,
+    "count_ge_60k": 10245,
+    "count_ge_100k": 246,
+    "fields": [
+      "OBJECT_NAME",
+      "OBJECT_ID",
+      "NORAD_CAT_ID",
+      "OBJECT_TYPE",
+      "OPS_STATUS_CODE",
+      "OWNER",
+      "LAUNCH_DATE",
+      "LAUNCH_SITE",
+      "DECAY_DATE",
+      "PERIOD",
+      "INCLINATION",
+      "APOGEE",
+      "PERIGEE",
+      "RCS",
+      "DATA_STATUS_CODE",
+      "ORBIT_CENTER",
+      "ORBIT_TYPE"
+    ],
+    "sample_record": {
+      "OBJECT_NAME": "SL-1 R/B",
+      "OBJECT_ID": "1957-001A",
+      "NORAD_CAT_ID": "1",
+      "OBJECT_TYPE": "R/B",
+      "OPS_STATUS_CODE": "D",
+      "OWNER": "CIS",
+      "LAUNCH_DATE": "1957-10-04",
+      "LAUNCH_SITE": "TYMSC",
+      "DECAY_DATE": "1957-12-01",
+      "PERIOD": "96.19",
+      "INCLINATION": "65.10",
+      "APOGEE": "938",
+      "PERIGEE": "214",
+      "RCS": "20.4200",
+      "DATA_STATUS_CODE": "",
+      "ORBIT_CENTER": "EA",
+      "ORBIT_TYPE": "IMP"
+    }
+  },
+  "records_special_all_err": "Expecting value: line 1 column 1 (char 0)"
+}

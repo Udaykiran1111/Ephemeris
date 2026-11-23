@@ -1,0 +1,11 @@
+# Normalise text; never touch binary artefacts (PDF reports, images, archives, DB dumps).
+* text=auto
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.zip binary
+*.gz binary
+*.sqlite3 binary
+*.pyc binary
