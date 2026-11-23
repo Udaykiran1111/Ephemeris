@@ -1,0 +1,33 @@
+# --- Secrets (matches at any depth: root, backend/, frontend/) ---
+.env
+.env.*
+!.env.example
+
+# --- Environments / dependencies ---
+venv/
+.venv/
+node_modules/
+
+# --- Build output / caches ---
+dist/
+__pycache__/
+*.pyc
+*.tsbuildinfo
+
+# --- Runtime data ---
+chroma_data/
+logs/
+*.log
+background_status.txt
+satcat_daily_status.txt
+ingestion_profile.txt
+delete_result.txt
+
+# --- Scratch / staging for removal (kept on disk, never deleted) ---
+tmp/
+_to_delete/
+
+# --- Database dumps and bundles (backups live in D:\Downloads\backups\) ---
+*.sql.gz
+ephemeris_backup*.sql
+*.zip

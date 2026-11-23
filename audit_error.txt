@@ -1,0 +1,6 @@
+STEP 1: Script started
+STEP 2: Imports success
+STEP 3: Plan modules imported
+STEP 4: Request created
+STEP 5: Simulation done (516 points)
+STEP 6: Output written successfully

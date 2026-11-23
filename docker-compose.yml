@@ -1,0 +1,19 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    container_name: ephemeris1-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ephemeris
+      POSTGRES_PASSWORD: ephemeris
+      POSTGRES_DB: ephemeris
+    ports:
+      - "5435:5432"
+    volumes:
+      - ephemeris_pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql
+
+volumes:
+  ephemeris_pgdata:

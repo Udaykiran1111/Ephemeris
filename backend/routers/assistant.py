@@ -1,0 +1,31 @@
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+from backend.db import get_pool
+from backend.auth import get_current_user
+from backend.audit import log_action
+from backend.assistant import ask_assistant
+
+router = APIRouter(prefix="/assistant", tags=["assistant"])
+
+
+class AskRequest(BaseModel):
+    question: str
+
+
+class AskResponse(BaseModel):
+    answer: str
+    queries_run: list[str]
+    incidents_retrieved: list[dict]
+
+
+@router.post("/ask", response_model=AskResponse)
+async def ask(body: AskRequest, user: dict = Depends(get_current_user)):
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        result = await ask_assistant(conn, body.question)
+
+    await log_action(user["username"], "query", "assistant", None, {
+        "question": body.question,
+        "queries_run": result["queries_run"],
+    })
+    return result

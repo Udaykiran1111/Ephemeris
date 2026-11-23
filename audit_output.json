@@ -1,0 +1,34 @@
+{
+  "plan_name": "Fresh Real Launch Audit",
+  "vehicle_class": "falcon9_leo",
+  "liftoff_time": "2026-08-15T06:44:49+00:00",
+  "duration_sec": 515.0,
+  "final_alt_km": 196.77827566710766,
+  "final_vel_kms": 7.95338737683235,
+  "total_points": 516,
+  "final_point": {
+    "t_sec": 515.0,
+    "timestamp": "2026-08-15T06:53:24+00:00",
+    "alt_km": 196.77827566710766,
+    "pos_eci": [
+      922.1882016834721,
+      -4748.952221590236,
+      4452.699473345315
+    ],
+    "vel_eci": [
+      -0.7317353089451497,
+      5.481860257461464,
+      5.715780114845536
+    ]
+  },
+  "calculations": {
+    "r_mag_km": 6574.915275667107,
+    "v_mag_kms": 7.95338737683235,
+    "epsilon_km2_s2": -28.996237151433498,
+    "semi_major_axis_a_km": 6873.313246099834,
+    "angular_momentum_h_mag": 52277.73252990254,
+    "eccentricity_e": 0.04961568561138449,
+    "perigee_alt_km": 154.15209697277987,
+    "apogee_alt_km": 836.2003952268888
+  }
+}

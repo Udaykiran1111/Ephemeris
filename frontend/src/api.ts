@@ -1,0 +1,806 @@
+export type LivePosition = {
+  entity_id: number;
+  norad_id: number;
+  name: string;
+  object_type: "payload" | "rocket_body" | "debris" | "unknown";
+  latitude: number;
+  longitude: number;
+  altitude_km: number;
+  eci_x_km: number;
+  eci_y_km: number;
+  eci_z_km: number;
+  computed_at: string;
+  description?: string;
+};
+
+/** A catalogue record can exist without a current propagatable orbital state. */
+export type CatalogEntity = {
+  id: number;
+  norad_id: number;
+  name: string;
+  object_type: LivePosition["object_type"];
+  country: string | null;
+  launch_date: string | null;
+  first_seen: string;
+  last_seen: string;
+  ops_status_code: string | null;
+  satcat_object_type: string | null;
+  decay_date: string | null;
+};
+
+export type TleHistoryPoint = {
+  epoch: string;
+  inclination_deg: number | null;
+  eccentricity: number | null;
+  apogee_km: number | null;
+  perigee_km: number | null;
+  mean_motion_rev_per_day: number | null;
+};
+
+const API_BASE = import.meta.env.VITE_API_URL || "/api";
+
+
+export type CatalogFilterTier = "active" | "in_orbit" | "all";
+
+export type EntityStats = {
+  total_entities: number;
+  in_orbit_entities: number;
+  active_entities: number;
+  by_type: Record<string, number>;
+  alerts_last_24h: number;
+  open_cases: number;
+  filter_applied: string;
+  with_tle: number;
+  without_tle: number;
+};
+
+export type Alert = {
+  id: number;
+  entity_id: number;
+  related_entity_id: number | null;
+  rule: string;
+  trigger_value: number | null;
+  threshold_value: number | null;
+  detail: Record<string, unknown>;
+  created_at: string;
+  status: string;
+};
+
+export async function fetchEntityStats(
+  filter: CatalogFilterTier = "active",
+  signal?: AbortSignal
+): Promise<EntityStats> {
+  const res = await fetch(`${API_BASE}/entities/stats/summary?filter=${filter}`, { signal });
+  if (!res.ok) throw new Error("Failed to fetch stats");
+  return res.json();
+}
+
+export async function fetchRecentAlerts(hours = 24): Promise<Alert[]> {
+  const token = localStorage.getItem("ephemeris_token");
+  const res = await fetch(`${API_BASE}/alerts?hours=${hours}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error("Failed to fetch alerts");
+  return res.json();
+}
+
+export async function fetchBulkPositions(
+  objectType?: string,
+  limit = 2000,
+  q?: string,
+  filter: CatalogFilterTier = "active",
+  signal?: AbortSignal
+): Promise<LivePosition[]> {
+  const params = new URLSearchParams();
+  if (objectType) params.set("object_type", objectType);
+  params.set("limit", String(limit));
+  params.set("filter", filter);
+  if (q) params.set("q", q);
+  const res = await fetch(`${API_BASE}/entities/positions/bulk?${params.toString()}`, { signal });
+  if (!res.ok) throw new Error("Failed to fetch bulk positions");
+  return res.json();
+}
+
+export async function fetchCatalogEntities(
+  filter: CatalogFilterTier = "all",
+  limit = 5000,
+  signal?: AbortSignal,
+): Promise<CatalogEntity[]> {
+  const params = new URLSearchParams({ filter, limit: String(limit) });
+  const res = await fetch(`${API_BASE}/entities?${params.toString()}`, { signal });
+  if (!res.ok) throw new Error("Failed to fetch catalogue records");
+  return res.json();
+}
+
+export async function fetchEntity(entityId: number, signal?: AbortSignal): Promise<CatalogEntity> {
+  const res = await fetch(`${API_BASE}/entities/${entityId}`, { signal });
+  if (!res.ok) throw new Error("Failed to fetch catalogue entity");
+  return res.json();
+}
+
+export type SpaceNewsItem = {
+  id: number;
+  title: string;
+  summary: string;
+  url: string;
+  image_url: string | null;
+  news_site: string;
+  published_at: string;
+};
+
+export type ApodItem = {
+  title: string;
+  explanation: string;
+  url: string;
+  media_type: string;
+  date: string;
+};
+
+export type UpcomingLaunch = {
+  id: number;
+  launch_library_id: string;
+  name: string;
+  provider: string | null;
+  vehicle: string | null;
+  net: string | null;
+  status: string | null;
+  pad_location: string | null;
+  entity_id: number | null;
+};
+
+export async function fetchSpaceNews(limit = 6): Promise<SpaceNewsItem[]> {
+  const res = await fetch(`${API_BASE}/public/space-news?limit=${limit}`);
+  if (!res.ok) throw new Error("Failed to fetch space news");
+  return res.json();
+}
+
+export async function fetchApod(): Promise<ApodItem> {
+  const res = await fetch(`${API_BASE}/public/apod`);
+  if (!res.ok) throw new Error("Failed to fetch APOD");
+  return res.json();
+}
+
+export async function fetchUpcomingLaunches(limit = 6): Promise<UpcomingLaunch[]> {
+  const res = await fetch(`${API_BASE}/launches/upcoming?limit=${limit}`);
+  if (!res.ok) throw new Error("Failed to fetch upcoming launches");
+  return res.json();
+}
+
+export async function subscribeToLaunches(email: string, filterType: "all" | "provider" | "vehicle", filterValue?: string) {
+  const res = await fetch(`${API_BASE}/subscriptions/launches`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email, filter_type: filterType, filter_value: filterValue }),
+  });
+  if (!res.ok) throw new Error("Subscription failed");
+  return res.json();
+}
+
+export async function fetchEntityHistory(entityId: number, days = 30): Promise<TleHistoryPoint[]> {
+  const res = await fetch(`${API_BASE}/entities/${entityId}/history?days=${days}`);
+  if (!res.ok) throw new Error("Failed to fetch entity history");
+  return res.json();
+}
+
+export type Case = {
+  id: number;
+  title: string;
+  status: "open" | "under_review" | "closed" | "escalated";
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  notes: string | null;
+};
+
+export async function updateAlertStatus(alertId: number, status: 'open' | 'acknowledged' | 'dismissed'): Promise<Alert> {
+  const token = localStorage.getItem("ephemeris_token");
+  const res = await fetch(`${API_BASE}/alerts/${alertId}/status?new_status=${status}`, {
+    method: "PATCH",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error("Failed to update alert status");
+  return res.json();
+}
+
+export async function fetchCases(status?: string): Promise<Case[]> {
+  const token = localStorage.getItem("ephemeris_token");
+  const params = new URLSearchParams();
+  if (status) params.set("status", status);
+  const res = await fetch(`${API_BASE}/cases?${params.toString()}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error("Failed to fetch cases");
+  return res.json();
+}
+
+export async function createCase(title: string, notes: string | null, alertIds: number[]): Promise<Case> {
+  const token = localStorage.getItem("ephemeris_token");
+  const res = await fetch(`${API_BASE}/cases`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ title, notes, alert_ids: alertIds }),
+  });
+  if (!res.ok) throw new Error("Failed to create case");
+  return res.json();
+}
+
+export async function updateCase(caseId: number, status?: string, notes?: string): Promise<Case> {
+  const token = localStorage.getItem("ephemeris_token");
+  const res = await fetch(`${API_BASE}/cases/${caseId}`, {
+    method: "PATCH",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ status, notes }),
+  });
+  if (!res.ok) throw new Error("Failed to update case");
+  return res.json();
+}
+
+export async function deleteCase(caseId: number): Promise<{ deleted: number }> {
+  const token = localStorage.getItem("ephemeris_token");
+  const res = await fetch(`${API_BASE}/cases/${caseId}`, {
+    method: "DELETE",
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error("Failed to delete case");
+  return res.json();
+}
+
+export type AssistantResponse = {
+  answer: string;
+  queries_run: string[];
+  incidents_retrieved: any[];
+};
+
+export async function askAssistant(question: string): Promise<AssistantResponse> {
+  const token = localStorage.getItem("ephemeris_token");
+  const res = await fetch(`${API_BASE}/assistant/ask`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify({ question }),
+  });
+  if (!res.ok) throw new Error("Assistant request failed");
+  return res.json();
+}
+
+export type OverheadObject = {
+  entity_id: number;
+  norad_id: number;
+  name: string;
+  object_type: string;
+  elevation_deg: number;
+  azimuth_deg: number;
+  range_km: number;
+};
+
+export async function fetchLookangles(lat: number, lon: number, minElevation = 10.0): Promise<OverheadObject[]> {
+  const res = await fetch(`${API_BASE}/lookangle/overhead?lat=${lat}&lon=${lon}&min_elevation_deg=${minElevation}`);
+  if (!res.ok) throw new Error("Failed to fetch lookangles");
+  return res.json();
+}
+
+export async function fetchCaseAlerts(caseId: number): Promise<Alert[]> {
+  const token = localStorage.getItem("ephemeris_token");
+  const res = await fetch(`${API_BASE}/cases/${caseId}/alerts`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error("Failed to fetch case alerts");
+  return res.json();
+}
+
+export type EntityOrbitDetails = {
+  norad_id: number;
+  name: string;
+  object_type: string;
+  country: string;
+  launch_date: string;
+  launch_site: string;
+  decay_date: string;
+  rcs_size_class: string;
+  cospar_id: string;
+  tle_epoch: string;
+  tle_age_hours: number;
+  inclination_deg: number;
+  raan_deg: number;
+  eccentricity: number;
+  arg_perigee_deg: number;
+  mean_anomaly_deg: number;
+  mean_motion_rev_day: number;
+  bstar: number;
+  rev_at_epoch: number;
+  semi_major_axis_km: number;
+  apogee_km: number;
+  perigee_km: number;
+  period_min: number;
+  orbit_class: string;
+  is_sso: boolean;
+  dynamic_state: {
+    latitude: number;
+    longitude: number;
+    altitude_km: number;
+    velocity_km_s: number;
+    velocity_vector: number[];
+    eci_position: number[];
+    ecef_position: number[];
+  } | null;
+  ground_track: { lat: number; lon: number; time_offset_min: number }[];
+  orbit_ellipse: { x: number; y: number; z: number }[];
+  trends: {
+    mean_motion_drift_rev_day2: number;
+    inclination_drift_deg_day: number;
+    eccentricity_drift_day: number;
+    decay_rate_km_day: number;
+  };
+  nearby_entities: {
+    entity_id: number;
+    norad_id: number;
+    name: string;
+    object_type: string;
+    distance_km: number;
+    relative_velocity_km_s: number;
+    is_docked: boolean;
+  }[];
+  open_alert_count: number;
+  rag_incident: string | null;
+  provenance_data_source: string;
+};
+
+export async function fetchOrbitDetails(entityId: number): Promise<EntityOrbitDetails> {
+  const res = await fetch(`${API_BASE}/entities/${entityId}/orbit_details`);
+  if (!res.ok) throw new Error("Failed to fetch orbit details");
+  return res.json();
+}
+
+export async function fetchSystemLogs(): Promise<string[]> {
+  const res = await fetch(`${API_BASE}/entities/stats/system_logs`);
+  if (!res.ok) throw new Error("Failed to fetch system logs");
+  return res.json();
+}
+
+export async function fetchIssLiveFeed(): Promise<{ name: string; source: string; embed_url: string }> {
+  const res = await fetch(`${API_BASE}/launches/iss-live-feed`);
+  if (!res.ok) throw new Error("Failed to fetch ISS live feed");
+  return res.json();
+}
+
+// ==========================================
+// PLAN PILLAR V2 — Types & API Client
+// ==========================================
+// Every type mirrors a Pydantic model in backend/plan/models.py field-for-field.
+// Every function maps to one route in backend/routers/plan.py or mission.py.
+
+// ---------------------------------------------------------------------------
+// Trajectory
+// ---------------------------------------------------------------------------
+
+export interface PlanTrajectoryPoint {
+  t_sec: number;
+  timestamp: string;
+  alt_km: number;
+  pos_eci: [number, number, number];
+  vel_eci: [number, number, number];
+  perigee_km: number;
+  apogee_km: number;
+  stage_index: number;
+}
+
+export interface TrajectoryEvent {
+  label: string; // "LIFTOFF" | "MECO" | "STAGE-N-SEP" | "SECO" | "SECO / ORBIT INSERTION" | ...
+  t_sec: number;
+  timestamp: string;
+  alt_km: number;
+}
+
+export type TrajectoryConfidence = "validated" | "provided" | "approximate";
+
+export interface PlanTrajectoryTimeline {
+  plan_name: string;
+  vehicle_class: string;
+  liftoff_time: string;
+  duration_sec: number;
+  final_alt_km: number;
+  final_vel_kms: number;
+  achievable_perigee_km: number;
+  achievable_apogee_km: number;
+  termination_reason: string;
+  confidence: TrajectoryConfidence;
+  reference_frame: string | null;
+  source_reference_epoch_utc: string | null;
+  time_convention: string | null;
+  data_quality_warnings: string[];
+  events: TrajectoryEvent[];
+  points: PlanTrajectoryPoint[];
+}
+
+// ---------------------------------------------------------------------------
+// Conjunction
+// ---------------------------------------------------------------------------
+
+export type RiskLevel = "none" | "low" | "medium" | "high";
+
+export interface PlanConjunctionMatch {
+  norad_id: number;
+  entity_name: string | null;
+  trajectory_timestamp: string;
+  t_sec: number;
+  miss_distance_km: number;
+  relative_velocity_km_s: number;
+  risk_level: RiskLevel;
+  precedent_anomaly_count: number;
+  fuse_case_escalated: boolean;
+  tle_age_days: number | null;
+  screening_radius_km: number | null;
+}
+
+// ---------------------------------------------------------------------------
+// V4 Mission / Machine configuration + Pareto batch engine
+// ---------------------------------------------------------------------------
+
+export interface CustomVehicleStage {
+  thrust_n: number;
+  m_wet_kg: number;
+  m_dry_kg: number;
+  burn_time_s: number;
+  max_g: number;
+}
+
+export interface ProvidedTrajectoryPoint {
+  t_sec: number;
+  pos_eci_km: [number, number, number];
+  vel_eci_kms: [number, number, number];
+}
+
+/**
+ * V1 accepts TEME only because SGP4 catalogue states are TEME. The legacy
+ * point-field names do not establish their frame; this envelope does.
+ */
+export interface ProvidedTrajectory {
+  reference_frame: "TEME";
+  reference_epoch_utc: string;
+  time_convention: "seconds_since_reference_epoch";
+  position_units: "km";
+  velocity_units: "km/s";
+  points: ProvidedTrajectoryPoint[];
+}
+
+export interface PlanMissionRequest {
+  mission_name: string;
+  payload_name: string;
+  payload_mass_kg: number;
+  target_altitude_km: number;
+  target_inclination_deg: number;
+  vehicle_class: string;
+  custom_stages?: CustomVehicleStage[] | null;
+  custom_cd_area_m2?: number | null;
+  provided_trajectory?: ProvidedTrajectory | null;
+  launch_site_lat: number;
+  launch_site_lon: number;
+  launch_site_name: string;
+  candidate_launch_time: string; // ISO 8601
+  window_duration_hours: number;
+  num_candidates: number; // 8..32
+}
+
+export interface PlanScoreBreakdown {
+  risk_penalty: number;
+  propellant_efficiency_score: number | null;
+  orbital_accuracy_penalty: number;
+  total_score: number;
+}
+
+export type PlanStatus = "ACCEPTABLE" | "REJECTED";
+export type ScreeningOutcome = "CLEAR" | "CLOSE_APPROACH" | "CANNOT_SCREEN";
+export type ScanPhase = "hourly" | "minute_rescan" | "legacy";
+
+export interface EvaluatedPlanSummary {
+  plan_id: string;
+  candidate_launch_time: string;
+  rank: number;
+  trajectory_confidence: TrajectoryConfidence;
+  status: PlanStatus;
+  screening_outcome: ScreeningOutcome;
+  scan_phase: ScanPhase;
+  data_quality_warnings: string[];
+  rejection_reason: string;
+  rejection_detail: string;
+  worst_miss_distance_km: number | null;
+  total_conjunctions: number;
+  high_risk_count: number;
+  medium_risk_count: number;
+  low_risk_count: number;
+  achieved_perigee_km: number;
+  achieved_apogee_km: number;
+  achieved_inclination_deg: number;
+  delta_v_margin_pct: number | null;
+  score_breakdown: PlanScoreBreakdown;
+  closest_object: PlanConjunctionMatch | null;
+  nearby_objects: PlanConjunctionMatch[];
+  trajectory: PlanTrajectoryTimeline | null;
+}
+
+export interface MasterBatchPlanResponse {
+  batch_id: string;
+  mission_name: string;
+  vehicle_class: string;
+  total_simulated: number;
+  top_plans: EvaluatedPlanSummary[];
+  rejection_ledger: EvaluatedPlanSummary[];
+  generated_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// Best Launch Hour scanner (24h brute force)
+// ---------------------------------------------------------------------------
+
+export interface BestHourEntry {
+  hour_offset: number;
+  candidate_launch_time: string;
+  trajectory_confidence: TrajectoryConfidence;
+  status: PlanStatus;
+  screening_outcome: ScreeningOutcome;
+  rejection_reason: string;
+  risk_score: number;
+  worst_miss_distance_km: number | null;
+  total_conjunctions: number;
+  high_risk_count: number;
+  medium_risk_count: number;
+  achieved_perigee_km: number;
+  achieved_apogee_km: number;
+  reasoning: string;
+}
+
+export interface BestHourResult {
+  run_id: string;
+  machine_id: string;
+  mission_name: string;
+  base_launch_time: string;
+  scanned_hours: number;
+  entries: BestHourEntry[];
+  best_entry: BestHourEntry | null;
+  summary: string;
+  generated_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// Machine (saved config) + run history
+// ---------------------------------------------------------------------------
+
+export interface CreateMachineResponse {
+  machine_id: string;
+  config: PlanMissionRequest;
+  created_at: string;
+}
+
+export interface BatchRunSummary {
+  run_id: string;
+  created_at: string;
+  total_simulated: number;
+  top_plan_count: number;
+  rejected_count: number;
+  best_score: number | null;
+  included_best_hour_scan: boolean;
+}
+
+export interface BestHourRunSummary {
+  run_id: string;
+  created_at: string;
+  best_hour_offset: number | null;
+  best_launch_time: string | null;
+}
+
+export interface MachineSummary {
+  machine_id: string;
+  mission_name: string;
+  vehicle_class: string;
+  created_at: string;
+  last_run_at: string | null;
+  batch_run_count: number;
+  best_hour_run_count: number;
+}
+
+export interface MachineDetail {
+  machine_id: string;
+  config: PlanMissionRequest;
+  created_at: string;
+  batch_runs: BatchRunSummary[];
+  best_hour_runs: BestHourRunSummary[];
+}
+
+export interface RunBatchResponse {
+  batch_result: MasterBatchPlanResponse;
+  best_hour_result: BestHourResult | null;
+}
+
+export interface StartBatchJobResponse {
+  job_id: string;
+  machine_id: string;
+  total: number;
+}
+
+export type JobStatus = "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED";
+
+export interface BatchJobStatus {
+  job_id: string;
+  machine_id: string;
+  status: JobStatus;
+  total: number;
+  completed: number;
+  phase: string;
+  batch_result: MasterBatchPlanResponse | null;
+  best_hour_result: BestHourResult | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+// ---------------------------------------------------------------------------
+// Plan Pillar — Launch Site type (used by the Plan UI)
+// ---------------------------------------------------------------------------
+
+export interface PlanLaunchSite {
+  site_id: string;
+  name: string;
+  country: string;
+  lat: number;
+  lon: number;
+}
+
+interface RawLaunchSite {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  country: string;
+  operator?: string;
+  elevation_m?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Plan Pillar — Fetch helpers
+// ---------------------------------------------------------------------------
+
+async function planRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(`${res.status} ${res.statusText}: ${detail.slice(0, 300)}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+async function planRequestBlob(path: string, init?: RequestInit): Promise<Blob> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(`${res.status} ${res.statusText}: ${detail.slice(0, 300)}`);
+  }
+  return res.blob();
+}
+
+// GET /mission/launch-sites
+export async function listLaunchSites(): Promise<PlanLaunchSite[]> {
+  const raw = await planRequest<RawLaunchSite[]>("/mission/launch-sites");
+  return raw.map((s) => ({ site_id: s.id, name: s.name, country: s.country, lat: s.lat, lon: s.lon }));
+}
+
+// POST /plan/machines
+export function createMachine(config: PlanMissionRequest): Promise<CreateMachineResponse> {
+  return planRequest("/plan/machines", { method: "POST", body: JSON.stringify(config) });
+}
+
+// GET /plan/machines
+export function listMachines(): Promise<MachineSummary[]> {
+  return planRequest("/plan/machines");
+}
+
+// GET /plan/machines/{machine_id}
+export function getMachine(machineId: string): Promise<MachineDetail> {
+  return planRequest(`/plan/machines/${machineId}`);
+}
+
+// POST /plan/machines/{machine_id}/run — starts a background job, returns immediately.
+export function startBatchRun(machineId: string, alsoScanBestHour: boolean): Promise<StartBatchJobResponse> {
+  return planRequest(`/plan/machines/${machineId}/run`, {
+    method: "POST",
+    body: JSON.stringify({ also_scan_best_hour: alsoScanBestHour }),
+  });
+}
+
+// GET /plan/machines/{machine_id}/run-status/{job_id}
+export function getRunStatus(machineId: string, jobId: string): Promise<BatchJobStatus> {
+  return planRequest(`/plan/machines/${machineId}/run-status/${jobId}`);
+}
+
+// Polls getRunStatus() until COMPLETED or FAILED
+export async function pollBatchRun(
+  machineId: string,
+  jobId: string,
+  onUpdate: (status: BatchJobStatus) => void,
+  intervalMs = 800
+): Promise<BatchJobStatus> {
+  while (true) {
+    const status = await getRunStatus(machineId, jobId);
+    onUpdate(status);
+    if (status.status === "COMPLETED" || status.status === "FAILED") return status;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+}
+
+// POST /plan/machines/{machine_id}/best-hour
+export function runBestHour(machineId: string): Promise<BestHourResult> {
+  return planRequest(`/plan/machines/${machineId}/best-hour`, { method: "POST" });
+}
+
+// GET /plan/machines/{machine_id}/runs/{run_id}
+export function getBatchRun(machineId: string, runId: string): Promise<MasterBatchPlanResponse> {
+  return planRequest(`/plan/machines/${machineId}/runs/${runId}`);
+}
+
+// GET /plan/machines/{machine_id}/best-hour-runs/{run_id}
+export function getBestHourRun(machineId: string, runId: string): Promise<BestHourResult> {
+  return planRequest(`/plan/machines/${machineId}/best-hour-runs/${runId}`);
+}
+
+// POST /plan/pdf/machine — returns a PDF blob
+export function exportMachinePdf(machineId: string, runId?: string): Promise<Blob> {
+  return planRequestBlob("/plan/pdf/machine", {
+    method: "POST",
+    body: JSON.stringify({ machine_id: machineId, run_id: runId ?? null }),
+  });
+}
+
+// POST /plan/pdf/plan — returns a PDF blob. 1 plan_id = profile, 2+ = comparison.
+export function exportPlanPdf(machineId: string, runId: string, planIds: string[]): Promise<Blob> {
+  return planRequestBlob("/plan/pdf/plan", {
+    method: "POST",
+    body: JSON.stringify({ machine_id: machineId, run_id: runId, plan_ids: planIds }),
+  });
+}
+
+// Triggers a browser download for a PDF blob
+export function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// Legacy alias for non-plan report downloads
+export async function downloadReportFile(endpointUrl: string, filename: string): Promise<void> {
+  const token = localStorage.getItem("ephemeris_token");
+  const res = await fetch(endpointUrl, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error(`Report generation failed (${res.status})`);
+  const blob = await res.blob();
+  downloadBlob(blob, filename);
+}
+
+// ---------------------------------------------------------------------------
+// Type aliases — let V2 Plan components import by their original, shorter names.
+// These must come after the Plan-prefixed declarations above.
+// ---------------------------------------------------------------------------
+export type MissionRequest = PlanMissionRequest;
+export type TrajectoryTimeline = PlanTrajectoryTimeline;
+export type TrajectoryPoint = PlanTrajectoryPoint;
+export type ConjunctionMatch = PlanConjunctionMatch;
+export type LaunchSite = PlanLaunchSite;
+

@@ -1,0 +1,251 @@
+# Ephemeris API entry point with lifespan management v2
+import asyncio
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from backend.db import init_pool, close_pool, get_pool
+from backend.routers import entities, alerts, auth, cases, correlate, reports, assistant, launches, lookangle, public, subscriptions, plan, mission
+
+
+async def run_ingestion_background_loop():
+    import httpx
+    from datetime import datetime
+    from ingestion.celestrak_client import CelesTrakClient
+    from ingestion.main import run_ingestion_cycle
+    
+    with open("background_status.txt", "w") as f:
+        f.write("Background loop starting...\n")
+        
+    client = CelesTrakClient()
+    await asyncio.sleep(30)  # Initial startup delay (staggered)
+    print(f"[{datetime.now().isoformat()}] [INGESTION] Starting initial TLE ingestion cycle after 30s delay...")
+    while True:
+        try:
+            with open("background_status.txt", "a") as f:
+                f.write("Running cycle...\n")
+            pool = get_pool()
+            async with httpx.AsyncClient(timeout=30) as http_client:
+                new_tles = await run_ingestion_cycle(client, http_client, pool)
+            with open("background_status.txt", "a") as f:
+                f.write(f"Cycle complete: {new_tles} new TLEs ingested.\n")
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            with open("background_status.txt", "a") as f:
+                f.write(f"Background ingestion loop error: {e}\n")
+        # Poll every 5 minutes
+        await asyncio.sleep(300)
+
+
+async def run_anomaly_background_loop():
+    """
+    Runs all anomaly detection rules on a 12-hour schedule.
+    First run delayed 300s (5 min) to stagger background job startup.
+    All fabricated bootstrap data must be deleted before running —
+    this loop produces ONLY real, rate-normalized alerts.
+    """
+    from datetime import datetime
+    import time
+    await asyncio.sleep(300)  # Initial startup delay (staggered)
+    print(f"[{datetime.now().isoformat()}] [ANOMALY] Starting initial anomaly detection cycle after 300s delay...")
+    while True:
+        try:
+            from backend.anomaly import (
+                check_orbit_decay_and_maneuvers,
+                check_catalog_gaps,
+            )
+            pool = get_pool()
+            t0 = time.perf_counter()
+            async with pool.acquire() as conn:
+                decay_maneuver_count = await check_orbit_decay_and_maneuvers(conn)
+            async with pool.acquire() as conn:
+                gap_count = await check_catalog_gaps(conn)
+            elapsed = time.perf_counter() - t0
+            print(
+                f"[ANOMALY] Cycle complete in {elapsed:.1f}s — "
+                f"decay/maneuver alerts written: {decay_maneuver_count}, "
+                f"catalog_gap alerts written: {gap_count}"
+            )
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            print(f"[ANOMALY] Background loop error: {e}")
+        # Run every 12 hours
+        await asyncio.sleep(12 * 3600)
+
+
+
+
+async def run_satcat_background_loop():
+    """
+    Runs the 24-hour daily SATCAT bulk refresh loop independently of TLE ingestion.
+    Initial run delayed 900 seconds (15 min) after startup to stagger job execution.
+    Includes automated Sanity Gate: aborts refresh if fetched count < 25,000 floor.
+    Delegates pipeline execution to ingestion.satcat_bulk.refresh_satcat_database.
+    """
+    from datetime import datetime
+    import time
+    from ingestion.satcat_bulk import refresh_satcat_database
+    
+    await asyncio.sleep(900)  # Initial startup delay (staggered)
+    print(f"[{datetime.now().isoformat()}] [SATCAT_DAILY] Starting initial daily SATCAT refresh cycle after 900s delay...")
+    
+    while True:
+        try:
+            log_msg = f"[{datetime.now().isoformat()}] Starting 24-hour daily SATCAT refresh cycle...\n"
+            with open("satcat_daily_status.txt", "a") as f:
+                f.write(log_msg)
+            print("[SATCAT_DAILY] Starting 24-hour daily SATCAT refresh cycle...")
+            
+            t0 = time.time()
+            pool = get_pool()
+            result = await refresh_satcat_database(pool, sanity_floor=25000)
+            
+            dt = time.time() - t0
+            success_text = (
+                f"[{datetime.now().isoformat()}] SANITY GATE PASSED ({result['total_fetched']:,} records). "
+                f"Daily SATCAT refresh complete in {dt:.2f}s. Update: {result['update_status']}, Insert: {result['insert_status']}\n"
+            )
+            with open("satcat_daily_status.txt", "a") as f:
+                f.write(success_text)
+            print(f"[SATCAT_DAILY] {success_text.strip()}")
+
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            err_log = f"[{datetime.now().isoformat()}] SATCAT daily background loop error: {e}\n"
+            with open("satcat_daily_status.txt", "a") as f:
+                f.write(err_log)
+            print(f"[SATCAT_DAILY] Error: {e}")
+
+        # Sleep for 24 hours (86,400 seconds)
+        await asyncio.sleep(24 * 3600)
+
+
+
+async def run_conjunction_background_loop():
+    """
+    Runs conjunction/co-orbital proximity detection every 6 hours.
+    Checks a bounded watchlist (50 most recently tracked payloads + all stations)
+    to keep pairwise checks tractable.
+    First run delayed 600s (10 min) to let anomaly engine populate maneuver alerts first.
+    """
+    from datetime import datetime
+    import time
+    await asyncio.sleep(600)  # Initial startup delay (staggered)
+    print(f"[{datetime.now().isoformat()}] [CONJUNCTION] Starting initial conjunction check cycle after 600s delay...")
+    while True:
+        try:
+            from backend.conjunction import check_conjunctions
+            pool = get_pool()
+            t0 = time.perf_counter()
+            async with pool.acquire() as conn:
+                # Build watchlist: stations + 50 most recently tracked payloads
+                watchlist_rows = await conn.fetch(
+                    """
+                    (SELECT id FROM entities WHERE name ILIKE '%ISS%' OR name ILIKE '%TIANGONG%' OR name ILIKE '%CSS%')
+                    UNION
+                    (SELECT id FROM entities WHERE object_type = 'payload' ORDER BY last_seen DESC LIMIT 50)
+                    """
+                )
+                entity_ids = [r["id"] for r in watchlist_rows]
+                if len(entity_ids) < 2:
+                    print(f"[CONJUNCTION] Watchlist too small ({len(entity_ids)} entities), skipping")
+                else:
+                    pairs = len(entity_ids) * (len(entity_ids) - 1) // 2
+                    print(f"[CONJUNCTION] Checking {len(entity_ids)} objects ({pairs} pairs)...")
+                    alerts_written = await check_conjunctions(conn, entity_ids)
+                    elapsed = time.perf_counter() - t0
+                    print(f"[CONJUNCTION] Cycle complete in {elapsed:.1f}s — {alerts_written} alerts written")
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            print(f"[CONJUNCTION] Background loop error: {e}")
+        # Run every 6 hours
+        await asyncio.sleep(6 * 3600)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await init_pool()
+    
+    # Run DB pruning and seeding
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        from backend.seed_ops import prune_and_seed_db
+        try:
+            await prune_and_seed_db(conn)
+        except Exception as e:
+            print(f"[main] DB pruning and seeding failed: {e}")
+            
+    # Pre-load the RAG embedding model at startup, in a background thread,
+    # so it never blocks a live request the first time RAG is touched.
+    async def preload_rag_model():
+        import asyncio
+        from backend.rag import get_client, get_collection
+        def _load():
+            client = get_client()
+            get_collection(client)  # forces the SentenceTransformer model to download/load now
+            print("[RAG] Embedding model pre-loaded at startup.")
+        await asyncio.get_event_loop().run_in_executor(None, _load)
+
+    app.state.rag_preload_task = asyncio.create_task(preload_rag_model())
+
+    import os
+    enable_bg = os.getenv("ENABLE_BACKGROUND_JOBS", "true").lower() in ("true", "1", "yes")
+    if enable_bg:
+        print("[main] ENABLE_BACKGROUND_JOBS is true; starting background loops with staggered delays...")
+        # Start ingestion daemon loop (5-minute TLE polling, 30s initial delay)
+        app.state.ingestion_task = asyncio.create_task(run_ingestion_background_loop())
+        # Start anomaly detection daemon loop (runs every 12h, 300s initial delay)
+        app.state.anomaly_task = asyncio.create_task(run_anomaly_background_loop())
+        # Start conjunction/co-orbital proximity detection (runs every 6h, 600s initial delay)
+        app.state.conjunction_task = asyncio.create_task(run_conjunction_background_loop())
+        # Start SATCAT daily refresh daemon loop (runs every 24h, 900s initial delay)
+        app.state.satcat_task = asyncio.create_task(run_satcat_background_loop())
+    else:
+        print("[main] ENABLE_BACKGROUND_JOBS is false; skipping background loops.")
+    
+    yield
+    
+    # Clean up background tasks
+    for task_attr in ('ingestion_task', 'anomaly_task', 'conjunction_task', 'satcat_task', 'rag_preload_task'):
+        task = getattr(app.state, task_attr, None)
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            
+    await close_pool()
+
+
+app = FastAPI(title="Ephemeris API", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(entities.router)
+app.include_router(alerts.router)
+app.include_router(auth.router)
+app.include_router(cases.router)
+app.include_router(correlate.router)
+app.include_router(reports.router)
+app.include_router(assistant.router)
+app.include_router(launches.router)
+app.include_router(lookangle.router)
+app.include_router(public.router)
+app.include_router(subscriptions.router)
+app.include_router(plan.router)
+app.include_router(mission.router)
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok"}

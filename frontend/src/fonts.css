@@ -1,0 +1,32 @@
+/*
+  fonts.css — import this once globally (e.g. in your root index.html <head> or
+  your top-level CSS entry file), alongside the tailwind.config change noted in
+  SWAP_IN_GUIDE.md.
+
+  This uses Inter, not Apple's San Francisco font. See SWAP_IN_GUIDE.md,
+  section "Font — read before you swap this in" for why: SF Pro's license
+  restricts it to Apple-platform software and does not permit embedding it as
+  a web font served to arbitrary devices, which is exactly what "the same
+  font on every device" requires. Inter is free (SIL Open Font License),
+  metrically very close to SF Pro, and — being self-hosted here rather than
+  relying on each device's system fonts — is the piece that actually
+  guarantees identical rendering everywhere, which a system-font stack
+  (including one that lists SF Pro first) cannot: it only resolves to SF Pro
+  on Apple devices and falls back to whatever that OS ships otherwise.
+*/
+
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap");
+
+/* If you'd rather self-host instead of pulling from Google Fonts (recommended
+   for a production app, to avoid a third-party network dependency), download
+   the Inter static WOFF2 files from https://rsms.me/inter/ and replace the
+   @import above with local @font-face declarations, e.g.:
+
+   @font-face {
+     font-family: 'Inter';
+     src: url('/fonts/Inter-Regular.woff2') format('woff2');
+     font-weight: 400;
+     font-display: swap;
+   }
+   ... (repeat for 500, 600, 700)
+*/

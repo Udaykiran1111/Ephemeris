@@ -1,0 +1,395 @@
+"""
+Ephemeris Plan Pillar - High-Performance Conjunction Screening Engine
+
+For each timestep in the ascent trajectory timeline:
+1. Broad-phase culls the catalog to objects whose orbital perigee can
+   physically reach the trajectory's altitude ceiling (apogee/perigee filter),
+   eliminating the majority of objects before any SGP4 propagation runs.
+2. Propagates the surviving catalog to the trajectory timestamp via SGP4.
+3. Computes TEME-frame miss distance and relative velocity for V1 provided
+   trajectories (legacy response field names remain unchanged).
+4. Categorizes risk level (none | low | medium | high) using a threshold that
+   grows with TLE age (older TLEs carry more positional uncertainty).
+5. Fuse Cross-Link Extension: checks 14-day precedent anomaly alerts for
+   conflicting objects and escalates a Fuse case on medium/high risk matches
+   against an object with unexplained recent behavior.
+"""
+import math
+from datetime import datetime, timezone, timedelta
+from typing import Any
+
+import numpy as np
+from sgp4.api import Satrec
+
+from backend.propagation import propagate_positions_vectorized
+from backend.plan.models import TrajectoryTimeline, ConjunctionReport, ConjunctionMatch
+
+MU = 398600.4418   # km^3 / s^2
+R_EARTH = 6378.137  # km
+
+RISK_THRESHOLDS_KM = {
+    "high": 5.0,
+    "medium": 15.0,
+    "low": 50.0,
+}
+
+# The existing quality heuristic treats TLEs older than 14 days as stale.  A
+# provided-trajectory result now refuses to call a corridor clear when any
+# altitude-relevant catalogue record is beyond that quality boundary.
+MAX_SCREENABLE_TLE_AGE_DAYS = 14.0
+
+# Confidence-scaled screening margin (see evaluate_launch_conjunctions).
+# "validated" trajectories get no multiplier (1.0, implicit default) since
+# we've actually verified those flight paths; "provided" trajectories get a
+# small buffer since we haven't independently verified a customer's own
+# ephemeris; "approximate" gets the largest buffer since Tier 3 guidance is
+# documented as not reliably closing a precise orbit.
+CONFIDENCE_SCREENING_MULTIPLIER = {
+    "validated": 1.0,
+    "provided": 1.5,
+    "approximate": 3.0,
+}
+
+
+async def fetch_catalog_tles(conn: Any) -> list[dict]:
+    """Fetches entities with active TLE data from PostgreSQL (using latest epoch in tle_history)."""
+    if conn is None:
+        return []
+    rows = await conn.fetch(
+        """
+        SELECT DISTINCT ON (e.id) e.id as entity_id, e.norad_id, e.name, e.object_type, th.line1, th.line2
+        FROM entities e
+        JOIN tle_history th ON th.entity_id = e.id
+        WHERE th.line1 IS NOT NULL AND th.line2 IS NOT NULL
+        ORDER BY e.id, th.epoch DESC
+        """
+    )
+    return [dict(r) for r in rows]
+
+
+async def check_precedent_anomalies(conn: Any, entity_id: int, window_days: int = 14) -> int:
+    """Queries count of precedent behavioral anomaly alerts for this entity within the past N days."""
+    if conn is None:
+        return 0
+    cutoff = datetime.now(timezone.utc) - timedelta(days=window_days)
+    val = await conn.fetchval(
+        """
+        SELECT COUNT(*)
+        FROM alerts
+        WHERE entity_id = $1 AND created_at >= $2 AND rule IN ('maneuver_detected', 'orbit_decay_anomaly')
+        """,
+        entity_id, cutoff,
+    )
+    return val or 0
+
+
+async def escalate_fuse_case(
+    conn: Any,
+    plan_name: str,
+    norad_id: int,
+    entity_name: str,
+    miss_dist_km: float,
+    precedent_count: int,
+):
+    """Escalates a high-risk launch conjunction with an anomalous satellite to a Fuse case."""
+    title = f"[PLAN-FUSE] Launch Conflict: {plan_name} vs {entity_name} ({norad_id})"
+    existing_case_id = await conn.fetchval(
+        """
+        SELECT id FROM cases
+        WHERE title = $1 AND status IN ('open', 'under_review', 'escalated')
+        LIMIT 1
+        """,
+        title,
+    )
+    if existing_case_id:
+        return existing_case_id
+
+    notes = (
+        f"Launch corridor for plan '{plan_name}' conflicts with object {entity_name} (NORAD {norad_id}) "
+        f"at a closest approach of {miss_dist_km:.2f} km. Object has {precedent_count} precedent anomaly alerts "
+        f"in the preceding 14 days without published intent."
+    )
+
+    case_id = await conn.fetchval(
+        """
+        INSERT INTO cases (title, status, created_by, created_at, notes)
+        VALUES ($1, 'escalated', 'ephemeris_plan_engine', NOW(), $2)
+        RETURNING id
+        """,
+        title, notes,
+    )
+    return case_id
+
+
+def get_sat_epoch_dt_from_rec(rec: dict) -> datetime | None:
+    """Extracts the TLE epoch as a datetime from a record carrying line1/line2."""
+    try:
+        sat = Satrec.twoline2rv(rec["line1"], rec["line2"])
+        year = 2000 + sat.epochyr if sat.epochyr < 57 else 1900 + sat.epochyr
+        start_of_year = datetime(year, 1, 1, tzinfo=timezone.utc)
+        return start_of_year + timedelta(days=sat.epochdays - 1.0)
+    except Exception:
+        return None
+
+
+def compute_tle_scaled_screening_radius(age_days: float, base_radius_km: float = 25.0) -> tuple[float, float]:
+    """
+    Ephemeris Heuristic Screening Model - piecewise scaling factor for TLE age.
+    Operational heuristic approximation (not derived from a specific published TLE accuracy study):
+    - age <= 3 days: factor = 1.0 (fresh baseline)
+    - 3 < age <= 7 days: factor = 1.0 + 0.15 * (age - 3) (linear drift)
+    - 7 < age <= 14 days: factor = 1.6 + 0.25 * (age - 7) (accelerated divergence)
+    - age > 14 days: factor = min(10.0, 3.35 + 0.50 * (age - 14)) (stale cap)
+    """
+    if age_days <= 3.0:
+        factor = 1.0
+    elif age_days <= 7.0:
+        factor = 1.0 + 0.15 * (age_days - 3.0)
+    elif age_days <= 14.0:
+        factor = 1.6 + 0.25 * (age_days - 7.0)
+    else:
+        factor = min(10.0, 3.35 + 0.50 * (age_days - 14.0))
+    return base_radius_km * factor, factor
+
+
+def prefilter_catalog_by_altitude(catalog: list[dict], max_trajectory_alt_km: float, buffer_km: float = 100.0) -> list[dict]:
+    """
+    Broad-phase cull: keeps only objects whose orbital perigee altitude is at or
+    below the trajectory's maximum altitude plus a safety buffer. An object
+    whose perigee never dips that low can never physically intersect the
+    ascent corridor, so it's dropped before any per-timestep SGP4 work.
+    Objects that fail to parse are kept (fail-safe: never silently drop a
+    catalog entry we couldn't evaluate).
+    """
+    threshold_alt = max_trajectory_alt_km + buffer_km
+    filtered = []
+
+    for sat in catalog:
+        try:
+            rec = Satrec.twoline2rv(sat["line1"], sat["line2"])
+            n_rad_sec = rec.no / 60.0  # Satrec.no is Brouwer mean motion in rad/min
+            if n_rad_sec <= 0:
+                continue
+            sma = (MU / (n_rad_sec ** 2)) ** (1.0 / 3.0)
+            perigee_km = sma * (1.0 - rec.ecco) - R_EARTH
+            if perigee_km <= threshold_alt:
+                filtered.append(sat)
+        except Exception:
+            filtered.append(sat)
+    return filtered
+
+
+async def evaluate_launch_conjunctions(
+    conn: Any = None,
+    timeline: TrajectoryTimeline = None,
+    catalog: list[dict] | None = None,
+    threshold_km: float = 50.0,
+    sample_interval_sec: int = 15,
+) -> ConjunctionReport:
+    """
+    Evaluates supplied trajectory samples against an SGP4/TEME catalogue.
+
+    This is a sampled screen, not a continuous closest-approach solver.  The
+    caller receives at most one encounter per NORAD object: its closest sampled
+    approach inside the screening radius.  An absent catalogue or a catalogue
+    that produces no propagatable states is explicitly not screenable.
+    """
+    if catalog is None:
+        if conn is None:
+            raise ValueError("Either conn or catalog must be provided")
+        catalog = await fetch_catalog_tles(conn)
+
+    if not timeline.points:
+        return ConjunctionReport(
+            plan_name=timeline.plan_name,
+            candidate_launch_time=timeline.liftoff_time,
+            total_objects_scanned=0,
+            conjunctions_found=0,
+            matches=[],
+            screenable=False,
+            data_quality_warnings=["The trajectory contains no screenable state vectors."],
+            catalog_objects_available=len(catalog or []),
+            sampled_trajectory_points=0,
+        )
+
+    if not catalog:
+        return ConjunctionReport(
+            plan_name=timeline.plan_name,
+            candidate_launch_time=timeline.liftoff_time,
+            total_objects_scanned=0,
+            conjunctions_found=0,
+            matches=[],
+            screenable=False,
+            data_quality_warnings=["No active catalogue TLE records were available; a clear corridor cannot be determined."],
+            catalog_objects_available=0,
+            sampled_trajectory_points=0,
+        )
+
+    # 1. Broad-Phase Apogee/Perigee Culling
+    max_alt = max(p.alt_km for p in timeline.points)
+    culled_catalog = prefilter_catalog_by_altitude(catalog, max_trajectory_alt_km=max_alt, buffer_km=100.0)
+    # Looked up by norad_id when computing TLE age below - deliberately NOT
+    # read from the propagated output. The real project's propagation.py
+    # (propagate_positions_vectorized) does not pass line1/line2 through to
+    # its output records (it returns entity_id/norad_id/name/object_type/
+    # lat/lon/alt/eci fields only) - relying on the propagated record for
+    # line1/line2 would raise a KeyError the first time this ran against
+    # real data. The epoch only ever needs the ORIGINAL catalog entry, which
+    # is available here regardless of what the propagation output includes.
+    catalog_by_norad = {c["norad_id"]: c for c in culled_catalog}
+
+    if timeline.confidence == "provided":
+        # Do not discard customer-supplied points.  V1 has no interpolation,
+        # so every supplied state is relevant to its sampled minimum.
+        sampled_points = list(timeline.points)
+    else:
+        sampled_points = []
+        last_sample_t: float | None = None
+        for point in timeline.points:
+            if last_sample_t is None or point.t_sec - last_sample_t >= max(sample_interval_sec, 1):
+                sampled_points.append(point)
+                last_sample_t = point.t_sec
+        if sampled_points[-1] is not timeline.points[-1]:
+            sampled_points.append(timeline.points[-1])
+
+    # A clear verdict needs complete, timely coverage of every object that
+    # survived the conservative altitude prefilter.  An enlarged distance
+    # threshold is not a substitute for a TLE being too old to support a
+    # no-close-approach conclusion.
+    final_sample_dt = datetime.fromisoformat(sampled_points[-1].timestamp)
+    stale_norads: list[int] = []
+    future_epoch_norads: list[int] = []
+    unreadable_epoch_norads: list[int] = []
+    for record in culled_catalog:
+        tle_epoch = get_sat_epoch_dt_from_rec(record)
+        if tle_epoch is None:
+            unreadable_epoch_norads.append(record["norad_id"])
+            continue
+        age_days = (final_sample_dt - tle_epoch).total_seconds() / 86400.0
+        if age_days < 0.0:
+            future_epoch_norads.append(record["norad_id"])
+        elif age_days > MAX_SCREENABLE_TLE_AGE_DAYS:
+            stale_norads.append(record["norad_id"])
+
+    closest_by_norad: dict[int, ConjunctionMatch] = {}
+    propagated_state_count = 0
+
+    for point in sampled_points:
+        dt_epoch = datetime.fromisoformat(point.timestamp)
+        traj_pos = np.array(point.pos_eci, dtype=float)
+        traj_vel = np.array(point.vel_eci, dtype=float)
+
+        propagated = propagate_positions_vectorized(culled_catalog, at_time=dt_epoch)
+        propagated_state_count += len(propagated)
+
+        for sat_rec in propagated:
+            norad_id = sat_rec["norad_id"]
+            sat_pos = np.array([sat_rec["eci_x_km"], sat_rec["eci_y_km"], sat_rec["eci_z_km"]], dtype=float)
+            sat_vel = np.array([sat_rec["eci_vx_kms"], sat_rec["eci_vy_kms"], sat_rec["eci_vz_kms"]], dtype=float)
+
+            dist_km = float(np.linalg.norm(traj_pos - sat_pos))
+
+            original_rec = catalog_by_norad.get(norad_id, sat_rec)  # defensive fallback, should always hit
+            tle_dt = get_sat_epoch_dt_from_rec(original_rec)
+            if tle_dt is None:
+                # A propagated state should normally have a parseable TLE.
+                # Skip the encounter and let coverage completeness below
+                # prevent a false clear verdict.
+                continue
+            age_days = max(0.0, (dt_epoch - tle_dt).total_seconds() / 86400.0)
+            screening_radius_km, _ = compute_tle_scaled_screening_radius(age_days, base_radius_km=25.0)
+
+            effective_threshold = max(threshold_km, screening_radius_km)
+
+            # Confidence-scaled margin: an "approximate" trajectory (Tier 3 -
+            # universal guidance on a custom or not-yet-validated vehicle)
+            # has real, documented positional uncertainty of its own, on top
+            # of whatever the catalog's TLE age already contributes. Widening
+            # the screening radius here means lower trajectory confidence
+            # produces a bigger safety margin instead of a false sense of
+            # precision - the same principle as the TLE-age scaling above,
+            # applied to the OTHER side of the comparison (our own path,
+            # not just the catalog object's).
+            if timeline.confidence == "approximate":
+                effective_threshold *= CONFIDENCE_SCREENING_MULTIPLIER.get("approximate", 1.0)
+            elif timeline.confidence == "provided":
+                effective_threshold *= CONFIDENCE_SCREENING_MULTIPLIER.get("provided", 1.0)
+
+            if dist_km <= effective_threshold:
+                rel_vel = float(np.linalg.norm(traj_vel - sat_vel))
+                if dist_km < RISK_THRESHOLDS_KM["high"]:
+                    risk = "high"
+                elif dist_km < RISK_THRESHOLDS_KM["medium"]:
+                    risk = "medium"
+                else:
+                    risk = "low"
+
+                entity_id = sat_rec.get("entity_id")
+                precedent_count = 0
+                fuse_escalated = False
+
+                if conn and entity_id:
+                    precedent_count = await check_precedent_anomalies(conn, entity_id)
+                    if risk in ("medium", "high") and precedent_count > 0:
+                        await escalate_fuse_case(
+                            conn,
+                            timeline.plan_name,
+                            norad_id,
+                            sat_rec.get("name", f"NORAD-{norad_id}"),
+                            dist_km,
+                            precedent_count,
+                        )
+                        fuse_escalated = True
+
+                candidate = ConjunctionMatch(
+                    norad_id=norad_id,
+                    entity_name=sat_rec.get("name"),
+                    trajectory_timestamp=point.timestamp,
+                    t_sec=point.t_sec,
+                    miss_distance_km=round(dist_km, 3),
+                    relative_velocity_km_s=round(rel_vel, 3),
+                    risk_level=risk,
+                    precedent_anomaly_count=precedent_count,
+                    fuse_case_escalated=fuse_escalated,
+                    tle_age_days=round(age_days, 1),
+                    screening_radius_km=round(screening_radius_km, 1),
+                )
+                previous = closest_by_norad.get(norad_id)
+                if previous is None or candidate.miss_distance_km < previous.miss_distance_km:
+                    closest_by_norad[norad_id] = candidate
+
+    matches = sorted(closest_by_norad.values(), key=lambda m: m.miss_distance_km)
+    complete_propagation = propagated_state_count == len(culled_catalog) * len(sampled_points)
+    screenable = not culled_catalog or (
+        complete_propagation and not stale_norads and not future_epoch_norads and not unreadable_epoch_norads
+    )
+    warnings: list[str] = []
+    if culled_catalog and not complete_propagation:
+        warnings.append("One or more altitude-relevant catalogue TLEs did not propagate at every trajectory sample; a clear corridor cannot be determined.")
+    if stale_norads:
+        preview = ", ".join(str(norad) for norad in stale_norads[:6])
+        suffix = "" if len(stale_norads) <= 6 else ", …"
+        warnings.append(
+            f"{len(stale_norads)} altitude-relevant catalogue TLE(s) exceed the {MAX_SCREENABLE_TLE_AGE_DAYS:.0f}-day freshness boundary "
+            f"(NORAD {preview}{suffix}); a clear corridor cannot be determined."
+        )
+    if future_epoch_norads:
+        warnings.append(
+            "One or more altitude-relevant catalogue TLE epochs are later than the screening window; a historical clear corridor cannot be determined from future element sets."
+        )
+    if unreadable_epoch_norads:
+        warnings.append("One or more altitude-relevant catalogue TLE epochs could not be parsed; a clear corridor cannot be determined.")
+    if not culled_catalog:
+        warnings.append("No catalogue objects passed the altitude reachability prefilter for this trajectory; no nearby objects were propagated.")
+
+    return ConjunctionReport(
+        plan_name=timeline.plan_name,
+        candidate_launch_time=timeline.liftoff_time,
+        total_objects_scanned=len(culled_catalog),
+        conjunctions_found=len(matches),
+        matches=matches,
+        screenable=screenable,
+        data_quality_warnings=warnings,
+        catalog_objects_available=len(catalog),
+        sampled_trajectory_points=len(sampled_points),
+    )

@@ -1,0 +1,418 @@
+{
+  "fixture_format": "ephemeris.maneuver-pair-fixture.v1",
+  "purpose": "Offline deterministic regression data for the existing inclination-rate heuristic. This is not a labelled maneuver corpus.",
+  "database_recovery": {
+    "snapshot_utc": "2026-10-17T21:55:38.014744+00:00",
+    "transaction_isolation": "repeatable read",
+    "transaction_read_only": true,
+    "state_changed": false,
+    "recovery_method": "Retrospective lookup of alert curr_epoch followed by the latest same-entity TLE strictly earlier than curr_epoch minus one hour. This recovers a reproducible offline pair, but does not prove it was the scheduled detector's original two newest rows at processing time."
+  },
+  "threshold_deg_per_day": 0.1,
+  "cases": [
+    {
+      "case_id": "C1_starlink_34278_near_threshold",
+      "label": "unknown",
+      "label_reason": "No independently citable event-to-time evidence was recovered.",
+      "provenance_status": "retrospective_pair_recovered_original_detector_input_unverified",
+      "pair_key": "197417:190361:205334",
+      "previous": {
+        "history_id": 190361,
+        "entity_id": 197417,
+        "norad_id": 64391,
+        "name": "STARLINK-34278",
+        "object_type": "payload",
+        "epoch": "2026-08-02T21:56:34.315566+00:00",
+        "fetched_at": "2026-08-03T04:55:26.250570+00:00",
+        "source": "celestrak",
+        "line1": "1 64391U 25127X   26214.91428606  .00024688  00000+0  90291-3 0  9992",
+        "line2": "2 64391  42.9959  73.6829 0000686 229.1405 130.9388 15.27607162 64831",
+        "inclination_deg": 42.9959,
+        "eccentricity": 0.0000686,
+        "mean_motion_rev_per_day": 15.276071620000002,
+        "perigee_km": 482.4970926584674,
+        "apogee_km": 483.4384362321498
+      },
+      "current": {
+        "history_id": 205334,
+        "entity_id": 197417,
+        "norad_id": 64391,
+        "name": "STARLINK-34278",
+        "object_type": "payload",
+        "epoch": "2026-08-02T23:30:43.725599+00:00",
+        "fetched_at": "2026-08-03T18:35:24.683363+00:00",
+        "source": "celestrak",
+        "line1": "1 64391U 25127X   26214.97967275  .00023185  00000+0  84894-3 0  9991",
+        "line2": "2 64391  43.0026  73.3158 0001552 267.7653  92.3021 15.27597357 64846",
+        "inclination_deg": 43.0026,
+        "eccentricity": 0.0001552,
+        "mean_motion_rev_per_day": 15.27597357,
+        "perigee_km": 481.93227541366105,
+        "apogee_km": 484.06197144557336
+      },
+      "expected": {
+        "elapsed_seconds": 5649.410033,
+        "inclination_delta_deg": 0.006700000000002149,
+        "inclination_rate_deg_per_day": 0.10246733669865765,
+        "triggers_at_fixture_threshold": true
+      },
+      "alert_records": [
+        {"alert_id": 392348, "created_at": "2026-08-03T18:54:27.601469+00:00", "trigger_value": 0.10246733669865765}
+      ]
+    },
+    {
+      "case_id": "C2_starlink_35643_high_rate",
+      "label": "unknown",
+      "label_reason": "No independently citable event-to-time evidence was recovered.",
+      "provenance_status": "retrospective_pair_recovered_original_detector_input_unverified",
+      "pair_key": "199239:206645:220949",
+      "previous": {
+        "history_id": 206645,
+        "entity_id": 199239,
+        "norad_id": 66456,
+        "name": "STARLINK-35643",
+        "object_type": "payload",
+        "epoch": "2026-08-03T07:00:46.759982+00:00",
+        "fetched_at": "2026-08-03T18:35:24.683363+00:00",
+        "source": "celestrak",
+        "line1": "1 66456U 25262A   26215.29220787  .00026637  00000+0  97338-3 0  9993",
+        "line2": "2 66456  42.9998 188.5635 0001817 257.4084 102.6564 15.27600215 41326",
+        "inclination_deg": 42.9998,
+        "eccentricity": 0.0001817,
+        "mean_motion_rev_per_day": 15.27600215,
+        "perigee_km": 481.74189920956815,
+        "apogee_km": 484.23523224015116
+      },
+      "current": {
+        "history_id": 220949,
+        "entity_id": 199239,
+        "norad_id": 66456,
+        "name": "STARLINK-35643",
+        "object_type": "payload",
+        "epoch": "2026-08-03T08:35:00.024270+00:00",
+        "fetched_at": "2026-08-04T04:58:03.784888+00:00",
+        "source": "celestrak",
+        "line1": "1 66456U 25262A   26215.35763917 -.00040437  00000+0 -14692-2 0  9994",
+        "line2": "2 66456  42.9733 188.2204 0007456  49.5129 310.6371 15.27520277 41334",
+        "inclination_deg": 42.9733,
+        "eccentricity": 0.0007456,
+        "mean_motion_rev_per_day": 15.27520277,
+        "perigee_km": 478.1121003187145,
+        "apogee_km": 488.3437677083148
+      },
+      "expected": {
+        "elapsed_seconds": 5653.264288,
+        "inclination_delta_deg": -0.026499999999998636,
+        "inclination_rate_deg_per_day": 0.4050049464094473,
+        "triggers_at_fixture_threshold": true
+      },
+      "alert_records": [
+        {"alert_id": 392480, "created_at": "2026-08-04T04:58:23.281827+00:00", "trigger_value": 0.4050049464094473}
+      ]
+    },
+    {
+      "case_id": "C3_gaofen_13_longest_gap",
+      "label": "unknown",
+      "label_reason": "No independently citable event-to-time evidence was recovered.",
+      "provenance_status": "retrospective_pair_recovered_original_detector_input_unverified",
+      "pair_key": "188149:512544:536778",
+      "previous": {
+        "history_id": 512544,
+        "entity_id": 188149,
+        "norad_id": 46610,
+        "name": "GAOFEN-13 01",
+        "object_type": "payload",
+        "epoch": "2026-08-26T23:51:35.234804+00:00",
+        "fetched_at": "2026-08-27T09:40:35.937814+00:00",
+        "source": "celestrak",
+        "line1": "1 46610U 20071A   26238.99415781 -.00000364  00000+0  00000+0 0  9994",
+        "line2": "2 46610   0.2820  85.5290 0053139 117.8953 248.0109  1.00269555 21634",
+        "inclination_deg": 0.282,
+        "eccentricity": 0.0053139,
+        "mean_motion_rev_per_day": 1.00269555,
+        "perigee_km": 35563.15763151368,
+        "apogee_km": 36011.2826139426
+      },
+      "current": {
+        "history_id": 536778,
+        "entity_id": 188149,
+        "norad_id": 46610,
+        "name": "GAOFEN-13 01",
+        "object_type": "payload",
+        "epoch": "2026-08-27T23:48:40.921044+00:00",
+        "fetched_at": "2026-08-28T17:20:57.270048+00:00",
+        "source": "celestrak",
+        "line1": "1 46610U 20071A   26239.99214029 -.00000363  00000+0  00000+0 0  9996",
+        "line2": "2 46610   0.0842  79.5439 0058749 121.9801 250.2506  1.00275188 21640",
+        "inclination_deg": 0.0842,
+        "eccentricity": 0.0058749,
+        "mean_motion_rev_per_day": 1.00275188,
+        "perigee_km": 35537.93302434328,
+        "apogee_km": 36033.3489831316
+      },
+      "expected": {"elapsed_seconds": 86225.68624, "inclination_delta_deg": -0.1978, "inclination_rate_deg_per_day": 0.19819987227972913, "triggers_at_fixture_threshold": true},
+      "alert_records": [
+        {"alert_id": 409639, "created_at": "2026-08-28T17:24:03.439569+00:00", "trigger_value": 0.19819987227972913}
+      ]
+    },
+    {
+      "case_id": "C4_kuiper_00590_large_delta",
+      "label": "unknown",
+      "label_reason": "No independently citable event-to-time evidence was recovered.",
+      "provenance_status": "retrospective_pair_recovered_original_detector_input_unverified",
+      "pair_key": "201890:185531:198117",
+      "previous": {
+        "history_id": 185531,
+        "entity_id": 201890,
+        "norad_id": 69276,
+        "name": "KUIPER-00590",
+        "object_type": "payload",
+        "epoch": "2026-08-02T14:00:01.999882+00:00",
+        "fetched_at": "2026-08-02T18:26:17.967522+00:00",
+        "source": "celestrak",
+        "line1": "1 69276U 26118K   26214.58335648 -.00078920  00000+0 -10244-1 0  9994",
+        "line2": "2 69276  51.9002 195.4725 0001187 117.8150 173.6195 14.80747389  5673",
+        "inclination_deg": 51.9002,
+        "eccentricity": 0.0001187,
+        "mean_motion_rev_per_day": 14.80747389,
+        "perigee_km": 626.1344775184771,
+        "apogee_km": 627.7974889666984
+      },
+      "current": {
+        "history_id": 198117,
+        "entity_id": 201890,
+        "norad_id": 69276,
+        "name": "KUIPER-00590",
+        "object_type": "payload",
+        "epoch": "2026-08-02T22:00:01.999573+00:00",
+        "fetched_at": "2026-08-03T04:55:37.160324+00:00",
+        "source": "celestrak",
+        "line1": "1 69276U 26118K   26214.91668981 -.00688587  00000+0 -94595-1 0  9997",
+        "line2": "2 69276  52.0018 193.9975 0001086  80.7405 188.9081 14.80589268  5731",
+        "inclination_deg": 52.0018,
+        "eccentricity": 0.0001086,
+        "mean_motion_rev_per_day": 14.80589268,
+        "perigee_km": 626.7039106349757,
+        "apogee_km": 628.2255273283372
+      },
+      "expected": {"elapsed_seconds": 28799.999691, "inclination_delta_deg": 0.1016000000000048, "inclination_rate_deg_per_day": 0.3048000032702644, "triggers_at_fixture_threshold": true},
+      "alert_records": [
+        {"alert_id": 392168, "created_at": "2026-08-03T05:42:23.014615+00:00", "trigger_value": 0.3048000032702644}
+      ]
+    },
+    {
+      "case_id": "C5_echostar_14_repeated",
+      "label": "unknown",
+      "label_reason": "The repeated alert pair is not independent evidence of an event.",
+      "provenance_status": "retrospective_pair_recovered_original_detector_input_unverified",
+      "pair_key": "186776:467928:480174",
+      "previous": {
+        "history_id": 467928,
+        "entity_id": 186776,
+        "norad_id": 36499,
+        "name": "ECHOSTAR 14",
+        "object_type": "payload",
+        "epoch": "2026-08-16T05:40:34.240240+00:00",
+        "fetched_at": "2026-08-16T16:40:55.435642+00:00",
+        "source": "celestrak",
+        "line1": "1 36499U 10010A   26228.23650741 -.00000010  00000+0  00000+0 0  9991",
+        "line2": "2 36499   0.0425 283.7511 0002190 199.7194 167.3970  1.00270428 47157",
+        "inclination_deg": 0.0425
+      },
+      "current": {
+        "history_id": 480174,
+        "entity_id": 186776,
+        "norad_id": 36499,
+        "name": "ECHOSTAR 14",
+        "object_type": "payload",
+        "epoch": "2026-08-16T08:25:26.929651+00:00",
+        "fetched_at": "2026-08-16T18:34:06.636635+00:00",
+        "source": "celestrak",
+        "line1": "1 36499U 10010A   26228.35100613 -.00000010  00000+0  00000+0 0  9992",
+        "line2": "2 36499   0.0258 283.0724 0002161 201.3152 207.8124  1.00270474 47154",
+        "inclination_deg": 0.0258
+      },
+      "expected": {"elapsed_seconds": 9892.689411, "inclination_delta_deg": -0.0167, "inclination_rate_deg_per_day": 0.1458531588382443, "triggers_at_fixture_threshold": true},
+      "alert_records": [
+        {"alert_id": 403325, "created_at": "2026-08-16T18:57:41.809602+00:00", "trigger_value": 0.1458531588382443},
+        {"alert_id": 403429, "created_at": "2026-08-26T19:24:42.883382+00:00", "trigger_value": 0.1458531588382443}
+      ]
+    },
+    {
+      "case_id": "C6_echostar_15_repeated",
+      "label": "unknown",
+      "label_reason": "The repeated alert pair is not independent evidence of an event.",
+      "provenance_status": "retrospective_pair_recovered_original_detector_input_unverified",
+      "pair_key": "186790:467939:480184",
+      "previous": {
+        "history_id": 467939,
+        "entity_id": 186790,
+        "norad_id": 36792,
+        "name": "ECHOSTAR 15",
+        "object_type": "payload",
+        "epoch": "2026-08-16T05:40:34.235050+00:00",
+        "fetched_at": "2026-08-16T16:40:55.435642+00:00",
+        "source": "celestrak",
+        "line1": "1 36792U 10034A   26228.23650735  .00000000  00000+0  00000+0 0  9994",
+        "line2": "2 36792   0.0109 254.2104 0002037 238.5109 158.2428  1.00269463 58922",
+        "inclination_deg": 0.0109
+      },
+      "current": {
+        "history_id": 480184,
+        "entity_id": 186790,
+        "norad_id": 36792,
+        "name": "ECHOSTAR 15",
+        "object_type": "payload",
+        "epoch": "2026-08-16T11:21:08.502930+00:00",
+        "fetched_at": "2026-08-16T18:34:06.636635+00:00",
+        "source": "celestrak",
+        "line1": "1 36792U 10034A   26228.47301508 -.00000010  00000+0  00000+0 0  9993",
+        "line2": "2 36792   0.0518 282.6442 0002018 209.9734 243.7090  1.00271205 58923",
+        "inclination_deg": 0.051800000000000006
+      },
+      "expected": {"elapsed_seconds": 20434.26788, "inclination_delta_deg": 0.040900000000000006, "inclination_rate_deg_per_day": 0.1729330368355727, "triggers_at_fixture_threshold": true},
+      "alert_records": [
+        {"alert_id": 403326, "created_at": "2026-08-16T18:57:41.814933+00:00", "trigger_value": 0.1729330368355727},
+        {"alert_id": 403430, "created_at": "2026-08-26T19:24:42.888499+00:00", "trigger_value": 0.1729330368355727}
+      ]
+    },
+    {
+      "case_id": "C7_galaxy_31_repeated",
+      "label": "unknown",
+      "label_reason": "The repeated alert pair is not independent evidence of an event.",
+      "provenance_status": "retrospective_pair_recovered_original_detector_input_unverified",
+      "pair_key": "190835:469557:481688",
+      "previous": {
+        "history_id": 469557,
+        "entity_id": 190835,
+        "norad_id": 54243,
+        "name": "GALAXY 31 (G-31)",
+        "object_type": "payload",
+        "epoch": "2026-08-16T05:39:46.538789+00:00",
+        "fetched_at": "2026-08-16T16:40:55.435642+00:00",
+        "source": "celestrak",
+        "line1": "1 54243U 22153A   26228.23595531  .00000003  00000+0  00000+0 0  9995",
+        "line2": "2 54243   0.0183 108.1327 0001286  38.0189 142.4095  1.00272550  7734",
+        "inclination_deg": 0.0183
+      },
+      "current": {
+        "history_id": 481688,
+        "entity_id": 190835,
+        "norad_id": 54243,
+        "name": "GALAXY 31 (G-31)",
+        "object_type": "payload",
+        "epoch": "2026-08-16T11:20:33.635326+00:00",
+        "fetched_at": "2026-08-16T18:34:06.636635+00:00",
+        "source": "celestrak",
+        "line1": "1 54243U 22153A   26228.47261152  .00000003  00000+0  00000+0 0  9990",
+        "line2": "2 54243   0.0433 267.4068 0001437 238.2802 228.3047  1.00274117  7739",
+        "inclination_deg": 0.0433
+      },
+      "expected": {"elapsed_seconds": 20447.096537, "inclination_delta_deg": 0.024999999999999998, "inclination_rate_deg_per_day": 0.1056384702880126, "triggers_at_fixture_threshold": true},
+      "alert_records": [
+        {"alert_id": 403351, "created_at": "2026-08-16T18:57:41.977172+00:00", "trigger_value": 0.1056384702880126},
+        {"alert_id": 403447, "created_at": "2026-08-26T19:24:43.023152+00:00", "trigger_value": 0.1056384702880126}
+      ]
+    },
+    {
+      "case_id": "C8_horn_r_repeated",
+      "label": "unknown",
+      "label_reason": "The repeated alert pair is not independent evidence of an event.",
+      "provenance_status": "retrospective_pair_recovered_original_detector_input_unverified",
+      "pair_key": "202112:457762:471992",
+      "previous": {
+        "history_id": 457762,
+        "entity_id": 202112,
+        "norad_id": 69507,
+        "name": "HORN-R",
+        "object_type": "payload",
+        "epoch": "2026-08-15T15:32:58.181586+00:00",
+        "fetched_at": "2026-08-16T06:19:51.253764+00:00",
+        "source": "celestrak",
+        "line1": "1 69507U 26132F   26227.64789562  .00000850  00000+0  52736-4 0  9996",
+        "line2": "2 69507  97.6768 291.2186 0017412 131.7394 228.5329 15.12354126  9723",
+        "inclination_deg": 97.6768
+      },
+      "current": {
+        "history_id": 471992,
+        "entity_id": 202112,
+        "norad_id": 69507,
+        "name": "HORN-R",
+        "object_type": "payload",
+        "epoch": "2026-08-15T17:08:14.007272+00:00",
+        "fetched_at": "2026-08-16T16:40:55.435642+00:00",
+        "source": "celestrak",
+        "line1": "1 69507U 26132F   26227.71405101  .00000963  00000+0  59198-4 0  9992",
+        "line2": "2 69507  97.6867 291.2876 0016226 135.6119 224.6416 15.12403923  9734",
+        "inclination_deg": 97.68670000000002
+      },
+      "expected": {"elapsed_seconds": 5715.825686, "inclination_delta_deg": 0.009900000000005682, "inclination_rate_deg_per_day": 0.14964767069374604, "triggers_at_fixture_threshold": true},
+      "alert_records": [
+        {"alert_id": 403205, "created_at": "2026-08-16T18:19:51.899284+00:00", "trigger_value": 0.14964767069374604},
+        {"alert_id": 403481, "created_at": "2026-08-26T19:24:43.225161+00:00", "trigger_value": 0.14964767069374604}
+      ]
+    },
+    {
+      "case_id": "C10_iss_non_alert_history_pair",
+      "label": "unknown",
+      "label_reason": "This is a non-alert comparison, not independently supported non-maneuver evidence.",
+      "provenance_status": "history_pair_recovered_non_alert_comparison",
+      "pair_key": "1:639702:675869",
+      "previous": {
+        "history_id": 639702,
+        "entity_id": 1,
+        "norad_id": 25544,
+        "name": "ISS (ZARYA)",
+        "object_type": "payload",
+        "epoch": "2026-10-13T02:41:20.970544+00:00",
+        "fetched_at": "2026-10-13T18:08:59.954329+00:00",
+        "source": "celestrak",
+        "line1": "1 25544U 98067A   26286.11204827  .00005858  00000+0  11499-3 0  9991",
+        "line2": "2 25544  51.6319  76.5194 0006724 256.4602 103.5638 15.48846742590035",
+        "inclination_deg": 51.6319,
+        "eccentricity": 0.0006724,
+        "mean_motion_rev_per_day": 15.488467420000001,
+        "perigee_km": 415.5274483497906,
+        "apogee_km": 424.66971556040335
+      },
+      "current": {
+        "history_id": 675869,
+        "entity_id": 1,
+        "norad_id": 25544,
+        "name": "ISS (ZARYA)",
+        "object_type": "payload",
+        "epoch": "2026-10-13T19:43:22.113412+00:00",
+        "fetched_at": "2026-10-14T17:04:19.277543+00:00",
+        "source": "celestrak",
+        "line1": "1 25544U 98067A   26286.82178372  .00006592  00000+0  12831-3 0  9991",
+        "line2": "2 25544  51.6325  73.0089 0006710 259.3258 100.6975 15.48855783590140",
+        "inclination_deg": 51.6325,
+        "eccentricity": 0.000671,
+        "mean_motion_rev_per_day": 15.48855783,
+        "perigee_km": 415.51052844247533,
+        "apogee_km": 424.6337250905972
+      },
+      "expected": {"elapsed_seconds": 61321.142868, "inclination_delta_deg": 0.0006000000000057071, "inclination_rate_deg_per_day": 0.0008453854180681214, "triggers_at_fixture_threshold": false},
+      "alert_records": []
+    }
+  ],
+  "provenance_exceptions": [
+    {
+      "case_id": "C9_image_missing_provenance",
+      "label": "unknown",
+      "alert": {
+        "alert_id": 396850,
+        "entity_id": 186516,
+        "norad_id": 26113,
+        "name": "IMAGE",
+        "object_type": "payload",
+        "created_at": "2026-08-14T11:18:39.857926+00:00",
+        "trigger_value": 0.25,
+        "threshold_value": 0.1,
+        "detail": {"note": "Deduplication test maneuver"}
+      },
+      "pair_recoverable": false,
+      "reason": "The persisted detail has no curr_epoch and the alert schema stores neither TLE history ID. No input pair is recoverable from this alert."
+    }
+  ]
+}

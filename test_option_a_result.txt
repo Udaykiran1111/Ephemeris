@@ -1,0 +1,19 @@
+=== FALCON 9 LEO (Target 300km) ===
+Termination Reason: propellant_exhausted
+Duration: 517.0s
+Insertion Alt: 177.35 km
+Insertion Vel: 7.605 km/s
+Perigee: -513.96 km
+Apogee: 259.55 km
+Apogee-Perigee Spread: 773.51 km
+Eccentricity e: 0.0619
+
+=== PSLV SSO (Target 600km) ===
+Termination Reason: max_time_exceeded
+Duration: 2000.0s
+Insertion Alt: 2787.97 km
+Insertion Vel: 10.189 km/s
+Perigee: 1659.02 km
+Apogee: -61756.96 km
+Apogee-Perigee Spread: -63415.98 km
+Eccentricity e: 1.3395

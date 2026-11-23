@@ -1,0 +1,25 @@
+=== RUN 1: Target Apogee 300km / Target Perigee 250km (Mean Target: 275km) ===
+Raw Terminal State (t=517.0s):
+  pos (km): [927.4938, -4741.6998, 4454.9787]
+  vel (km/s): [-0.739910, 5.486866, 5.692662]
+  mass (kg): 19410.26
+Terminal Altitude: 193.83 km | Speed: 7.9410 km/s
+Achieved Perigee: 141.85 km
+Achieved Apogee: 789.23 km
+Achieved Eccentricity: 0.0473
+Error vs Requested Target:
+  Perigee Error: |141.85 - 250.0| = 108.15 km
+  Apogee Error:  |789.23 - 300.0| = 489.23 km
+
+=== RUN 2: Target Apogee 700km / Target Perigee 400km (Mean Target: 550km) ===
+Raw Terminal State (t=517.0s):
+  pos (km): [927.4938, -4741.6998, 4454.9787]
+  vel (km/s): [-0.739910, 5.486866, 5.692662]
+  mass (kg): 19410.26
+Terminal Altitude: 193.83 km | Speed: 7.9410 km/s
+Achieved Perigee: 141.85 km
+Achieved Apogee: 789.23 km
+Achieved Eccentricity: 0.0473
+Error vs Requested Target:
+  Perigee Error: |141.85 - 400.0| = 258.15 km
+  Apogee Error:  |789.23 - 700.0| = 89.23 km

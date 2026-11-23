@@ -1,0 +1,291 @@
+=========================================
+EPHEMERIS PLAN V2 VERIFICATION SUITE RUN
+=========================================
+
+--- TEST 1: test_01_physics_trajectory.py ---
+Running test_gravity_matches_newtonian_at_equator_no_j2_pole
+  OK: gravity magnitude at 400km ~ 0.008676 km/s^2, got 0.008688
+  OK: gravity acceleration non-zero
+Running test_atmospheric_density_monotonic_decreasing
+  OK: density decreases with altitude in troposphere/stratosphere
+  OK: density is zero above 100km cutoff
+Running test_falcon9_leo_reaches_bound_orbit
+  OK: achievable perigee > 0 (got 207.9 km)
+  OK: achievable apogee is a physically valid bound-orbit value (got 2263.7 km)
+  OK: timeline has a meaningful number of points (got 2001)
+  OK: final velocity is orbital-class (got 7.24 km/s)
+  OK: timeline timestamps strictly increasing
+Running test_all_reference_vehicles_build_without_crashing
+  OK: falcon9_leo: has trajectory points
+  OK: falcon9_leo: has a recognized termination reason
+  OK: falcon9_gto: has trajectory points
+  OK: falcon9_gto: has a recognized termination reason
+  OK: falcon_heavy: has trajectory points
+  OK: falcon_heavy: has a recognized termination reason
+  OK: electron: has trajectory points
+  OK: electron: has a recognized termination reason
+  OK: ariane62: has trajectory points
+  OK: ariane62: has a recognized termination reason
+  OK: pslv_sso: has trajectory points
+  OK: pslv_sso: has a recognized termination reason
+  OK: long_march_5: has trajectory points
+  OK: long_march_5: has a recognized termination reason
+  OK: atlas_v_401: has trajectory points
+  OK: atlas_v_401: has a recognized termination reason
+Running test_payload_mass_affects_terminal_velocity
+  OK: payload mass measurably changes terminal velocity (physics engaged)
+Running test_falcon9_hits_target_altitude_for_most_targets
+  OK: at least 4 of 5 tested targets land within 200km tolerance (got 5/5) - tracks real guidance reliability, not just one cherry-picked case
+
+ALL PHYSICS/TRAJECTORY TESTS PASSED
+Exit Code: 0
+
+--- TEST 2: test_02_propagation.py ---
+Running test_propagate_known_iss_tle_gives_leo_altitude
+  OK: propagates the single catalog entry
+  OK: ISS altitude in plausible ISS range (got 406.9 km)
+  OK: ISS orbital velocity in plausible LEO range (got 7.669 km/s)
+Running test_propagate_skips_malformed_tle
+  OK: only the valid TLE survives (got 1 results)
+  OK: the surviving record is the good one
+Running test_propagate_empty_catalog
+  OK: empty catalog returns empty result, no crash
+
+ALL PROPAGATION TESTS PASSED
+Exit Code: 0
+
+--- TEST 3: test_03_conjunction.py ---
+Running test_prefilter_drops_geo_object_keeps_leo_object
+  OK: LEO object (perigee near ascent ceiling) survives the pre-filter
+  OK: GEO object (perigee far above ascent ceiling) is culled by the pre-filter
+Running test_screening_radius_grows_with_tle_age
+  OK: screening radius strictly grows with age: 25.0, 32.5, 58.75, 250.0
+  OK: screening radius factor is capped
+Running test_evaluate_launch_conjunctions_finds_synthetic_close_object
+  OK: objects scanned does not exceed catalog size
+  OK: matches sorted by miss distance ascending
+Running test_evaluate_launch_conjunctions_empty_catalog_returns_clean_report
+  OK: empty catalog -> zero objects scanned
+  OK: empty catalog -> zero conjunctions
+  OK: empty catalog -> no matches
+
+ALL CONJUNCTION TESTS PASSED
+Exit Code: 0
+
+--- TEST 4: test_04_batch_runner.py ---
+Running test_generate_candidate_times_spacing
+  OK: generates requested candidate count (got 16)
+  OK: first candidate is the base time
+  OK: last candidate falls within the window
+  OK: candidates are evenly spaced
+Running test_ideal_dv_decreases_with_payload
+  OK: ideal delta-v strictly decreases as payload increases: 13.15, 11.14, 9.03
+  OK: zero-payload ideal delta-v is in a broadly plausible range (got 13.15 km/s)
+Running test_dv_margin_clipped_to_valid_range
+  OK: margin is within [0,100] (got 30.690859766045246)
+  OK: absurdly heavy payload clips margin to 0 rather than going negative (got 0.0)
+Running test_execute_adaptive_batch_no_catalog
+  OK: simulates the requested candidate count (got 8)
+  OK: batch_id has expected prefix
+  OK: top_plans is capped at 5 (got 5)
+  OK: top_plans + rejection_ledger accounts for every simulated candidate
+  OK: top plan ranks are sequential starting at 1 (plan 0 has rank 1)
+  OK: every top plan is ACCEPTABLE (plan PLAN-01 is ACCEPTABLE)
+  OK: top plan PLAN-01 carries its full trajectory for UI overlay
+  OK: top plan ranks are sequential starting at 1 (plan 1 has rank 2)
+  OK: every top plan is ACCEPTABLE (plan PLAN-02 is ACCEPTABLE)
+  OK: top plan PLAN-02 carries its full trajectory for UI overlay
+  OK: top plan ranks are sequential starting at 1 (plan 2 has rank 3)
+  OK: every top plan is ACCEPTABLE (plan PLAN-03 is ACCEPTABLE)
+  OK: top plan PLAN-03 carries its full trajectory for UI overlay
+  OK: top plan ranks are sequential starting at 1 (plan 3 has rank 4)
+  OK: every top plan is ACCEPTABLE (plan PLAN-04 is ACCEPTABLE)
+  OK: top plan PLAN-04 carries its full trajectory for UI overlay
+  OK: top plan ranks are sequential starting at 1 (plan 4 has rank 5)
+  OK: every top plan is ACCEPTABLE (plan PLAN-05 is ACCEPTABLE)
+  OK: top plan PLAN-05 carries its full trajectory for UI overlay
+  OK: top plans are ranked by ascending (better) score
+Running test_execute_adaptive_batch_empty_catalog_no_conjunctions_reported
+  OK: no catalog -> zero conjunctions for PLAN-01
+  OK: no catalog -> zero high-risk for PLAN-01
+  OK: no catalog -> zero conjunctions for PLAN-02
+  OK: no catalog -> zero high-risk for PLAN-02
+  OK: no catalog -> zero conjunctions for PLAN-03
+  OK: no catalog -> zero high-risk for PLAN-03
+  OK: no catalog -> zero conjunctions for PLAN-04
+  OK: no catalog -> zero high-risk for PLAN-04
+  OK: no catalog -> zero conjunctions for PLAN-05
+  OK: no catalog -> zero high-risk for PLAN-05
+  OK: no catalog -> zero conjunctions for PLAN-06
+  OK: no catalog -> zero high-risk for PLAN-06
+  OK: no catalog -> zero conjunctions for PLAN-07
+  OK: no catalog -> zero high-risk for PLAN-07
+  OK: no catalog -> zero conjunctions for PLAN-08
+  OK: no catalog -> zero high-risk for PLAN-08
+Running test_execute_adaptive_batch_produces_acceptable_plans_when_target_matches_achievable_orbit
+  OK: at least one candidate is ACCEPTABLE for a realistic target (got 5)
+  OK: Falcon 9 plans report 'validated' trajectory confidence
+  OK: top plan ranks are sequential starting at 1 (plan 0 has rank 1)
+  OK: every top plan is ACCEPTABLE (plan PLAN-01 is ACCEPTABLE)
+  OK: top plan PLAN-01 carries its full trajectory for UI overlay
+  OK: top plan PLAN-01 trajectory has real point data
+  OK: top plan ranks are sequential starting at 1 (plan 1 has rank 2)
+  OK: every top plan is ACCEPTABLE (plan PLAN-02 is ACCEPTABLE)
+  OK: top plan PLAN-02 carries its full trajectory for UI overlay
+  OK: top plan PLAN-02 trajectory has real point data
+  OK: top plan ranks are sequential starting at 1 (plan 2 has rank 3)
+  OK: every top plan is ACCEPTABLE (plan PLAN-03 is ACCEPTABLE)
+  OK: top plan PLAN-03 carries its full trajectory for UI overlay
+  OK: top plan PLAN-03 trajectory has real point data
+  OK: top plan ranks are sequential starting at 1 (plan 3 has rank 4)
+  OK: every top plan is ACCEPTABLE (plan PLAN-04 is ACCEPTABLE)
+  OK: top plan PLAN-04 carries its full trajectory for UI overlay
+  OK: top plan PLAN-04 trajectory has real point data
+  OK: top plan ranks are sequential starting at 1 (plan 4 has rank 5)
+  OK: every top plan is ACCEPTABLE (plan PLAN-05 is ACCEPTABLE)
+  OK: top plan PLAN-05 carries its full trajectory for UI overlay
+  OK: top plan PLAN-05 trajectory has real point data
+  OK: top plans are ranked by ascending (better) score
+
+ALL BATCH RUNNER TESTS PASSED
+Exit Code: 0
+
+--- TEST 5: test_05_integration.py ---
+Running test_best_hour_scan_always_24_hours
+  OK: scans exactly 24 hours (got 24)
+  OK: produces 24 entries (got 24)
+  OK: hour offsets are 0..23 in order
+  OK: a best entry is always selected
+  OK: summary text is populated
+  OK: hour 0 has non-empty reasoning
+  OK: hour 1 has non-empty reasoning
+  OK: hour 2 has non-empty reasoning
+  OK: hour 3 has non-empty reasoning
+  OK: hour 4 has non-empty reasoning
+  OK: hour 5 has non-empty reasoning
+  OK: hour 6 has non-empty reasoning
+  OK: hour 7 has non-empty reasoning
+  OK: hour 8 has non-empty reasoning
+  OK: hour 9 has non-empty reasoning
+  OK: hour 10 has non-empty reasoning
+  OK: hour 11 has non-empty reasoning
+  OK: hour 12 has non-empty reasoning
+  OK: hour 13 has non-empty reasoning
+  OK: hour 14 has non-empty reasoning
+  OK: hour 15 has non-empty reasoning
+  OK: hour 16 has non-empty reasoning
+  OK: hour 17 has non-empty reasoning
+  OK: hour 18 has non-empty reasoning
+  OK: hour 19 has non-empty reasoning
+  OK: hour 20 has non-empty reasoning
+  OK: hour 21 has non-empty reasoning
+  OK: hour 22 has non-empty reasoning
+  OK: hour 23 has non-empty reasoning
+Running test_history_store_full_lifecycle
+  OK: machine_id has expected prefix
+  OK: get_machine returns the created machine
+  OK: raises MachineNotFoundError for unknown machine_id
+  OK: machine detail reflects the added batch run
+  OK: batch run id matches
+  OK: machine detail reflects the added best-hour run
+  OK: list_machines includes the created machine
+  OK: list shows a last_run_at once a run exists
+  OK: get_batch_run without run_id returns the latest run
+  OK: raises RunNotFoundError for unknown run_id
+Running test_pdf_generation_machine_and_plan
+  OK: machine PDF starts with a valid PDF header
+  OK: machine PDF has substantial content (got 5666 bytes)
+  OK: batch produced at least one plan to export
+  OK: single-plan PDF starts with a valid PDF header
+  OK: comparison PDF starts with a valid PDF header
+  OK: comparison PDF has substantial content
+  OK: raises ValueError for an unknown plan_id
+Running test_fastapi_routes_end_to_end
+  OK: create machine returns 200 (got 200: {"machine_id":"MACHINE-3B06D82A","config":{"mission_name":"TEST-ROUTE-MISSION","payload_name":"Route-Sat","payload_mass_kg":500.0,"target_altitude_km":10500.0,"target_inclination_deg":51.6,"vehicle_cl)
+  OK: created machine has expected id prefix
+  OK: list machines returns 200
+  OK: listing includes the new machine
+  OK: run batch returns 200 (got 200: {"job_id":"JOB-47CC0BB9","machine_id":"MACHINE-3B06D82A","total":32})
+  OK: run returns a job_id immediately (async, non-blocking)
+  OK: job total accounts for both the batch candidates and the bundled 24h scan
+  OK: run-status returns 200 (got 200)
+  OK: status is a recognized value (got COMPLETED)
+  OK: completed count never exceeds total
+  OK: job reaches COMPLETED (got COMPLETED: None)
+  OK: completed reaches total once COMPLETED
+  OK: completed job carries the batch result
+  OK: bundled best-hour scan is present when requested
+  OK: get machine detail returns 200
+  OK: machine detail shows one batch run
+  OK: batch run summary reflects the bundled best-hour scan
+  OK: machine PDF export returns 200 (got 200)
+  OK: machine PDF export returns valid PDF bytes
+  OK: unknown machine returns 404 (got 404)
+Running test_job_tracker_lifecycle
+  OK: job_id has expected prefix
+  OK: new job starts QUEUED
+  OK: mark_progress transitions to RUNNING
+  OK: mark_progress records completed count
+  OK: mark_failed transitions to FAILED
+  OK: mark_failed records the error
+  OK: raises JobNotFoundError for unknown job_id
+
+ALL BEST-HOUR / HISTORY / PDF / ROUTES TESTS PASSED
+Exit Code: 0
+
+--- TEST 6: test_06_v2_trajectory_sources.py ---
+Running test_tier1_validated_vehicle_flies_tuned_guidance
+  OK: falcon9_leo is marked validated in REFERENCE_VEHICLES
+  OK: falcon9_leo carries a tuning dict
+  OK: Tier 1 vehicle reports confidence='validated' (got validated)
+  OK: Tier 1 (tuned) guidance reaches a genuine bound orbit (perigee=171.0)
+  OK: Tier 1 guidance lands within tolerance of the requested target (apogee=529.5)
+Running test_tier3_unvalidated_reference_vehicle_falls_back_to_universal
+  OK: pslv_sso is honestly marked NOT validated
+  OK: pslv_sso carries no tuning dict
+  OK: unvalidated reference vehicle reports confidence='approximate' (got approximate)
+Running test_tier3_custom_vehicle_is_always_approximate
+  OK: custom vehicle reports confidence='approximate' (got approximate)
+  OK: custom vehicle produces a real, well-formed timeline
+  OK: custom vehicle has a recognized termination reason
+Running test_tier2_provided_trajectory_bypasses_simulation_entirely
+  OK: provided trajectory reports confidence='provided' (got provided)
+  OK: provided trajectory uses exactly the supplied points, no simulation added (got 3)
+  OK: first point matches the supplied ephemeris exactly
+  OK: duration matches the last supplied t_sec
+Running test_tier2_empty_provided_trajectory_raises_cleanly
+  OK: empty provided_trajectory list falls back to normal vehicle lookup rather than crashing
+Running test_confidence_screening_multipliers_are_ordered_correctly
+  OK: validated trajectories get the tightest (or equal) screening margin
+  OK: approximate trajectories get the widest screening margin
+  OK: validated trajectories add no artificial margin beyond the existing TLE-age scaling
+Running test_evaluated_plan_summary_reports_trajectory_confidence
+  OK: batch produced all 8 candidates
+  OK: every plan reports the vehicle's real trajectory confidence
+
+ALL V2 TRAJECTORY-SOURCE-MODEL TESTS PASSED
+Exit Code: 0
+
+--- ROUTER IMPORT VERIFICATION ---
+Plan Router Routes Count: 10
+  Plan Route: /plan/machines
+  Plan Route: /plan/machines
+  Plan Route: /plan/machines/{machine_id}
+  Plan Route: /plan/machines/{machine_id}/run
+  Plan Route: /plan/machines/{machine_id}/run-status/{job_id}
+  Plan Route: /plan/machines/{machine_id}/best-hour
+  Plan Route: /plan/machines/{machine_id}/runs/{run_id}
+  Plan Route: /plan/machines/{machine_id}/best-hour-runs/{run_id}
+  Plan Route: /plan/pdf/machine
+  Plan Route: /plan/pdf/plan
+Mission Router Routes Count: 3
+  Mission Route: /mission/launch-sites
+  Mission Route: /mission/weather
+  Mission Route: /mission/vehicles
+Router Import: PASSED
+
+--- GREP FOR STALE /mission/simulations REFERENCES ---
+Found stale references in: ['d:\\Downloads\\ephemeris1\\run_all_v2_verification.py', 'd:\\Downloads\\ephemeris1\\backend\\routers\\mission.py', 'd:\\Downloads\\ephemeris1\\tmp\\test_phase5.py']
+
+--- FRONTEND TSC CHECK (npx tsc --noEmit) ---
+TSC Exit Code: 0
