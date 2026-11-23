@@ -1,0 +1,22 @@
+# Never ship secrets, environments, data or scratch into the image.
+.env
+**/.env
+.env.*
+.git/
+venv/
+.venv/
+**/node_modules/
+**/__pycache__/
+*.pyc
+chroma_data/
+logs/
+*.log
+tmp/
+_to_delete/
+archive/
+*.sql.gz
+ephemeris_backup*.sql
+*.zip
+project-tree.txt
+structure.txt
+frontend/

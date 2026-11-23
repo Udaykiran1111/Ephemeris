@@ -1,3 +1,5 @@
+import json
+
 from fastapi import APIRouter, Depends, Query, HTTPException
 from backend.db import get_pool
 from backend.schemas import AlertOut

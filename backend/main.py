@@ -1,6 +1,8 @@
 # Ephemeris API entry point with lifespan management v2
 import asyncio
+import os
 from contextlib import asynccontextmanager
+from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -8,31 +10,52 @@ from backend.db import init_pool, close_pool, get_pool
 from backend.routers import entities, alerts, auth, cases, correlate, reports, assistant, launches, lookangle, public, subscriptions, plan, mission
 
 
+# Runtime status files live under logs/ (gitignored), never the repo root.
+LOG_DIR = Path(os.getenv("EPHEMERIS_LOG_DIR", "logs"))
+
+# Ingestion polling (CelesTrak TLE groups + daily SATCAT) is HARD-DISABLED until
+# the staged OMM pipeline lands (remediation Step 3). The previous loop polled
+# ten overlapping groups every 5 minutes and was being throttled by CelesTrak
+# (403/404/empty bodies), leaving the catalogue stale. This is deliberately not
+# controlled by ENABLE_BACKGROUND_JOBS so an existing .env cannot re-enable it.
+INGESTION_POLLING_ENABLED = False
+
+
+def background_jobs_enabled() -> bool:
+    """Anomaly/conjunction loops write alerts; they run only when explicitly enabled."""
+    return os.getenv("ENABLE_BACKGROUND_JOBS", "false").strip().lower() in ("true", "1", "yes")
+
+
+def _status_path(name: str) -> Path:
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    return LOG_DIR / name
+
+
 async def run_ingestion_background_loop():
     import httpx
     from datetime import datetime
     from ingestion.celestrak_client import CelesTrakClient
     from ingestion.main import run_ingestion_cycle
-    
-    with open("background_status.txt", "w") as f:
+
+    with open(_status_path("background_status.txt"), "w") as f:
         f.write("Background loop starting...\n")
-        
+
     client = CelesTrakClient()
     await asyncio.sleep(30)  # Initial startup delay (staggered)
     print(f"[{datetime.now().isoformat()}] [INGESTION] Starting initial TLE ingestion cycle after 30s delay...")
     while True:
         try:
-            with open("background_status.txt", "a") as f:
+            with open(_status_path("background_status.txt"), "a") as f:
                 f.write("Running cycle...\n")
             pool = get_pool()
             async with httpx.AsyncClient(timeout=30) as http_client:
                 new_tles = await run_ingestion_cycle(client, http_client, pool)
-            with open("background_status.txt", "a") as f:
+            with open(_status_path("background_status.txt"), "a") as f:
                 f.write(f"Cycle complete: {new_tles} new TLEs ingested.\n")
         except asyncio.CancelledError:
             break
         except Exception as e:
-            with open("background_status.txt", "a") as f:
+            with open(_status_path("background_status.txt"), "a") as f:
                 f.write(f"Background ingestion loop error: {e}\n")
         # Poll every 5 minutes
         await asyncio.sleep(300)
@@ -94,7 +117,7 @@ async def run_satcat_background_loop():
     while True:
         try:
             log_msg = f"[{datetime.now().isoformat()}] Starting 24-hour daily SATCAT refresh cycle...\n"
-            with open("satcat_daily_status.txt", "a") as f:
+            with open(_status_path("satcat_daily_status.txt"), "a") as f:
                 f.write(log_msg)
             print("[SATCAT_DAILY] Starting 24-hour daily SATCAT refresh cycle...")
             
@@ -107,7 +130,7 @@ async def run_satcat_background_loop():
                 f"[{datetime.now().isoformat()}] SANITY GATE PASSED ({result['total_fetched']:,} records). "
                 f"Daily SATCAT refresh complete in {dt:.2f}s. Update: {result['update_status']}, Insert: {result['insert_status']}\n"
             )
-            with open("satcat_daily_status.txt", "a") as f:
+            with open(_status_path("satcat_daily_status.txt"), "a") as f:
                 f.write(success_text)
             print(f"[SATCAT_DAILY] {success_text.strip()}")
 
@@ -115,7 +138,7 @@ async def run_satcat_background_loop():
             break
         except Exception as e:
             err_log = f"[{datetime.now().isoformat()}] SATCAT daily background loop error: {e}\n"
-            with open("satcat_daily_status.txt", "a") as f:
+            with open(_status_path("satcat_daily_status.txt"), "a") as f:
                 f.write(err_log)
             print(f"[SATCAT_DAILY] Error: {e}")
 
@@ -192,20 +215,21 @@ async def lifespan(app: FastAPI):
 
     app.state.rag_preload_task = asyncio.create_task(preload_rag_model())
 
-    import os
-    enable_bg = os.getenv("ENABLE_BACKGROUND_JOBS", "true").lower() in ("true", "1", "yes")
-    if enable_bg:
-        print("[main] ENABLE_BACKGROUND_JOBS is true; starting background loops with staggered delays...")
-        # Start ingestion daemon loop (5-minute TLE polling, 30s initial delay)
+    if INGESTION_POLLING_ENABLED:
+        # Unreachable until Step 3 replaces this with the staged OMM pipeline worker.
         app.state.ingestion_task = asyncio.create_task(run_ingestion_background_loop())
+        app.state.satcat_task = asyncio.create_task(run_satcat_background_loop())
+    else:
+        print("[main] Ingestion polling (TLE + SATCAT) is disabled pending the staged OMM pipeline.")
+
+    if background_jobs_enabled():
+        print("[main] ENABLE_BACKGROUND_JOBS is true; starting anomaly + conjunction loops (they write alerts).")
         # Start anomaly detection daemon loop (runs every 12h, 300s initial delay)
         app.state.anomaly_task = asyncio.create_task(run_anomaly_background_loop())
         # Start conjunction/co-orbital proximity detection (runs every 6h, 600s initial delay)
         app.state.conjunction_task = asyncio.create_task(run_conjunction_background_loop())
-        # Start SATCAT daily refresh daemon loop (runs every 24h, 900s initial delay)
-        app.state.satcat_task = asyncio.create_task(run_satcat_background_loop())
     else:
-        print("[main] ENABLE_BACKGROUND_JOBS is false; skipping background loops.")
+        print("[main] ENABLE_BACKGROUND_JOBS is not true; skipping anomaly/conjunction loops.")
     
     yield
     

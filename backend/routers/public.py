@@ -67,13 +67,20 @@ async def astronomy_picture_of_the_day():
     }
 
 
-@router.post("/delete-mock")
-async def delete_mock_data():
+# NOTE: formerly exposed as an UNAUTHENTICATED `POST /public/delete-mock` that
+# deleted every conjunction_risk / maneuver_detected alert, real ones included.
+# It is no longer routed. The function is kept for reference and now only
+# touches rows explicitly marked as demo data.
+async def delete_mock_data_unrouted():
     from backend.db import get_pool
     pool = get_pool()
     async with pool.acquire() as conn:
         alerts = await conn.fetch(
-            "SELECT id, rule, created_at FROM alerts WHERE rule IN ('conjunction_risk', 'maneuver_detected')"
+            """
+            SELECT id, rule, created_at FROM alerts
+            WHERE rule IN ('conjunction_risk', 'maneuver_detected')
+              AND (detail->>'is_demo_data')::boolean IS TRUE
+            """
         )
         alert_logs = [dict(a) for a in alerts]
         alert_ids = [a["id"] for a in alerts]
@@ -84,7 +91,8 @@ async def delete_mock_data():
             empty_cases = await conn.fetch(
                 """
                 SELECT id, title, created_at FROM cases c
-                WHERE NOT EXISTS (
+                WHERE c.title LIKE '[DEMO DATA]%'
+                  AND NOT EXISTS (
                     SELECT 1 FROM case_alerts ca WHERE ca.case_id = c.id
                 )
                 """

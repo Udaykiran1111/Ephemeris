@@ -11,36 +11,37 @@ except ImportError:
 async def prune_and_seed_db(conn: Any):
     seed_demo = os.environ.get("SEED_DEMO_DATA", "false").lower() == "true"
     if not seed_demo:
+        # No side effects at all when demo seeding is off (previously this
+        # deleted a local file at every API start).
         print("[seed_ops] SEED_DEMO_DATA=false; skipping operational pruning/seeding and keeping database state.")
-        # Ensure we write a clean status representation to delete_result.txt if expected by tests
-        if os.path.exists("delete_result.txt"):
-            try:
-                os.remove("delete_result.txt")
-            except Exception:
-                pass
         return
 
     print("[seed_ops] Database pruning and seeding is enabled (SEED_DEMO_DATA=true).")
 
-    # 1. Purge existing fabricated mock alerts and cases
-    # Query fabricated alerts first
+    # 1. Purge ONLY previously seeded demo alerts/cases. Real alerts of the same
+    #    rule and real analyst cases without linked alerts are never touched.
     alerts = await conn.fetch(
-        "SELECT id, rule FROM alerts WHERE rule IN ('conjunction_risk', 'maneuver_detected')"
+        """
+        SELECT id, rule FROM alerts
+        WHERE rule IN ('conjunction_risk', 'maneuver_detected')
+          AND (detail->>'is_demo_data')::boolean IS TRUE
+        """
     )
     alert_ids = [a["id"] for a in alerts]
-    
+
     deleted_alerts_log = [dict(a) for a in alerts]
     deleted_cases_log = []
-    
+
     if alert_ids:
         # Delete alerts
         await conn.execute("DELETE FROM alerts WHERE id = ANY($1)", alert_ids)
-        
-        # Find cases that have no links left in case_alerts
+
+        # Find demo cases that have no links left in case_alerts
         empty_cases = await conn.fetch(
             """
             SELECT id, title, created_at FROM cases c
-            WHERE NOT EXISTS (
+            WHERE c.title LIKE '[DEMO DATA]%'
+              AND NOT EXISTS (
                 SELECT 1 FROM case_alerts ca WHERE ca.case_id = c.id
             )
             """
@@ -49,9 +50,11 @@ async def prune_and_seed_db(conn: Any):
         empty_case_ids = [c["id"] for c in empty_cases]
         if empty_case_ids:
             await conn.execute("DELETE FROM cases WHERE id = ANY($1)", empty_case_ids)
-            
-    # Write the logs of what we deleted right now
-    with open("delete_result.txt", "w") as f:
+
+    # Write the logs of what we deleted right now (logs/, gitignored)
+    log_dir = os.getenv("EPHEMERIS_LOG_DIR", "logs")
+    os.makedirs(log_dir, exist_ok=True)
+    with open(os.path.join(log_dir, "delete_result.txt"), "w") as f:
         f.write(json.dumps({
             "status": "success",
             "deleted_alerts": deleted_alerts_log,
