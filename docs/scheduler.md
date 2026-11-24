@@ -30,18 +30,27 @@ API restarts; nothing runs when the laptop is off or asleep (the next tick after
 request per tick). Needs Docker Desktop (the DB) running; if the DB is unreachable the tick exits with an
 error and records nothing. Log: `logs\scheduler_ticks.log`.
 
-Owner commands (NOT run yet):
+Owner commands (NOT run yet). Run from the repo root in this session with the `!` prefix (Git Bash:
+`MSYS_NO_PATHCONV=1` stops `/Create`-style arguments being rewritten as paths). The env switch goes in
+`backend/.env`, which every tick loads itself; `setx` would only reach Task Scheduler after a fresh sign-in.
 ```
-:: 1) apply migration 008 (DB flag table, created disabled)
-docker exec -i ephemeris1-db psql -U ephemeris -d ephemeris -v ON_ERROR_STOP=1 < db\migrations\008_ingestion_scheduler.sql
-:: 2) register the task (every 30 min, as the logged-on user)
-schtasks /Create /TN "Ephemeris\IngestionTick" /SC MINUTE /MO 30 /TR "\"D:\Downloads\ephemeris1\tools\scheduler\run_tick.cmd\"" /F
-:: 3) turn both switches on
-setx EPHEMERIS_SCHEDULER_ENABLED true
+# 1) apply 008 and verify (created disabled)
+docker exec -i ephemeris1-db psql -U ephemeris -d ephemeris -v ON_ERROR_STOP=1 < db/migrations/008_ingestion_scheduler.sql
+docker exec ephemeris1-db psql -U ephemeris -d ephemeris -c "select version from schema_migrations order by version;" -c "select id, enabled, halted_at, updated_by from ingestion_scheduler;"
+venv/Scripts/python.exe -m pipeline.scheduler --status
+# 2) register and confirm the task (every 30 min; ticks do nothing while the switches are off)
+MSYS_NO_PATHCONV=1 schtasks /Create /TN "Ephemeris\IngestionTick" /SC MINUTE /MO 30 /TR "D:\Downloads\ephemeris1\tools\scheduler\run_tick.cmd" /F
+MSYS_NO_PATHCONV=1 schtasks /Query /TN "Ephemeris\IngestionTick" /V /FO LIST
+# 3) turn both switches on
+printf '\nEPHEMERIS_SCHEDULER_ENABLED=true\n' >> backend/.env
 docker exec ephemeris1-db psql -U ephemeris -d ephemeris -c "UPDATE ingestion_scheduler SET enabled = true, updated_at = now(), updated_by = 'owner' WHERE id = 1;"
+venv/Scripts/python.exe -m pipeline.scheduler --status
+# off again: DB flag (immediate), env line, task
+docker exec ephemeris1-db psql -U ephemeris -d ephemeris -c "UPDATE ingestion_scheduler SET enabled = false, updated_at = now(), updated_by = 'owner' WHERE id = 1;"
+sed -i 's/^EPHEMERIS_SCHEDULER_ENABLED=true/EPHEMERIS_SCHEDULER_ENABLED=false/' backend/.env
+MSYS_NO_PATHCONV=1 schtasks /Change /TN "Ephemeris\IngestionTick" /DISABLE
 ```
-To stop: `UPDATE ingestion_scheduler SET enabled = false …` (immediate) or `setx EPHEMERIS_SCHEDULER_ENABLED false`,
-or disable the task. To clear a halt: `UPDATE ingestion_scheduler SET halted_at = NULL, halted_reason = NULL …`.
+To clear a halt: `UPDATE ingestion_scheduler SET halted_at = NULL, halted_reason = NULL, updated_by = 'owner' WHERE id = 1;`
 
 **In-process (not recommended).** A loop inside the API would only run while the API runs, and the existing
 switch for background loops (`ENABLE_BACKGROUND_JOBS`) also starts the anomaly/conjunction loops, which
