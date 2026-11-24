@@ -20,6 +20,8 @@ services:
       - ./db/migrations/002_add_satcat_columns.sql:/docker-entrypoint-initdb.d/02_add_satcat_columns.sql:ro
       - ./db/migrations/003_omm_elements_and_ingestion_runs.sql:/docker-entrypoint-initdb.d/03_omm_elements_and_ingestion_runs.sql:ro
       - ./db/migrations/003b_element_set_quarantine.sql:/docker-entrypoint-initdb.d/03b_element_set_quarantine.sql:ro
+      - ./db/migrations/004_alert_severity_and_lifecycle.sql:/docker-entrypoint-initdb.d/04_alert_severity_and_lifecycle.sql:ro
+      - ./db/migrations/005_suppress_reason_synthetic.sql:/docker-entrypoint-initdb.d/05_suppress_reason_synthetic.sql:ro
 
 volumes:
   ephemeris_pgdata:

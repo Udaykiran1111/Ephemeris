@@ -1,8 +1,8 @@
 # Ephemeris remediation — plan and current state
 
-Last updated: 2026-11-24 (Asia/Kolkata). Branch: `remediation/audit-2026-11`.
+Last updated: 2026-11-24 (Asia/Kolkata), after Step 4b. Branch: `remediation/audit-2026-11`.
 Read this first when resuming. Background audit: `arectretrue/` (read-only evidence).
-Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `docs/tmp_classification.md`.
+Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `docs/step4b_synthetic_alerts.md`, `docs/tmp_classification.md`.
 
 ---
 
@@ -16,13 +16,14 @@ Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `
 | Ingestion status | One status OK / DEGRADED / STALE from the `ingestion_runs` ledger only. STALE until the required group `active` has a recorded success < 24 h old with elements < 3 d old. Replaces per-object Catalog Gap alerts. |
 | Vehicle simulator | **Parked.** Reference/Custom vehicle code stays behind `VITE_ENABLE_LEGACY_TRAJECTORY_TIERS`; its tmp/ verification scripts are archived. |
 | Maneuver detector | **Experimental.** Severity capped at Medium, labelled "Experimental: inclination-change heuristic, not a validated maneuver detector". Threshold unchanged (0.1 deg/day). |
-| Severity (`severity-v2`) | Conjunction: **Critical < 1 km, High 1–5 km**; → Medium if either element set > 3 d old at alert time (only element sets fetched before the alert count) or age unknown. Co-orbital proximity: High. Decay: High if perigee < 200 km, else Medium. Maneuver: Medium. Catalog gap: Info. Default views show Critical + High only. |
+| Severity (`severity-v3`) | Conjunction: **Critical < 1 km, High 1–5 km**; → Medium if either element set > 3 d old at alert time (only element sets fetched before the alert count) or age unknown. Co-orbital proximity: High, with the same stale-data downgrade (v3). Decay: High if perigee < 200 km, else Medium. Maneuver: Medium. Catalog gap: Info. Default views show Critical + High only. |
 | Conjunction label | Conjunction-type alerts carry "TLE-based screening, not operational". |
 | Same-assembly rule | **Suppressed** (hidden, counted): station-module registry (ISS 25544, 25575, 26400, 26700, 49044, 36086; CSS 48274, 53239, 54216) or co-moving pair (< 1 km and < 1 m/s for the whole 24 h window). |
 | Co-deployed rule | **Downgraded to Medium, not suppressed**: same launch (`YYYY-NNN`) and relative speed at closest approach ≤ 10 m/s. Applies to conjunction and co-orbital alerts. |
 | Quarantine | Bad element sets are quarantined in `element_set_quarantine`; rows are never modified or deleted. Read paths use view `tle_history_usable`. |
 | Future-dated rows | The 43 older future-dated element sets (high-orbit science missions) are left in place; the 24 h cutoff is kept. |
 | Legacy dismissed alerts | Script written (`004_data_close_legacy_dismissed.sql`), **not run** (0 rows on live). |
+| Synthetic test alerts | Alerts written by test scripts are **suppressed** (`synthetic_test_data`), never deleted or closed. 6 on live (396844, 396846–396850). |
 
 ---
 
@@ -35,15 +36,17 @@ Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `
 | 2 Hygiene | `4c9d3a4` | 218 files classified/moved (tmp/ and root); `tools/run_tests.py`; hard-coded tmp paths removed; `.gitattributes`. |
 | 3 Pipeline | `30e88f6` | OMM pipeline + ledger + status; `backend/elements.py` (TLE/OMM); OMM provenance hashing; migrations 003, 003b (applied live); one `active` fetch (13,396 rows); CXO row 732568 quarantined; compose wiring. |
 | 4 Alerts | `a0cb19f` | Severity v2, same-assembly suppression, co-deployed downgrade, acknowledge/close API, ingestion-status endpoint, JWT_SECRET guard, frontend alerts panel; migration 004 + re-rate applied live. Default view 41,048 → 50. |
+| 4b Co-orbital + synthetic | *(this commit; see `git log`)* | Cause of IMAGE/KUIPER 3.42 km found (test script inserted synthetic alerts); migration 005 + suppression of 6 synthetic alerts; severity-v3 re-rate. Default view 50 → 48. Compose mounts 004/005. |
 
-Live database state: migrations `003, 003b, 004`; 41,048 alerts on `severity-v2`; ingestion status OK
+Live database state: migrations `003, 003b, 004, 005`; 41,048 alerts on `severity-v3` (default view 48); ingestion status OK
 after the 2026-11-23 `active` fetch (it becomes STALE after 24 h without a new recorded success).
-Tests: 115/115 offline; frontend build passes.
+Tests: 120/120 offline; frontend build passes.
 
 Backups (outside the repo, never delete): `D:\Downloads\backups\`
 - `ephemeris_backup.sql` (pre-remediation, moved in Step 0)
 - `ephemeris_pre003_20261123T1923Z.sql`
 - `ephemeris_pre004_20261123T2019Z.sql`
+- `ephemeris_pre005_20261124T0603Z.sql`
 
 ---
 
@@ -51,7 +54,7 @@ Backups (outside the repo, never delete): `D:\Downloads\backups\`
 
 | Step | Scope |
 |---|---|
-| **4b** Co-orbital severity-v3 *(pending owner approval)* | Apply the stale-data downgrade (> 3 d) to `co_orbital_proximity`; bump to `severity-v3`; re-rate with `--rerate` (scratch first, then live after approval). Resolve the IMAGE/KUIPER alerts (see open items). |
+| ~~4b~~ | Done (see Step 4b above). |
 | **5** Assistant "not found" | Remove hard-coded narratives from `_ask_mock`; relevance cutoff in `rag.retrieve_similar`; short-circuit to "Not found in Ephemeris records" when every tool result is empty; cite retrieved document ids; fix `"iss" in q` substring matching. Tests for empty corpus, no invented text, citations. |
 | **6** Single source for catalog counts | `backend/catalog_stats.py` with defined tiers (total, in-orbit, active payloads, with current elements, plottable) + `as_of`; used by stats endpoint, both PDFs, assistant, Dashboard, Explore (currently capped at 5,000), Globe via one `useCatalogCounts` hook. Remove the fabricated "INGEST now−5 min" system-log line. |
 | **8** Charts and alerts PDF redesign *(before 7, by decision)* | Load the dataviz skill first. Alerts PDF: ingestion-status banner, Critical/High counts, tables by rule (miss distance, TCA, data age, ack/close), experimental appendix, methods/limitations footer. Replace ratio-based "severity distribution" chart; redesign JourneyPanel / TrajectoryOverlayChart / Dashboard charts. |
@@ -78,14 +81,14 @@ Backups (outside the repo, never delete): `D:\Downloads\backups\`
 
 | Item | Detail |
 |---|---|
-| IMAGE / KUIPER-00502 3.42 km | Alerts 396844–396849 (Aug 14) record a 3.420 km miss that cannot be reproduced from any stored element set (recomputed minimum ≈ 28,966 km; never < ~11,800 km in 24 h). Cause unknown. |
-| Co-orbital severity-v3 | The two IMAGE/KUIPER co-orbital alerts remain High (no stale downgrade for that rule in v2). Recommended: v3 stale downgrade. **Pending owner approval.** |
+| ~~IMAGE / KUIPER-00502 3.42 km~~ | **Resolved:** synthetic rows from `test_forced_correlation.py`; suppressed (see `docs/step4b_synthetic_alerts.md`). |
+| ~~Co-orbital severity-v3~~ | **Done** (live). |
 | Frontend not viewed in a browser | Alerts panel verified by build and API smoke test against scratch only. |
-| Scratch databases | `ephemeris_scratch_003` and `ephemeris_scratch_freshinit` on the `ephemeris1-db` server; drop only after owner approval. |
+| Scratch databases | `ephemeris_scratch_003`, `ephemeris_scratch_freshinit`, `ephemeris_scratch_freshinit_005` on the `ephemeris1-db` server; drop only after owner approval. |
 | Minor | Missing `Authorization` header returns 422 rather than 401 (pre-existing). The obsolete `version:` key in `docker-compose.yml` triggers a warning. |
 
 ---
 
 ## 6. Model plan
 
-Remaining steps (4b, 5, 6, 8, 7, 9) run on **Opus**.
+Remaining steps (5, 6, 8, 7, 9) run on **Opus**.

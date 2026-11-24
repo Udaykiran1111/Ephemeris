@@ -223,4 +223,4 @@ class MonitorCoDeployed(unittest.TestCase):
         self.assertEqual(detail["international_designators"], ["2026-156BE", "2026-156BG"])
         self.assertEqual(args[5], "medium")
         self.assertIn("co-deployed cluster", args[6])
-        self.assertEqual(args[7], "severity-v2")
+        self.assertEqual(args[7], "severity-v3")

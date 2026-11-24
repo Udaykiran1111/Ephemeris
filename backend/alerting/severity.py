@@ -14,7 +14,8 @@ Approved model (remediation Step 4, 2026-11-24):
 |                       | -> MEDIUM if both objects come from the same launch and their    |
 |                       |    relative speed at closest approach <= 10 m/s                  |
 |                       |    ("co-deployed cluster"; severity-v2, NOT suppressed)          |
-| co_orbital_proximity  | HIGH (same co-deployed downgrade applies)                        |
+| co_orbital_proximity  | HIGH; -> MEDIUM on the same stale-data rule as conjunctions     |
+|                       |    (severity-v3) or for a co-deployed cluster                    |
 | orbit_decay_anomaly   | HIGH when current perigee < 200 km, else MEDIUM                  |
 | maneuver_detected     | MEDIUM (cap), labelled EXPERIMENTAL                              |
 | catalog_gap           | INFO; superseded by the single ingestion status                  |
@@ -27,7 +28,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Mapping
 
-SEVERITY_MODEL_VERSION = "severity-v2"   # v2 (2026-11-24): co-deployed cluster downgrade
+SEVERITY_MODEL_VERSION = "severity-v3"
+# v2 (2026-11-24): co-deployed cluster downgrade
+# v3 (2026-11-24): stale-data downgrade also applies to co_orbital_proximity
 
 CRITICAL, HIGH, MEDIUM, LOW, INFO = "critical", "high", "medium", "low", "info"
 LEVELS = (CRITICAL, HIGH, MEDIUM, LOW, INFO)            # most -> least severe
@@ -123,8 +126,16 @@ def classify(rule: str, trigger_value: Any, detail: Mapping[str, Any] | None = N
 
     if rule == "co_orbital_proximity":
         why = "close approach coinciding with a recent detected maneuver; analyst review required"
+        age = _num(max_element_age_days)
+        downgrades = []
+        if age is None:
+            downgrades.append("stale data: element-set age unknown")
+        elif age > STALE_ELEMENT_AGE_DAYS:
+            downgrades.append(f"stale data: element set {age:.1f} d old > {STALE_ELEMENT_AGE_DAYS:g} d")
         if cluster:
-            return Severity(MEDIUM, f"{cluster} (would be high; {why})", SCREENING_LABEL)
+            downgrades.append(cluster)
+        if downgrades:
+            return Severity(MEDIUM, "; ".join(downgrades) + f" (would be high; {why})", SCREENING_LABEL)
         return Severity(HIGH, why, SCREENING_LABEL)
 
     if rule == "orbit_decay_anomaly":

@@ -39,6 +39,7 @@ from backend.propagation import _propagate_satrec  # noqa: E402
 
 SELECT_SQL = """
 SELECT a.id, a.rule, a.trigger_value, a.detail, a.created_at, a.status,
+       {suppressed_col},
        a.entity_id, a.related_entity_id,
        e.norad_id AS norad_a, r.norad_id AS norad_b
 FROM alerts a
@@ -47,6 +48,9 @@ LEFT JOIN entities r ON r.id = a.related_entity_id
 {where}
 ORDER BY a.id
 """
+
+# Suppression reasons this tool computes itself; anything else is preserved.
+DERIVED_SUPPRESSION_PREFIXES = ("same_assembly:", "superseded_by_ingestion_status")
 
 AS_OF_SQL = """
 SELECT t.id, t.line1, t.line2, t.element_format, t.omm, t.epoch
@@ -111,6 +115,11 @@ async def plan_row(conn, r) -> tuple[tuple, dict]:
         ctx = await conjunction_context(conn, r)   # also for suppressed rows, so the stored reason is accurate
     elif r["rule"] == "catalog_gap":
         suppressed = "superseded_by_ingestion_status"
+    # Suppressions this tool does not derive (e.g. 'synthetic_test_data', set by a
+    # reviewed data action) are always preserved; re-rating must never un-suppress.
+    existing = r["existing_suppressed"]
+    if existing and not existing.startswith(DERIVED_SUPPRESSION_PREFIXES):
+        suppressed = existing
     sev = classify(r["rule"], r["trigger_value"], _detail(r),
                    max_element_age_days=ctx.get("max_element_age_days"),
                    launch_a=ctx.get("launch_a"), launch_b=ctx.get("launch_b"),
@@ -139,7 +148,8 @@ async def main(dsn: str, apply: bool, allow_live: bool, rerate: bool) -> None:
             where, args = "WHERE a.severity IS NULL OR a.severity_model IS DISTINCT FROM $1", (SEVERITY_MODEL_VERSION,)
         else:
             where, args = "WHERE a.severity IS NULL", ()
-        rows = await conn.fetch(SELECT_SQL.format(where=where), *args)
+        suppressed_col = "a.suppressed_reason AS existing_suppressed" if has_col else "NULL::text AS existing_suppressed"
+        rows = await conn.fetch(SELECT_SQL.format(where=where, suppressed_col=suppressed_col), *args)
         prev = {}
         if has_col and rows:
             prev = {x["id"]: x["severity"] for x in await conn.fetch(

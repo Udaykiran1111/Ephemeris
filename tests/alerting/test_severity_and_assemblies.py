@@ -35,7 +35,7 @@ class ConjunctionSeverity(unittest.TestCase):
     def test_label_on_conjunction_rules(self):
         self.assertEqual(classify("conjunction_risk", 2.0, max_element_age_days=1).label, SCREENING_LABEL)
         self.assertEqual(SCREENING_LABEL, "TLE-based screening, not operational")
-        p = classify("co_orbital_proximity", 3.4)
+        p = classify("co_orbital_proximity", 3.4, max_element_age_days=FRESH)
         self.assertEqual((p.level, p.label), (HIGH, SCREENING_LABEL))
 
 
@@ -101,7 +101,7 @@ class CoDeployedClusterV2(unittest.TestCase):
 
     def test_live_cases(self):
         from backend.alerting.severity import SEVERITY_MODEL_VERSION
-        self.assertEqual(SEVERITY_MODEL_VERSION, "severity-v2")
+        self.assertEqual(SEVERITY_MODEL_VERSION, "severity-v3")
         # RAFS / NOVA-1: fresh elements, 0.924 km, same launch 2026-156, 4.2 m/s
         s = classify("conjunction_risk", 0.939, max_element_age_days=0.7,
                      launch_a="2026-156BG", launch_b="2026-156BE", rel_speed_kms=0.0042)
@@ -131,5 +131,27 @@ class CoDeployedClusterV2(unittest.TestCase):
         self.assertEqual(p.level, MEDIUM)
         s = classify("conjunction_risk", 0.855, max_element_age_days=7.06,
                      launch_a="2026-156BE", launch_b="2026-156BD", rel_speed_kms=0.0032)
+        self.assertIn("stale data", s.reason)
+        self.assertIn("co-deployed cluster", s.reason)
+
+
+class CoOrbitalStaleV3(unittest.TestCase):
+    """severity-v3: co_orbital_proximity gets the same stale-data downgrade as conjunctions."""
+
+    def test_fresh_stays_high(self):
+        self.assertEqual(classify("co_orbital_proximity", 3.4, max_element_age_days=1.0).level, HIGH)
+
+    def test_stale_or_unknown_age_downgrades(self):
+        s = classify("co_orbital_proximity", 3.42, max_element_age_days=9.55,
+                     launch_a="2026-095V", launch_b="2000-017A", rel_speed_kms=5.3)
+        self.assertEqual(s.level, MEDIUM)
+        self.assertIn("stale data: element set 9.6 d old > 3 d", s.reason)
+        self.assertIn("would be high", s.reason)
+        self.assertEqual(classify("co_orbital_proximity", 3.42).level, MEDIUM)
+
+    def test_boundary_and_combined_reasons(self):
+        self.assertEqual(classify("co_orbital_proximity", 1.0, max_element_age_days=3.0).level, HIGH)
+        s = classify("co_orbital_proximity", 0.8, max_element_age_days=4.0,
+                     launch_a="2026-156BD", launch_b="2026-156BE", rel_speed_kms=0.003)
         self.assertIn("stale data", s.reason)
         self.assertIn("co-deployed cluster", s.reason)
