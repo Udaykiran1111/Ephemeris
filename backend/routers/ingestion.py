@@ -19,6 +19,7 @@ async def ingestion_status():
         "last_success_at": st.get("last_success_at"),
         "newest_epoch": st.get("newest_epoch"),
         "required_groups": st.get("required_groups", []),
+        "supplementary_groups": st.get("supplementary_groups", {}),
         "failing_groups": st.get("failing_groups", []),
         "checked_at": st.get("checked_at"),
         "label": "Ingestion stale" if st["state"] == "STALE" else

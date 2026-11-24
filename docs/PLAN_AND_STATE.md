@@ -2,7 +2,7 @@
 
 Last updated: 2026-11-24 (Asia/Kolkata), after Step 8c. Branch: `remediation/audit-2026-11`.
 Read this first when resuming. Background audit: `arectretrue/` (read-only evidence).
-Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `docs/step4b_synthetic_alerts.md`, `docs/step5_assistant_not_found.md`, `docs/step6_catalog_counts.md`, `docs/step8a_charts_pdf_labels.md`, `docs/step8b_shell.md`, `docs/step8b2_shell_all_tabs.md`, `docs/step8c_scrubber_plan.md`, `docs/step8c2_satcat_refresh.md`, `docs/earth_textures.md`, `docs/tmp_classification.md`.
+Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `docs/step4b_synthetic_alerts.md`, `docs/step5_assistant_not_found.md`, `docs/step6_catalog_counts.md`, `docs/step8a_charts_pdf_labels.md`, `docs/step8b_shell.md`, `docs/step8b2_shell_all_tabs.md`, `docs/step8c_scrubber_plan.md`, `docs/step8c2_satcat_refresh.md`, `docs/step8c3_targeted_fetch.md`, `docs/earth_textures.md`, `docs/tmp_classification.md`.
 
 ---
 
@@ -44,7 +44,8 @@ Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `
 | 8b Shell + Global tab | `dc39f56` | Full-bleed NASA day/night globe, centred tab bar, Objects panel, icon rail + side panel, scrubber placeholder; ECI mirror bug fixed; PDF page-break/label/legend fixes; Intel shows only records that name the object. Other tabs keep the old layout pending review. |
 | 8b-2 Shell on all tabs | `aab8802`, `343be38` | Dimmed globe + glass panels on Alerts/Cases/Data & AI/Plan; scrolling fixed; incident source URLs (or "no source recorded"); decay guard for perigee < 0 km. Migration 006 applied to live; alerts 403425, 396857, 396858 suppressed as `invalid_elements` (pre-006 dump verified). Compose: DB on 127.0.0.1 (container recreate pending). |
 | 8c Time scrubber + OEM-first Plan | `43a2abc` | `at=` on positions (±48 h, 60-s buckets, LRU cache), throttled scrubber; provided-trajectory screen locked to reference epoch with freshness check first; OEM slot disabled; simulator parked. DB container recreated on 127.0.0.1 (counts identical). Finding: LEO screens CANNOT_SCREEN due to 122 stale in-band objects (SATCAT not refreshed). |
-| 8c-2 SATCAT decay refresh | *(this commit; see `git log`)* | One approved SATCAT request via the pipeline (decay_date only): +125 decayed, 1 corrected. Screens still CANNOT_SCREEN: 25 (550 km) / 77 (3,000 km) in-band objects with element sets > 14 d (debris, rocket bodies, inactive payloads not in the `active` feed). 14-day rule unchanged; nothing excluded. Awaiting owner decision. |
+| 8c-2 SATCAT decay refresh | `0446b05` | One approved SATCAT request via the pipeline (decay_date only): +125 decayed, 1 corrected. Screens still CANNOT_SCREEN: 25 (550 km) / 77 (3,000 km) in-band objects with element sets > 14 d (debris, rocket bodies, inactive payloads not in the `active` feed). 14-day rule unchanged; nothing excluded. Awaiting owner decision. |
+| 8c-3 Targeted group fetch | *(this commit; see `git log`)* | 4 approved requests (fengyun-1c, cosmos-2251, iridium-33 debris; planet): +1,645 element sets. Status claims freshness from required groups only. Blockers 25→24 (550 km), 77→72 (3,000 km); still CANNOT_SCREEN — CelesTrak itself publishes no newer element sets for them. Awaiting owner decision. |
 
 Live database state: migrations `003, 003b, 004, 005`; 41,048 alerts on `severity-v3` (default view 48); ingestion status OK
 after the 2026-11-23 `active` fetch (it becomes STALE after 24 h without a new recorded success).

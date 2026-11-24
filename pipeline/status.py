@@ -38,11 +38,19 @@ def evaluate_status(success_by_group: Mapping[str, Mapping[str, Any]],
     reasons: list[str] = []
     failing = sorted(r["feed_group"] for r in latest_fetch_by_group
                      if r.get("status") in FAILING_FETCH_STATUSES)
-    finishes = [s["finished_at"] for s in success_by_group.values() if s.get("finished_at")]
-    epochs = [s["newest_epoch"] for s in success_by_group.values() if s.get("newest_epoch")]
+    # Freshness is claimed only from REQUIRED groups, and only as fresh as the least
+    # fresh of them: a supplementary feed (e.g. a debris group fetched later) must never
+    # make the catalogue look fresher than 'active' is. Supplementary groups are listed
+    # separately with their own times.
+    required = [success_by_group[g] for g in required_groups if g in success_by_group]
+    finishes = [s["finished_at"] for s in required if s.get("finished_at")]
+    epochs = [s["newest_epoch"] for s in required if s.get("newest_epoch")]
+    all_required_ok = len(finishes) == len(required_groups)
     base = {
-        "last_success_at": max(finishes, default=None),
-        "newest_epoch": max(epochs, default=None),
+        "last_success_at": min(finishes) if finishes and all_required_ok else None,
+        "newest_epoch": min(epochs) if epochs and len(epochs) == len(required_groups) else None,
+        "supplementary_groups": {g: {"finished_at": s.get("finished_at"), "newest_epoch": s.get("newest_epoch")}
+                                 for g, s in sorted(success_by_group.items()) if g not in required_groups},
         "required_groups": list(required_groups),
         "failing_groups": failing,
         "checked_at": now,

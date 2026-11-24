@@ -188,6 +188,18 @@ class IngestionStatus(unittest.TestCase):
                               {"feed_group": "active", "status": "not_modified"}], now)
         self.assertEqual((st["state"], st["failing_groups"]), ("DEGRADED", ["cosmos-2251-debris"]))
 
+    def test_supplementary_group_never_makes_catalogue_look_fresher(self):
+        now = datetime.now(timezone.utc)
+        active = self.fresh(now - timedelta(hours=10))
+        debris = self.fresh(now, newest_epoch=now - timedelta(minutes=30))
+        st = evaluate_status({"active": active, "fengyun-1c-debris": debris}, [], now)
+        self.assertEqual(st["last_success_at"], active["finished_at"])        # not the newer debris run
+        self.assertEqual(st["newest_epoch"], active["newest_epoch"])
+        self.assertEqual(st["supplementary_groups"]["fengyun-1c-debris"]["finished_at"], debris["finished_at"])
+        # A fresh supplementary group cannot rescue a stale 'active'.
+        stale_active = self.fresh(now - timedelta(hours=30))
+        self.assertEqual(evaluate_status({"active": stale_active, "fengyun-1c-debris": debris}, [], now)["state"], "STALE")
+
     def test_status_never_reads_tle_history(self):
         conn = FakeLedgerConn()
         run(get_ingestion_status(conn, NOW))

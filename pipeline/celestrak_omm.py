@@ -26,6 +26,7 @@ REQUEST_TIMEOUT_SEC = 60
 KNOWN_GROUPS = (
     "stations", "active", "starlink", "science",
     "cosmos-1408-debris", "fengyun-1c-debris", "iridium-33-debris", "cosmos-2251-debris",
+    "planet",   # Planet Labs (FLOCK etc.); added 2026-11-24 for the owner-approved targeted fetch
 )
 
 
