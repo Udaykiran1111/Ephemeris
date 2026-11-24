@@ -821,7 +821,7 @@ export default function Globe({ selectedEntity, selectedEntityId, onSelectEntity
       <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
       
       <div className="absolute top-4 left-4 bg-black/60 border border-white/10 rounded px-3 py-1 font-mono text-[10px] text-gray-400 select-none">
-        {loading ? "PARSING INGESTION REGISTRIES..." : `CATALOG SYNC: ${objectCount} PLOTTABLE OBJECTS`}
+        {loading ? "PARSING INGESTION REGISTRIES..." : `PLOTTED: ${objectCount.toLocaleString()} OBJECTS IN THIS VIEW`}
       </div>
 
       {/* ALTITUDE HUDS MEASURE OVERLAY */}

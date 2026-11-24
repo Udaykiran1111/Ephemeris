@@ -145,7 +145,7 @@ def _build_pdf_reportlab(data: Dict[str, Any]) -> bytes:
 
     exec_html = f"""
     <b>EXECUTIVE SUMMARY</b><br/>
-    • <b>{exec_summary['total_tracked_payloads']:,}</b> active payloads tracked across catalog.<br/>
+    • <b>{exec_summary['total_tracked_payloads']:,}</b> active payloads in orbit (SATCAT operational status), {exec_summary['active_payloads_with_current_elements']:,} with element sets ≤ 3 days old.<br/>
     • <b>{exec_summary['total_alerts']} total anomaly events</b> detected in past {hours} hours.<br/>
     • Rule breakdown: <b>{exec_summary['catalog_gap']} Catalog Gap</b> | <b>{exec_summary['orbit_decay']} Orbit Decay</b> | <b>{exec_summary['maneuvers']} Maneuvers</b>.<br/>
     • <b>Highest Severity Object:</b> {highest_str}
@@ -396,8 +396,12 @@ async def _fetch_window_alerts(conn: asyncpg.Connection, start_hours: int, end_h
 async def build_situation_report(conn: asyncpg.Connection, hours: int = 24) -> bytes:
     now = datetime.now(timezone.utc)
 
-    # 1. Total tracked payloads (strictly object_type = 'payload')
-    total_payloads = await conn.fetchval("SELECT count(*) FROM entities WHERE object_type = 'payload'") or 0
+    # 1. Active payloads from the single catalogue-count source (previously this
+    #    counted ALL payloads, including decayed ones, under the label "active").
+    from backend.catalog_stats import get_catalog_counts
+    catalog = await get_catalog_counts(conn)
+    total_payloads = catalog["tiers"]["active"]["total"]
+    payloads_current = catalog["tiers"]["active"]["with_current_elements"]
 
     # 2. Current window alerts (reconciled filtering)
     alerts_list = await _fetch_window_alerts(conn, hours, 0)
@@ -497,6 +501,8 @@ async def build_situation_report(conn: asyncpg.Connection, hours: int = 24) -> b
         "hours": hours,
         "executive_summary": {
             "total_tracked_payloads": total_payloads,
+            "active_payloads_with_current_elements": payloads_current,
+            "catalog_as_of": catalog["as_of"],
             "total_alerts": curr_alert_count,
             "catalog_gap": rule_counts["catalog_gap"],
             "orbit_decay": rule_counts["orbit_decay_anomaly"],

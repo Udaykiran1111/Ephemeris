@@ -120,82 +120,48 @@ async def entity_stats_summary(
     filter: str = Query("active", pattern="^(active|in_orbit|all)$"),
     actor: str = Query("anonymous")
 ):
-    """Real counts straight from the database -- not a client-side approximation."""
+    """Catalogue counts for one tier, derived from backend.catalog_stats (single source).
+
+    Legacy field names are kept for the dashboard: ``with_tle`` / ``without_tle``
+    now mean "newest usable element set at most 3 days old" / "not", for the
+    requested tier (previously: any TLE in 30 days, active tier only).
+    """
+    from backend.catalog_stats import get_catalog_counts
     pool = get_pool()
     async with pool.acquire() as conn:
-        total = await conn.fetchval("SELECT count(*) FROM entities")
-        in_orbit_count = await conn.fetchval("SELECT count(*) FROM entities WHERE decay_date IS NULL")
-        active_count = await conn.fetchval(
-            """
-            SELECT count(*) FROM entities
-            WHERE object_type = 'payload'
-              AND ops_status_code IN ('+', 'P', 'B', 'X')
-              AND decay_date IS NULL
-            """
-        )
-        
-        if filter == "active":
-            by_type = await conn.fetch(
-                """
-                SELECT object_type, count(*) AS n FROM entities
-                WHERE object_type = 'payload'
-                  AND ops_status_code IN ('+', 'P', 'B', 'X')
-                  AND decay_date IS NULL
-                GROUP BY object_type
-                """
-            )
-        elif filter == "in_orbit":
-            by_type = await conn.fetch(
-                """
-                SELECT object_type, count(*) AS n FROM entities
-                WHERE decay_date IS NULL
-                GROUP BY object_type
-                """
-            )
-        else:
-            by_type = await conn.fetch(
-                "SELECT object_type, count(*) AS n FROM entities GROUP BY object_type"
-            )
-            
+        counts = await get_catalog_counts(conn)
+        # Alerts: the default analyst view (Critical/High, unsuppressed, no catalog gaps).
         alert_count_24h = await conn.fetchval(
-            "SELECT count(*) FROM alerts WHERE created_at > now() - interval '24 hours'"
+            """
+            SELECT count(*) FROM alerts
+            WHERE created_at > now() - interval '24 hours'
+              AND suppressed_reason IS NULL AND rule <> 'catalog_gap'
+              AND severity IN ('critical', 'high')
+            """
         )
         open_case_count = await conn.fetchval(
             "SELECT count(*) FROM cases WHERE status IN ('open', 'under_review', 'escalated')"
         )
-        # Live TLE breakdown for active payloads
-        active_payload_ids = await conn.fetch(
-            """
-            SELECT id FROM entities
-            WHERE object_type = 'payload'
-              AND ops_status_code IN ('+', 'P', 'B', 'X')
-              AND decay_date IS NULL
-            """
-        )
-        active_ids = [r["id"] for r in active_payload_ids]
-        with_tle_count = 0
-        without_tle_count = 0
-        if active_ids:
-            with_tle_count = await conn.fetchval(
-                """
-                SELECT count(DISTINCT entity_id) FROM tle_history_usable
-                WHERE entity_id = ANY($1)
-                  AND epoch > now() - interval '30 days'
-                """,
-                active_ids
-            ) or 0
-            without_tle_count = len(active_ids) - with_tle_count
 
+    tiers = counts["tiers"]
+    tier = tiers[filter]
     return {
-        "total_entities": total,
-        "in_orbit_entities": in_orbit_count,
-        "active_entities": active_count,
-        "by_type": {r["object_type"]: r["n"] for r in by_type},
+        "total_entities": tiers["all"]["total"],
+        "in_orbit_entities": tiers["in_orbit"]["total"],
+        "active_entities": tiers["active"]["total"],
+        "by_type": {k: v for k, v in tier["by_type"].items() if v},
         "alerts_last_24h": alert_count_24h or 0,
         "open_cases": open_case_count or 0,
         "filter_applied": filter,
-        "with_tle": int(with_tle_count),
-        "without_tle": int(without_tle_count),
+        "with_tle": tier["with_current_elements"],
+        "without_tle": tier["total"] - tier["with_current_elements"],
+        # Explicit fields (preferred)
+        "with_current_elements": tier["with_current_elements"],
+        "with_stale_elements": tier["with_stale_elements"],
+        "without_elements": tier["without_elements"],
+        "current_element_max_age_days": counts["current_element_max_age_days"],
+        "as_of": counts["as_of"],
+        "counts_version": counts["version"],
     }
 
 
@@ -234,18 +200,22 @@ async def entity_stats_system_logs(actor: str = Query("anonymous")):
                 "message": f"Conjunction case '{r['title']}' opened by analyst '{r['created_by']}'"
             })
             
-        newest_tle = await conn.fetchrow("SELECT max(epoch) as ep, count(*) as cnt FROM tle_history")
-        if newest_tle and newest_tle["cnt"] > 0:
-            epoch_val = newest_tle["ep"]
-            if isinstance(epoch_val, (int, float)):
-                unix_seconds = (epoch_val - 2440587.5) * 86400.0
-                dt_obj = datetime.fromtimestamp(unix_seconds, tz=timezone.utc)
-            else:
-                dt_obj = datetime.now(timezone.utc) - timedelta(minutes=5)
+        # Real ingestion status from the ingestion_runs ledger. (Previously this line
+        # used "now - 5 minutes" as its timestamp whenever the epoch was a datetime,
+        # so ingestion always looked fresh.)
+        from pipeline.status import get_ingestion_status
+        st = await get_ingestion_status(conn)
+        if st.get("last_success_at"):
             all_logs.append({
-                "time": dt_obj,
+                "time": st["last_success_at"],
                 "channel": "INGEST",
-                "message": f"TLE catalog synchronizer processed {newest_tle['cnt']} orbital tracks"
+                "message": f"Ingestion {st['state']}: last recorded successful ingestion",
+            })
+        else:
+            all_logs.append({
+                "time": st["checked_at"],
+                "channel": "INGEST",
+                "message": f"Ingestion {st['state']}: no successful ingestion recorded",
             })
 
         all_logs.sort(key=lambda x: x["time"], reverse=True)

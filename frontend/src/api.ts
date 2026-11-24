@@ -50,9 +50,39 @@ export type EntityStats = {
   alerts_last_24h: number;
   open_cases: number;
   filter_applied: string;
+  /** Legacy names: newest usable element set <= 3 days old / not, for the requested tier. */
   with_tle: number;
   without_tle: number;
+  with_current_elements?: number;
+  with_stale_elements?: number;
+  without_elements?: number;
+  current_element_max_age_days?: number;
+  as_of?: string;
+  counts_version?: string;
 };
+
+export type CatalogTierCounts = {
+  total: number;
+  by_type: Record<"payload" | "rocket_body" | "debris" | "unknown", number>;
+  with_current_elements: number;
+  with_stale_elements: number;
+  without_elements: number;
+};
+
+/** Single source of truth for catalogue counts (GET /catalog/counts). */
+export type CatalogCounts = {
+  version: string;
+  as_of: string | null;
+  current_element_max_age_days: number;
+  tiers: { all: CatalogTierCounts; in_orbit: CatalogTierCounts; active: CatalogTierCounts };
+  definitions: Record<string, string>;
+};
+
+export async function fetchCatalogCounts(signal?: AbortSignal): Promise<CatalogCounts> {
+  const res = await fetch(`${API_BASE}/catalog/counts`, { signal });
+  if (!res.ok) throw new Error(`Failed to fetch catalogue counts (HTTP ${res.status})`);
+  return res.json();
+}
 
 export type AlertSeverity = "critical" | "high" | "medium" | "low" | "info";
 export type AlertStatus = "open" | "acknowledged" | "closed" | "dismissed";

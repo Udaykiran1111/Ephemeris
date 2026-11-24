@@ -1,13 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCatalogCounts } from "../lib/useCatalogCounts";
 import { Link } from "react-router-dom";
-import { fetchBulkPositions } from "../api";
 
 export default function Explore() {
-  const [count, setCount] = useState<number | null>(null);
+  // Single source: in-orbit objects with a current (<= 3 d) element set.
+  // (Previously the length of a bulk-positions response capped at 5,000.)
+  const { counts } = useCatalogCounts();
+  const count = counts ? counts.tiers.in_orbit.with_current_elements : null;
 
-  useEffect(() => {
-    fetchBulkPositions(undefined, 5000).then((p) => setCount(p.length)).catch(() => setCount(null));
-  }, []);
 
   return (
     <div className="bg-ink text-white min-h-screen flex flex-col items-center justify-center px-8 text-center">
@@ -15,7 +14,7 @@ export default function Explore() {
       <h1 className="text-3xl font-bold mb-4">There's a lot up there.</h1>
       <p className="text-muted max-w-md mb-6">
         {count !== null
-          ? `Right now, Ephemeris is tracking ${count.toLocaleString()} real objects in orbit — payloads, rocket bodies, and debris.`
+          ? `Ephemeris currently has up-to-date orbital elements (at most 3 days old) for ${count.toLocaleString()} objects in orbit — payloads, rocket bodies, and debris.`
           : "Loading the live catalog..."}
       </p>
       <Link

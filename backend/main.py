@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.db import init_pool, close_pool, get_pool
-from backend.routers import entities, alerts, auth, cases, correlate, reports, assistant, launches, lookangle, public, subscriptions, plan, mission, ingestion
+from backend.routers import entities, alerts, auth, cases, correlate, reports, assistant, launches, lookangle, public, subscriptions, plan, mission, ingestion, catalog
 
 
 # Runtime status files live under logs/ (gitignored), never the repo root.
@@ -265,6 +265,7 @@ app.include_router(subscriptions.router)
 app.include_router(plan.router)
 app.include_router(mission.router)
 app.include_router(ingestion.router)
+app.include_router(catalog.router)
 
 
 @app.get("/health")

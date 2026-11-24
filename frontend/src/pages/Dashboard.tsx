@@ -486,9 +486,9 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
                         {/* TLE breakdown under Active mode — live from API */}
                         {catalogTier === "active" && (
                           <div className="text-[10px] text-emerald-400/90 font-mono pt-1.5 border-t border-white/10 flex justify-between items-center">
-                            <span>{stats.with_tle.toLocaleString()} with live position</span>
+                            <span title="Newest usable element set at most 3 days old">{stats.with_tle.toLocaleString()} with current elements (≤3 d)</span>
                             <span className="text-gray-600">{"\u00b7"}</span>
-                            <span className="text-gray-400">{stats.without_tle.toLocaleString()} without current TLE</span>
+                            <span className="text-gray-400" title="Element set older than 3 days, or none">{stats.without_tle.toLocaleString()} stale or none</span>
                           </div>
                         )}
                       </div>
@@ -505,7 +505,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
                     {/* Folded Historical figure info line under In-Orbit mode */}
                     {catalogTier === "in_orbit" && (
                       <div className="mt-2.5 text-[9.5px] font-mono text-gray-500 text-center tracking-wide">
-                        Catalogue totals shown above are supplied by the current API response.
+                        Counts from the catalogue-count service (GET /catalog/counts); &quot;current&quot; = element set ≤3 days old.
                       </div>
                     )}
                   </div>
