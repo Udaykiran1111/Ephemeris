@@ -101,8 +101,13 @@ class Consumers(unittest.TestCase):
         self.assertEqual(out["total_entities"], t["all"]["total"])
         self.assertEqual(out["in_orbit_entities"], t["in_orbit"]["total"])
         self.assertEqual(out["active_entities"], t["active"]["total"])
-        self.assertEqual(out["with_tle"], t["in_orbit"]["with_current_elements"])
-        self.assertEqual(out["without_tle"], t["in_orbit"]["total"] - t["in_orbit"]["with_current_elements"])
+        self.assertEqual(out["with_current_elements"], t["in_orbit"]["with_current_elements"])
+        self.assertEqual(out["without_current_elements"],
+                         t["in_orbit"]["total"] - t["in_orbit"]["with_current_elements"])
+        # Deprecated aliases stay value-identical until removed
+        self.assertEqual(out["with_tle"], out["with_current_elements"])
+        self.assertEqual(out["without_tle"], out["without_current_elements"])
+        self.assertIn("with_tle", out["deprecated_fields"])
         self.assertEqual(out["as_of"], NOW)
         alert_sql = next(s for s, _ in conn.calls if "FROM alerts" in s)
         self.assertIn("suppressed_reason IS NULL", alert_sql)

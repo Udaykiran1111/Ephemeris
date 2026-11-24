@@ -50,10 +50,14 @@ export type EntityStats = {
   alerts_last_24h: number;
   open_cases: number;
   filter_applied: string;
-  /** Legacy names: newest usable element set <= 3 days old / not, for the requested tier. */
-  with_tle: number;
-  without_tle: number;
-  with_current_elements?: number;
+  /** Newest usable element set <= 3 days old / not, for the requested tier. */
+  with_current_elements: number;
+  without_current_elements: number;
+  /** @deprecated alias of with_current_elements (meaning changed in Step 6) */
+  with_tle?: number;
+  /** @deprecated alias of without_current_elements */
+  without_tle?: number;
+  deprecated_fields?: Record<string, string>;
   with_stale_elements?: number;
   without_elements?: number;
   current_element_max_age_days?: number;

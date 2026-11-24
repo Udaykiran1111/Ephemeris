@@ -94,8 +94,8 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
     payloads: 0,
     debris: 0,
     rockets: 0,
-    with_tle: 0,
-    without_tle: 0,
+    with_current: 0,
+    without_current: 0,
   });
 
   const [logs, setLogs] = useState<string[]>([]);
@@ -158,7 +158,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
     Map<
       CatalogFilterTier,
       {
-        stats: { total: number; in_orbit: number; active: number; payloads: number; debris: number; rockets: number; with_tle: number; without_tle: number };
+        stats: { total: number; in_orbit: number; active: number; payloads: number; debris: number; rockets: number; with_current: number; without_current: number };
         positions: LivePosition[];
         timestamp: number;
       }
@@ -214,8 +214,8 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
           payloads: (statsData.by_type || {}).payload || 0,
           debris: (statsData.by_type || {}).debris || 0,
           rockets: (statsData.by_type || {}).rocket_body || 0,
-          with_tle: statsData.with_tle || 0,
-          without_tle: statsData.without_tle || 0,
+          with_current: statsData.with_current_elements || 0,
+          without_current: statsData.without_current_elements || 0,
         };
 
         setStats(newStats);
@@ -486,9 +486,9 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
                         {/* TLE breakdown under Active mode — live from API */}
                         {catalogTier === "active" && (
                           <div className="text-[10px] text-emerald-400/90 font-mono pt-1.5 border-t border-white/10 flex justify-between items-center">
-                            <span title="Newest usable element set at most 3 days old">{stats.with_tle.toLocaleString()} with current elements (≤3 d)</span>
+                            <span title="Newest usable element set at most 3 days old">{stats.with_current.toLocaleString()} with current elements (≤3 d)</span>
                             <span className="text-gray-600">{"\u00b7"}</span>
-                            <span className="text-gray-400" title="Element set older than 3 days, or none">{stats.without_tle.toLocaleString()} stale or none</span>
+                            <span className="text-gray-400" title="Element set older than 3 days, or none">{stats.without_current.toLocaleString()} stale or none</span>
                           </div>
                         )}
                       </div>

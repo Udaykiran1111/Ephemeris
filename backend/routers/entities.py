@@ -122,9 +122,12 @@ async def entity_stats_summary(
 ):
     """Catalogue counts for one tier, derived from backend.catalog_stats (single source).
 
-    Legacy field names are kept for the dashboard: ``with_tle`` / ``without_tle``
-    now mean "newest usable element set at most 3 days old" / "not", for the
-    requested tier (previously: any TLE in 30 days, active tier only).
+    Fields ``with_current_elements`` / ``without_current_elements``: objects in the
+    requested tier whose newest usable element set is / is not at most 3 days old.
+
+    API compatibility: ``with_tle`` / ``without_tle`` are DEPRECATED aliases with the
+    same values (kept for existing clients; see ``deprecated_fields``). Their meaning
+    changed in Step 6 (previously: any TLE in 30 days, active tier only).
     """
     from backend.catalog_stats import get_catalog_counts
     pool = get_pool()
@@ -153,15 +156,20 @@ async def entity_stats_summary(
         "alerts_last_24h": alert_count_24h or 0,
         "open_cases": open_case_count or 0,
         "filter_applied": filter,
-        "with_tle": tier["with_current_elements"],
-        "without_tle": tier["total"] - tier["with_current_elements"],
-        # Explicit fields (preferred)
         "with_current_elements": tier["with_current_elements"],
+        "without_current_elements": tier["total"] - tier["with_current_elements"],
         "with_stale_elements": tier["with_stale_elements"],
         "without_elements": tier["without_elements"],
         "current_element_max_age_days": counts["current_element_max_age_days"],
         "as_of": counts["as_of"],
         "counts_version": counts["version"],
+        # DEPRECATED aliases (same values) -- remove once no client reads them.
+        "with_tle": tier["with_current_elements"],
+        "without_tle": tier["total"] - tier["with_current_elements"],
+        "deprecated_fields": {
+            "with_tle": "use with_current_elements",
+            "without_tle": "use without_current_elements",
+        },
     }
 
 

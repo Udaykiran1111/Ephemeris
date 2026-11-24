@@ -34,3 +34,26 @@ Live after Step 6: all 71,291 · in orbit 35,590 (18,926 current) · active payl
 142/142 offline tests; frontend build; TestClient run on scratch: `/catalog/counts` and
 `/entities/stats/summary` agree for all three tiers; system log and situation PDF render.
 Not covered: the assistant has no count tool, so it has no count path to align.
+
+## Follow-up (6b): field rename and second approved fetch
+
+### API compatibility note — `GET /entities/stats/summary`
+| Field | Status | Meaning |
+|---|---|---|
+| `with_current_elements` | **new name** | objects in the requested tier whose newest usable element set is ≤ 3 days old |
+| `without_current_elements` | **new name** | the rest of the tier (stale > 3 d, or no element set) |
+| `with_tle` | **deprecated alias** (same value as `with_current_elements`) | kept for existing clients; listed in `deprecated_fields` |
+| `without_tle` | **deprecated alias** (same value as `without_current_elements`) | kept for existing clients |
+
+The old names changed meaning in Step 6 (they previously meant "any TLE within 30 days, active tier only").
+Clients should switch to the new names; the aliases will be removed in a later step once nothing reads them.
+The bundled frontend already uses the new names.
+
+### Second approved fetch (2026-11-24 06:36 UTC)
+`python -m pipeline.run --group active`: HTTP 200, 16,905 records, 16,904 valid, 1 rejected
+(CXO 25867, `epoch_too_far_in_future`), 8,957 rows inserted; status OK.
+Accepted future-dated set: XMM-Newton 25989, 15.4 h ahead (within the 24 h cutoff; left in place per decision).
+
+Freshness (read-only v2 snapshot): latest element sets 19,926 (14,623 OMM / 5,303 TLE); ≤ 1 d 10,200;
+≤ 3 d 19,006; > 14 d 383; age p50/p95 0.98/2.87 d; SGP4 failures 213 (all TLE).
+Catalogue counts: in orbit 35,591 (19,007 current); active payloads 17,240 (16,534 current).
