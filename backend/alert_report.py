@@ -1,303 +1,468 @@
 """
-Ephemeris Alert Report PDF engine.
+Ephemeris alerts report (PDF).
 
-Generates a downloadable PDF summarising all alerts in a given time window:
-  - Summary card (total, rule breakdown, severity counts)
-  - Full alert table: NORAD ID, entity name, rule, severity, trigger, status, timestamp
-  - Rule breakdown bar chart
-  - Severity distribution bar chart
+Layout (remediation Step 8a):
+  Page 1  title and scope · ingestion-status banner · summary tiles ·
+          chart 1 Critical/High alerts per day (stacked, labelled) ·
+          chart 2 alerts by rule (direct labels)
+  Then    one table per rule, capped at TABLE_CAP rows ("+N more" noted)
+  Appendix  experimental maneuver alerts (labelled; capped)
+  Every page  methods & limitations footer with suppression counts
+
+Scope: the default analyst view — Critical and High severity, unsuppressed
+(same-assembly / synthetic / per-object catalog gaps excluded). Severity is the
+stored value from backend.alerting.severity (never a trigger/threshold ratio).
+
+Colour: severity uses the fixed status palette (critical #d03b3b, serious
+#ec835a for High), validated as a pair for colour-vision deficiency
+(deutan dE 13.9, normal-vision dE 15.7); High sits below 3:1 on white, so every
+bar carries a visible count label and a legend (relief rule). Single-measure
+charts use one colour. Text always uses text inks, never series colours.
 """
 from __future__ import annotations
 
 import io
 import json
-from datetime import datetime, timezone, timedelta
-from typing import Any, Dict, List
+from datetime import datetime, timedelta, timezone
+from typing import Any
 
 try:
     import asyncpg
 except ImportError:
     asyncpg = None
 
+from backend.alerting.severity import (
+    DEFAULT_VISIBLE, EXPERIMENTAL_MANEUVER_LABEL, SCREENING_LABEL, SEVERITY_MODEL_VERSION,
+)
 
-# ─── Severity helper (same thresholds as reports.py) ─────────────────────────
+TABLE_CAP = 25
+APPENDIX_CAP = 15
 
-from backend.alerting.severity import DEFAULT_VISIBLE, display_severity  # noqa: E402
+RULE_LABELS = {
+    "conjunction_risk": "Conjunction",
+    "co_orbital_proximity": "Co-orbital proximity",
+    "orbit_decay_anomaly": "Orbit decay",
+    "maneuver_detected": "Maneuver (experimental)",
+    "catalog_gap": "Catalog gap",
+}
+RULE_ORDER = ["conjunction_risk", "co_orbital_proximity", "orbit_decay_anomaly"]
+
+# Fixed status palette (validated pair) + text inks + one series colour.
+HEX = {
+    "critical": "#d03b3b",
+    "high": "#ec835a",
+    "good": "#0ca30c",
+    "warning": "#fab219",
+    "ink": "#0b0b0b",
+    "ink2": "#52514e",
+    "muted": "#8a8984",
+    "rule": "#d9d8d3",
+    "panel": "#f4f4f1",
+    "series": "#2a78d6",
+}
+STATE_STYLE = {
+    "OK": ("good", "OK", "Ingestion current"),
+    "DEGRADED": ("warning", "DEGRADED", "Ingestion degraded"),
+    "STALE": ("critical", "STALE", "Ingestion stale"),
+}
 
 
-def _compute_severity(trigger: float, threshold: float) -> tuple[str, float]:
-    """DEPRECATED for severity (inverts conjunctions). Only the ratio is still shown."""
-    if not threshold or threshold <= 0:
-        return ("Low", 1.0)
-    ratio = trigger / threshold
-    if ratio >= 5.0:
-        return ("Critical", ratio)
-    elif ratio >= 3.0:
-        return ("High", ratio)
-    elif ratio >= 1.5:
-        return ("Medium", ratio)
-    return ("Low", ratio)
+# ─── Data ──────────────────────────────────────────────────────────────────────
+
+def _detail(v: Any) -> dict:
+    if isinstance(v, str):
+        try:
+            return json.loads(v)
+        except Exception:
+            return {}
+    return v or {}
 
 
-# ─── Data fetch ───────────────────────────────────────────────────────────────
+async def gather(conn: Any, hours: int, status_filter: str | None) -> dict:
+    """Everything the report shows, read in one place."""
+    from backend.catalog_stats import get_catalog_counts
+    from pipeline.status import get_ingestion_status
 
-async def _fetch_alerts(
-    conn: asyncpg.Connection, hours: int, status_filter: str | None
-) -> List[Dict[str, Any]]:
-    rows = await conn.fetch(
-        """
-        SELECT
-            a.id, a.rule, a.trigger_value, a.threshold_value,
-            a.detail, a.status, a.created_at,
-            a.related_entity_id,
-            e.name        AS entity_name,
-            e.norad_id    AS norad_id,
-            re.name       AS related_name,
-            re.norad_id   AS related_norad_id,
-            a.severity    AS stored_severity
+    common = """
+        SELECT a.id, a.rule, a.trigger_value, a.detail, a.status, a.created_at,
+               a.severity, a.severity_reason, a.acknowledged_by, a.closed_by, a.close_reason,
+               e.name AS entity_name, e.norad_id, re.name AS related_name, re.norad_id AS related_norad_id
         FROM alerts a
         JOIN entities e ON e.id = a.entity_id
         LEFT JOIN entities re ON re.id = a.related_entity_id
         WHERE a.created_at > now() - ($1 * interval '1 hour')
           AND ($2::text IS NULL OR a.status = $2)
-          AND a.suppressed_reason IS NULL AND a.rule <> 'catalog_gap'
-        ORDER BY a.created_at DESC
-        """,
+          AND a.suppressed_reason IS NULL
+    """
+    main = await conn.fetch(
+        common + " AND a.rule <> 'catalog_gap' AND a.severity = ANY($3::text[]) ORDER BY a.created_at DESC",
+        hours, status_filter, list(DEFAULT_VISIBLE),
+    )
+    experimental = await conn.fetch(
+        common + " AND a.rule = 'maneuver_detected' ORDER BY a.created_at DESC",
         hours, status_filter,
     )
-
-    result = []
-    for r in rows:
-        trigger   = float(r["trigger_value"])   if r["trigger_value"]   is not None else 0.0
-        threshold = float(r["threshold_value"]) if r["threshold_value"] is not None else 1.0
-        detail = r["detail"] or {}
-        if isinstance(detail, str):
-            try:
-                detail = json.loads(detail)
-            except Exception:
-                detail = {}
-        _legacy, ratio = _compute_severity(trigger, threshold)  # ratio kept for display only
-        severity = display_severity(r["rule"], trigger, detail, r["stored_severity"])
-        if severity.lower() not in DEFAULT_VISIBLE:
-            continue  # alerts PDF shows Critical and High only
-        result.append({
-            "id":               r["id"],
-            "rule":             r["rule"],
-            "entity_name":      r["entity_name"],
-            "norad_id":         r["norad_id"],
-            "related_name":     r["related_name"],
-            "related_norad_id": r["related_norad_id"],
-            "trigger":          trigger,
-            "threshold":        threshold,
-            "ratio":            ratio,
-            "severity":         severity,
-            "status":           r["status"],
-            "created_at":       r["created_at"],
-            "detail":           detail,
-        })
-    return result
-
-
-# ─── PDF builder ─────────────────────────────────────────────────────────────
-
-def _build_alert_report_pdf(alerts: List[Dict[str, Any]], hours: int) -> bytes:
-    from reportlab.lib.pagesizes import A4, landscape
-    from reportlab.lib import colors
-    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-    from reportlab.lib.units import mm
-    from reportlab.platypus import (
-        SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable,
+    suppressed = await conn.fetch(
+        """
+        SELECT suppressed_reason, count(*) AS n FROM alerts
+        WHERE created_at > now() - ($1 * interval '1 hour') AND suppressed_reason IS NOT NULL
+        GROUP BY suppressed_reason
+        """,
+        hours,
     )
-    from reportlab.graphics.shapes import Drawing
-    from reportlab.graphics.charts.barcharts import VerticalBarChart, HorizontalBarChart
-
-    now = datetime.now(timezone.utc)
-
-    buf = io.BytesIO()
-    doc = SimpleDocTemplate(
-        buf, pagesize=landscape(A4),
-        leftMargin=12*mm, rightMargin=12*mm,
-        topMargin=12*mm, bottomMargin=12*mm,
-    )
-
-    # ── Palette ──────────────────────────────────────────────────────────────
-    C_BG      = colors.HexColor("#0b0f19")
-    C_HEADER  = colors.HexColor("#0f172a")
-    C_TEXT    = colors.HexColor("#f3f4f6")
-    C_MUTED   = colors.HexColor("#64748b")
-    C_CRIT    = colors.HexColor("#ef4444")
-    C_HIGH    = colors.HexColor("#f97316")
-    C_MED     = colors.HexColor("#eab308")
-    C_LOW     = colors.HexColor("#10b981")
-    C_BLUE    = colors.HexColor("#3b82f6")
-
-    SEV_COLORS = {"Critical": C_CRIT, "High": C_HIGH, "Medium": C_MED, "Low": C_LOW}
-
-    H1  = ParagraphStyle("H1",  fontSize=16, fontName="Helvetica-Bold",
-                         textColor=colors.HexColor("#0f172a"), leading=20, spaceAfter=4)
-    H2  = ParagraphStyle("H2",  fontSize=11, fontName="Helvetica-Bold",
-                         textColor=colors.HexColor("#1e293b"), spaceBefore=8, spaceAfter=3)
-    META = ParagraphStyle("META", fontSize=8, textColor=C_MUTED, spaceAfter=6)
-    BODY = ParagraphStyle("BODY", fontSize=8, fontName="Helvetica",
-                          textColor=colors.HexColor("#1e293b"), leading=10)
-
-    story = []
-
-    # ── Title ─────────────────────────────────────────────────────────────────
-    story.append(Paragraph("Ephemeris — Alerts Report", H1))
-    story.append(Paragraph(
-        f"Generated: {now.strftime('%Y-%m-%d %H:%M UTC')} | Window: Last {hours} hours | "
-        f"Total Alerts: {len(alerts)}",
-        META,
-    ))
-    story.append(HRFlowable(width="100%", thickness=1, color=colors.HexColor("#0f172a"), spaceAfter=5))
-
-    # ── Summary card ──────────────────────────────────────────────────────────
-    rule_counts: Dict[str, int] = {}
-    sev_counts  = {"Critical": 0, "High": 0, "Medium": 0, "Low": 0}
-    status_counts: Dict[str, int] = {}
-    for a in alerts:
-        rule_counts[a["rule"]] = rule_counts.get(a["rule"], 0) + 1
-        sev_counts[a["severity"]] += 1
-        status_counts[a["status"]] = status_counts.get(a["status"], 0) + 1
-
-    RULE_LABELS = {
-        "catalog_gap":         "Catalog Gap",
-        "orbit_decay_anomaly": "Orbit Decay",
-        "maneuver_detected":   "Maneuver",
-        "conjunction_risk":    "Conjunction Risk",
-        "co_orbital_proximity":"Co-orbital Proximity",
+    rows = lambda rs: [{**dict(r), "detail": _detail(r["detail"])} for r in rs]  # noqa: E731
+    return {
+        "alerts": rows(main),
+        "experimental": rows(experimental),
+        "suppressed": {r["suppressed_reason"]: r["n"] for r in suppressed},
+        "ingestion": await get_ingestion_status(conn),
+        "catalog": await get_catalog_counts(conn),
     }
 
-    rule_lines = " | ".join(
-        f"<b>{RULE_LABELS.get(r, r)}:</b> {c}"
-        for r, c in sorted(rule_counts.items(), key=lambda x: -x[1])
-    ) or "None"
-    status_lines = " | ".join(
-        f"<b>{s.title()}:</b> {c}" for s, c in sorted(status_counts.items())
-    ) or "None"
-    sev_lines = (
-        f"<b>Critical:</b> {sev_counts['Critical']} | "
-        f"<b>High:</b> {sev_counts['High']} | "
-        f"<b>Medium:</b> {sev_counts['Medium']} | "
-        f"<b>Low:</b> {sev_counts['Low']}"
-    )
 
-    summary_html = (
-        f"<b>RULE BREAKDOWN</b><br/>{rule_lines}<br/><br/>"
-        f"<b>SEVERITY BREAKDOWN</b><br/>{sev_lines}<br/><br/>"
-        f"<b>STATUS BREAKDOWN</b><br/>{status_lines}"
-    )
-    summary_tbl = Table(
-        [[Paragraph(summary_html, BODY)]],
-        colWidths=[270 * mm],
-    )
-    summary_tbl.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f1f5f9")),
-        ("BOX",        (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
-        ("PADDING",    (0, 0), (-1, -1), 8),
-    ]))
-    story.append(summary_tbl)
-    story.append(Spacer(1, 4 * mm))
+# ─── Formatting helpers (pure) ─────────────────────────────────────────────────
 
-    # ── Charts ────────────────────────────────────────────────────────────────
-    story.append(Paragraph("Rule & Severity Distribution", H2))
+def value_text(a: dict) -> str:
+    v, d, rule = a.get("trigger_value"), a.get("detail") or {}, a.get("rule")
+    if v is None:
+        return "—"
+    if rule in ("conjunction_risk", "co_orbital_proximity"):
+        return f"{v:.3f} km miss"
+    if rule == "orbit_decay_anomaly":
+        per = d.get("curr_perigee_km")
+        return f"{v:.2f} km/day" + (f"; perigee {float(per):.0f} km" if per is not None else "")
+    if rule == "maneuver_detected":
+        return f"{v:.3f} deg/day"
+    return f"{v:.3f}"
 
-    rule_keys   = list(rule_counts.keys())
-    rule_values = [rule_counts[k] for k in rule_keys]
-    rule_labels = [RULE_LABELS.get(k, k) for k in rule_keys]
 
-    if rule_values:
-        d1 = Drawing(340, 80)
-        c1 = VerticalBarChart()
-        c1.x, c1.y, c1.height, c1.width = 40, 10, 55, 290
-        c1.data = [rule_values]
-        c1.categoryAxis.categoryNames = rule_labels
-        c1.categoryAxis.labels.fontSize = 6
-        c1.bars[0].fillColor = C_BLUE
-        d1.add(c1)
+def age_text(a: dict) -> str:
+    age = (a.get("detail") or {}).get("max_element_age_days")
+    return "—" if age is None else f"{float(age):.1f} d"
 
-        sev_vals = [sev_counts["Low"], sev_counts["Medium"], sev_counts["High"], sev_counts["Critical"]]
-        d2 = Drawing(240, 80)
-        c2 = HorizontalBarChart()
-        c2.x, c2.y, c2.height, c2.width = 50, 10, 55, 175
-        c2.data = [sev_vals]
-        c2.categoryAxis.categoryNames = ["Low", "Medium", "High", "Critical"]
-        c2.categoryAxis.labels.fontSize = 6
-        c2.bars[0].fillColor = C_HIGH
-        d2.add(c2)
 
-        chart_tbl = Table([[d1, d2]], colWidths=[145 * mm, 125 * mm])
-        chart_tbl.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
-        story.append(chart_tbl)
-    story.append(Spacer(1, 4 * mm))
+def status_text(a: dict) -> str:
+    s = a.get("status") or ""
+    if s == "acknowledged" and a.get("acknowledged_by"):
+        return f"acknowledged ({a['acknowledged_by']})"
+    if s == "closed":
+        return f"closed ({a.get('closed_by') or '?'}): {(a.get('close_reason') or '')[:40]}"
+    return s
 
-    # ── Full alert table ──────────────────────────────────────────────────────
-    story.append(Paragraph(f"All Alerts ({len(alerts)} entries)", H2))
 
-    table_data = [[
-        "ID", "NORAD", "Entity", "Related", "Rule", "Trigger", "Threshold", "Severity", "Status", "Detected (UTC)",
-    ]]
+def object_text(name: str | None, norad: int | None) -> str:
+    return f"{(name or '?')[:26]} ({norad})" if norad is not None else (name or "—")
+
+
+def per_day(alerts: list[dict], hours: int, now: datetime) -> tuple[list[str], list[int], list[int], int]:
+    """Counts per bucket: daily up to 31 days, weekly beyond (bars stay readable).
+    Returns (labels, critical, high, bucket_days)."""
+    days = max(1, -(-hours // 24))
+    bucket = 1 if days <= 31 else 7
+    n = -(-days // bucket)
+    start = (now - timedelta(days=n * bucket - 1)).date()
+    labels = [(start + timedelta(days=i * bucket)).strftime("%m-%d") for i in range(n)]
+    crit, high = [0] * n, [0] * n
     for a in alerts:
-        table_data.append([
-            str(a["id"]),
-            str(a["norad_id"]),
-            (a["entity_name"] or "")[:28],
-            (a["related_name"] or "—")[:20],
-            RULE_LABELS.get(a["rule"], a["rule"]),
-            f"{a['trigger']:.3f}",
-            f"{a['threshold']:.3f}",
-            a["severity"],
-            a["status"],
-            a["created_at"].strftime("%Y-%m-%d %H:%M"),
-        ])
+        i = (a["created_at"].astimezone(timezone.utc).date() - start).days // bucket
+        if 0 <= i < n:
+            (crit if a["severity"] == "critical" else high)[i] += 1
+    return labels, crit, high, bucket
 
-    col_widths = [14*mm, 16*mm, 48*mm, 36*mm, 38*mm, 18*mm, 22*mm, 18*mm, 18*mm, 34*mm]
-    alert_tbl = Table(table_data, colWidths=col_widths, repeatRows=1)
-    ts = TableStyle([
-        # Header row
-        ("BACKGROUND",    (0, 0), (-1, 0),  C_HEADER),
-        ("TEXTCOLOR",     (0, 0), (-1, 0),  C_TEXT),
-        ("FONTNAME",      (0, 0), (-1, 0),  "Helvetica-Bold"),
-        ("FONTSIZE",      (0, 0), (-1, 0),  7),
-        # Body rows
-        ("FONTSIZE",      (0, 1), (-1, -1), 6.5),
-        ("TEXTCOLOR",     (0, 1), (-1, -1), colors.HexColor("#1e293b")),
-        ("ROWBACKGROUNDS",(0, 1), (-1, -1), [colors.white, colors.HexColor("#f8fafc")]),
-        ("GRID",          (0, 0), (-1, -1), 0.25, colors.HexColor("#cbd5e1")),
-        ("LEFTPADDING",   (0, 0), (-1, -1), 3),
-        ("RIGHTPADDING",  (0, 0), (-1, -1), 3),
-        ("TOPPADDING",    (0, 0), (-1, -1), 2),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
-        ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
-    ])
-    # Color severity column per value
-    for i, a in enumerate(alerts, start=1):
-        col = SEV_COLORS.get(a["severity"], colors.black)
-        ts.add("TEXTCOLOR",  (7, i), (7, i), col)
-        ts.add("FONTNAME",   (7, i), (7, i), "Helvetica-Bold")
 
-    alert_tbl.setStyle(ts)
-    story.append(alert_tbl)
+def nice_step(maximum: int) -> int:
+    for step in (1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000):
+        if maximum / step <= 6:
+            return step
+    return max(1, maximum // 5)
 
-    # ── Footer ────────────────────────────────────────────────────────────────
-    story.append(Spacer(1, 4 * mm))
-    story.append(HRFlowable(width="100%", thickness=0.4, color=C_MUTED))
+
+# ─── Rendering (pure: data in, bytes out) ──────────────────────────────────────
+
+def render(data: dict, hours: int, now: datetime | None = None) -> bytes:
+    from reportlab.graphics.charts.barcharts import HorizontalBarChart, VerticalBarChart
+    from reportlab.graphics.charts.legends import Legend
+    from reportlab.graphics.shapes import Drawing, String
+    from reportlab.lib import colors
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import mm
+    from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    now = now or datetime.now(timezone.utc)
+    C = {k: colors.HexColor(v) for k, v in HEX.items()}
+    alerts, experimental = data["alerts"], data["experimental"]
+    ing, cat, sup = data["ingestion"], data["catalog"], data["suppressed"]
+
+    H1 = ParagraphStyle("H1", fontName="Helvetica-Bold", fontSize=17, leading=21, textColor=C["ink"])
+    H2 = ParagraphStyle("H2", fontName="Helvetica-Bold", fontSize=11.5, leading=14, textColor=C["ink"],
+                        spaceBefore=6, spaceAfter=4)
+    META = ParagraphStyle("META", fontName="Helvetica", fontSize=8.5, leading=11, textColor=C["ink2"])
+    BODY = ParagraphStyle("BODY", fontName="Helvetica", fontSize=8.5, leading=11, textColor=C["ink"])
+    SMALL = ParagraphStyle("SMALL", fontName="Helvetica", fontSize=7.5, leading=9.5, textColor=C["ink2"])
+    CELL = ParagraphStyle("CELL", fontName="Helvetica", fontSize=7.5, leading=9, textColor=C["ink"])
+
+    page_w, _ = landscape(A4)
+    content_w = page_w - 24 * mm
+
+    def footer(canvas, doc):
+        canvas.saveState()
+        canvas.setStrokeColor(C["rule"])
+        canvas.line(12 * mm, 15 * mm, page_w - 12 * mm, 15 * mm)
+        canvas.setFont("Helvetica", 6.8)
+        canvas.setFillColor(C["ink2"])
+        same = sum(v for k, v in sup.items() if k.startswith("same_assembly"))
+        lines = [
+            f"Methods & limitations: severity model {SEVERITY_MODEL_VERSION} — conjunction Critical < 1 km, High 1–5 km; "
+            "Medium when an element set is > 3 d old or the pair is a co-deployed cluster.",
+            "Conjunctions are TLE-based screening, not operational: sampled 5-min steps over 24 h, no covariance, "
+            "no probability of collision. Source: public CelesTrak TLE/OMM and SATCAT.",
+            f"Excluded in this window: same-assembly {same:,} · synthetic test data {sup.get('synthetic_test_data', 0):,} · "
+            f"per-object catalog gaps {sup.get('superseded_by_ingestion_status', 0):,} (reported as the ingestion status). "
+            f"Generated by Ephemeris {now:%Y-%m-%d %H:%M} UTC.",
+        ]
+        for i, line in enumerate(lines):
+            canvas.drawString(12 * mm, (11.0 - 3.4 * i) * mm, line)
+        canvas.drawRightString(page_w - 12 * mm, 17 * mm, f"Page {doc.page}")
+        canvas.restoreState()
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=12 * mm, rightMargin=12 * mm,
+                            topMargin=11 * mm, bottomMargin=22 * mm,
+                            title="Ephemeris alerts report", author="Ephemeris")
+    story: list = []
+
+    # ── Title ──
+    story.append(Paragraph("Ephemeris — Alerts report", H1))
     story.append(Paragraph(
-        "EPHEMERIS | Alert Report | Data Source: CelesTrak (TLE / SATCAT) | Public Orbital Data Only",
-        ParagraphStyle("FTR", fontSize=6.5, textColor=C_MUTED, spaceBefore=3),
-    ))
+        f"Window: last {hours / 24:g} days ({hours} h, to {now:%Y-%m-%d %H:%M} UTC) · Scope: Critical and High alerts, unsuppressed "
+        "(the default analyst view). Severity is stored per alert; see the footer for methods.", META))
+    story.append(Spacer(1, 3 * mm))
 
-    doc.build(story)
+    # ── Ingestion banner (icon-word + colour bar + reasons; never colour alone) ──
+    key, word, label = STATE_STYLE.get(ing.get("state"), ("warning", "UNKNOWN", "Ingestion status unknown"))
+    last = ing.get("last_success_at")
+    reasons = "; ".join(ing.get("reasons") or []) or "Required feed group fresh."
+    banner = Table([[
+        "",
+        Paragraph(f"<b>{label} ({word})</b> — last recorded successful ingestion: "
+                  f"{last:%Y-%m-%d %H:%M} UTC" if last else f"<b>{label} ({word})</b> — no successful ingestion recorded", BODY),
+        Paragraph(reasons, SMALL),
+    ]], colWidths=[3 * mm, 120 * mm, content_w - 123 * mm])
+    banner.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, 0), C[key]),
+        ("BACKGROUND", (1, 0), (-1, 0), C["panel"]),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (1, 0), (-1, 0), 6), ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(banner)
+    story.append(Spacer(1, 3 * mm))
+
+    # ── Summary tiles ──
+    n_crit = sum(1 for a in alerts if a["severity"] == "critical")
+    n_high = sum(1 for a in alerts if a["severity"] == "high")
+    by_status: dict[str, int] = {}
+    for a in alerts:
+        by_status[a["status"]] = by_status.get(a["status"], 0) + 1
+    t_in = cat["tiers"]["in_orbit"]
+    as_of = cat.get("as_of")
+
+    def tile(big: str, small: str) -> Table:
+        t = Table([[Paragraph(f"<font size=16><b>{big}</b></font>", BODY)], [Paragraph(small, SMALL)]],
+                  colWidths=[(content_w - 9 * mm) / 4])
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), C["panel"]), ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                               ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]))
+        return t
+
+    status_line = " · ".join(f"{k} {v}" for k, v in sorted(by_status.items())) or "none"
+    tiles = Table([[
+        tile(f"{n_crit:,}", f"<font color='{HEX['critical']}'>■</font> Critical alerts (miss < 1 km, current data)"),
+        tile(f"{n_high:,}", f"<font color='{HEX['high']}'>■</font> High alerts"),
+        tile(f"{len(alerts):,}", f"Total in view · {status_line}"),
+        tile(f"{t_in['with_current_elements']:,}",
+             f"In-orbit objects with element sets ≤ 3 d old (of {t_in['total']:,})"
+             + (f" · as of {as_of:%m-%d %H:%M} UTC" if as_of else "")),
+    ]], colWidths=[(content_w - 9 * mm) / 4 + 3 * mm] * 4)
+    tiles.setStyle(TableStyle([("LEFTPADDING", (0, 0), (-1, -1), 0), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+    story.append(tiles)
+    story.append(Spacer(1, 4 * mm))
+
+    # ── Chart 1: per day, stacked Critical/High, count labels + legend ──
+    labels, crit, high, bucket = per_day(alerts, hours, now)
+    every = max(1, -(-len(labels) // 10))          # at most ~10 x labels
+    shown_labels = [l if i % every == 0 else "" for i, l in enumerate(labels)]
+    d1 = Drawing(150 * mm, 62 * mm)
+    c1 = VerticalBarChart()
+    c1.x, c1.y, c1.width, c1.height = 16 * mm, 12 * mm, 128 * mm, 40 * mm
+    c1.data = [crit, high]
+    c1.categoryAxis.style = "stacked"
+    c1.categoryAxis.categoryNames = shown_labels
+    c1.categoryAxis.labels.fontName = "Helvetica"
+    c1.categoryAxis.labels.fontSize = 7.5
+    c1.categoryAxis.labels.fillColor = C["ink2"]
+    c1.categoryAxis.strokeColor = C["rule"]
+    top = max([a + b for a, b in zip(crit, high)] + [1])
+    step = nice_step(top)
+    c1.valueAxis.valueMin, c1.valueAxis.valueStep = 0, step
+    c1.valueAxis.valueMax = step * (-(-top // step))
+    c1.valueAxis.labels.fontSize = 7.5
+    c1.valueAxis.labels.fontName = "Helvetica"
+    c1.valueAxis.labels.fillColor = C["ink2"]
+    c1.valueAxis.labelTextFormat = "%d"
+    c1.valueAxis.strokeColor = C["rule"]
+    c1.valueAxis.visibleGrid = True
+    c1.valueAxis.gridStrokeColor = C["rule"]
+    c1.valueAxis.gridStrokeWidth = 0.4
+    c1.bars[0].fillColor, c1.bars[1].fillColor = C["critical"], C["high"]
+    c1.bars.strokeColor = colors.white
+    c1.bars.strokeWidth = 0.8
+    c1.barSpacing = 1
+    d1.add(c1)
+    # Totals above each column (relief rule: visible labels; per-segment labels collide on thin bars)
+    col_w = c1.width / max(1, len(labels))
+    for i, (a_, b_) in enumerate(zip(crit, high)):
+        tot = a_ + b_
+        if tot:
+            y = c1.y + c1.height * tot / c1.valueAxis.valueMax + 1.5
+            d1.add(String(c1.x + (i + 0.5) * col_w, y, str(tot), fontName="Helvetica", fontSize=7,
+                          fillColor=C["ink"], textAnchor="middle"))
+    unit = "day" if bucket == 1 else "week"
+    d1.add(String(16 * mm, 55 * mm, f"Critical and High alerts per {unit} (UTC)", fontName="Helvetica-Bold",
+                  fontSize=9, fillColor=C["ink"]))
+    d1.add(String(c1.x + c1.width, 5 * mm, f"{unit} starting", fontName="Helvetica", fontSize=7,
+                  fillColor=C["ink2"], textAnchor="end"))
+    d1.add(String(2 * mm, 30 * mm, "alerts", fontName="Helvetica", fontSize=7.5, fillColor=C["ink2"]))
+    lg = Legend()
+    lg.x, lg.y = 100 * mm, 58 * mm
+    lg.fontName, lg.fontSize = "Helvetica", 7.5
+    lg.alignment = "right"
+    lg.columnMaximum = 1
+    lg.deltax = 22 * mm
+    lg.colorNamePairs = [(C["critical"], "Critical"), (C["high"], "High")]
+    d1.add(lg)
+
+    # ── Chart 2: by rule, single colour, direct labels ──
+    counts = [(RULE_LABELS.get(r, r), sum(1 for a in alerts if a["rule"] == r)) for r in RULE_ORDER]
+    counts = [c for c in counts if c[1] > 0] or [("No alerts in view", 0)]
+    d2 = Drawing(110 * mm, 62 * mm)
+    c2 = HorizontalBarChart()
+    c2.x, c2.y, c2.width, c2.height = 36 * mm, 8 * mm, 62 * mm, 10 * mm * len(counts)
+    c2.data = [[c[1] for c in counts]]
+    c2.categoryAxis.categoryNames = [c[0] for c in counts]
+    c2.categoryAxis.labels.fontSize = 7.5
+    c2.categoryAxis.labels.fontName = "Helvetica"
+    c2.categoryAxis.labels.fillColor = C["ink"]
+    c2.categoryAxis.strokeColor = C["rule"]
+    c2.valueAxis.visible = False
+    c2.valueAxis.valueMin = 0
+    c2.valueAxis.valueMax = max([c[1] for c in counts] + [1]) * 1.25
+    c2.bars[0].fillColor = C["series"]
+    c2.bars.strokeColor = None
+    c2.barLabelFormat = "%d"
+    c2.barLabels.fontSize = 7.5
+    c2.barLabels.fontName = "Helvetica"
+    c2.barLabels.fillColor = C["ink"]
+    c2.barLabels.boxAnchor = "w"
+    c2.barLabels.dx = 3
+    d2.add(c2)
+    d2.add(String(36 * mm, 55 * mm, "Alerts in view by rule", fontName="Helvetica-Bold", fontSize=9, fillColor=C["ink"]))
+
+    if alerts:
+        charts = Table([[d1, d2]], colWidths=[155 * mm, content_w - 155 * mm])
+        charts.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+        story.append(charts)
+    else:
+        # No empty axes: an empty chart reads as broken. State the fact instead.
+        empty = Table([[Paragraph(
+            "<b>No Critical or High alerts in this window.</b> Charts are omitted. Alerts are only written while the "
+            "anomaly and conjunction monitors run; check the newest alert date in the app before reading this as "
+            "\"nothing happened\".", BODY)]], colWidths=[content_w])
+        empty.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), C["panel"]), ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                                   ("TOPPADDING", (0, 0), (-1, -1), 8), ("BOTTOMPADDING", (0, 0), (-1, -1), 8)]))
+        story.append(empty)
+
+    # ── Tables per rule (capped) ──
+    def alert_table(rows: list[dict], with_age: bool) -> Table:
+        head = ["ID", "Object", "Related", "Value", "Severity", "Reason", "Data age", "Status", "Created (UTC)"]
+        body = [head]
+        for a in rows:
+            body.append([
+                str(a["id"]),
+                Paragraph(object_text(a.get("entity_name"), a.get("norad_id")), CELL),
+                Paragraph(object_text(a.get("related_name"), a.get("related_norad_id")) if a.get("related_norad_id") else "—", CELL),
+                Paragraph(value_text(a), CELL),
+                ("■ " + (a.get("severity") or "").upper()),
+                Paragraph((a.get("severity_reason") or "")[:120], CELL),
+                age_text(a) if with_age else "—",
+                Paragraph(status_text(a), CELL),
+                a["created_at"].astimezone(timezone.utc).strftime("%m-%d %H:%M"),
+            ])
+        widths = [14, 44, 38, 46, 20, 56, 15, 30, 20]
+        t = Table(body, colWidths=[w * mm for w in widths], repeatRows=1, hAlign="LEFT")
+        ts = TableStyle([
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+            ("TEXTCOLOR", (0, 0), (-1, 0), C["ink2"]), ("TEXTCOLOR", (0, 1), (-1, -1), C["ink"]),
+            ("LINEBELOW", (0, 0), (-1, 0), 0.6, C["ink2"]), ("LINEBELOW", (0, 1), (-1, -1), 0.3, C["rule"]),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 3),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 3), ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ])
+        for i, a in enumerate(rows, start=1):   # coloured square glyph + text word: never colour alone
+            ts.add("TEXTCOLOR", (4, i), (4, i), C["critical"] if a.get("severity") == "critical" else C["high"])
+            ts.add("FONTNAME", (4, i), (4, i), "Helvetica-Bold")
+        t.setStyle(ts)
+        return t
+
+    if alerts:
+        story.append(PageBreak())
+    for rule in RULE_ORDER:
+        rows = [a for a in alerts if a["rule"] == rule]
+        if not rows:
+            continue
+        rows.sort(key=lambda a: (a["severity"] != "critical", -a["created_at"].timestamp()))
+        shown = rows[:TABLE_CAP]
+        block = [Paragraph(f"{RULE_LABELS[rule]} — {len(rows):,} alert(s)"
+                           + (f", showing {len(shown)}" if len(rows) > len(shown) else ""), H2)]
+        if rule in ("conjunction_risk", "co_orbital_proximity"):
+            block.append(Paragraph(SCREENING_LABEL + ". Data age = older of the two objects' element sets at alert time.", SMALL))
+        block.append(alert_table(shown, rule in ("conjunction_risk", "co_orbital_proximity")))
+        if len(rows) > len(shown):
+            block.append(Paragraph(f"+{len(rows) - len(shown):,} more {RULE_LABELS[rule].lower()} alerts not listed "
+                                   f"(GET /alerts?rule={rule}).", SMALL))
+        story.append(KeepTogether(block[:3]))
+        story.extend(block[3:])
+        story.append(Spacer(1, 3 * mm))
+
+    # ── Appendix: experimental maneuver alerts ──
+    story.append(Spacer(1, 4 * mm))
+    story.append(Paragraph(f"Appendix — Experimental maneuver alerts ({len(experimental):,} in window)", H2))
+    story.append(Paragraph(
+        EXPERIMENTAL_MANEUVER_LABEL + ". Two-element-set inclination-rate heuristic (≥ 0.1 deg/day); no validated "
+        "precision or recall; an alert is not a confirmed maneuver. Severity is capped at Medium, so these are not "
+        "in the main view.", SMALL))
+    if experimental:
+        shown = experimental[:APPENDIX_CAP]
+        body = [["ID", "Object", "Inclination rate", "Status", "Created (UTC)"]]
+        for a in shown:
+            body.append([str(a["id"]), object_text(a.get("entity_name"), a.get("norad_id")), value_text(a),
+                         a.get("status") or "", a["created_at"].astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M")])
+        t = Table(body, colWidths=[16 * mm, 70 * mm, 32 * mm, 30 * mm, 34 * mm], repeatRows=1, hAlign="LEFT")
+        t.setStyle(TableStyle([
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 7.5),
+            ("TEXTCOLOR", (0, 0), (-1, 0), C["ink2"]), ("LINEBELOW", (0, 0), (-1, 0), 0.6, C["ink2"]),
+            ("LINEBELOW", (0, 1), (-1, -1), 0.3, C["rule"]),
+        ]))
+        story.append(Spacer(1, 2 * mm))
+        story.append(t)
+        if len(experimental) > len(shown):
+            story.append(Paragraph(f"+{len(experimental) - len(shown):,} more not listed "
+                                   "(GET /alerts?rule=maneuver_detected&amp;min_severity=medium).", SMALL))
+
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
     return buf.getvalue()
 
 
-# ─── Public entry point ───────────────────────────────────────────────────────
+# ─── Public entry point (signature unchanged) ─────────────────────────────────
 
-async def build_alert_report(
-    conn: asyncpg.Connection,
-    hours: int = 24,
-    status_filter: str | None = None,
-) -> bytes:
-    alerts = await _fetch_alerts(conn, hours, status_filter)
-    return _build_alert_report_pdf(alerts, hours)
+async def build_alert_report(conn: Any, hours: int = 24, status_filter: str | None = None) -> bytes:
+    data = await gather(conn, hours, status_filter)
+    return render(data, hours)

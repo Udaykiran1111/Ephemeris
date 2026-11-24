@@ -6,12 +6,13 @@ import AlertsPanel from "../components/AlertsPanel";
 import CasesPanel from "../components/CasesPanel";
 import AiFullLayout from "../components/AiFullLayout";
 import LaunchPlanPanel from "../components/LaunchPlanPanel";
+import StatusFooter from "../components/StatusFooter";
+import { useCatalogCounts } from "../lib/useCatalogCounts";
 import {
   fetchBulkPositions,
   LivePosition,
   fetchOrbitDetails,
   EntityOrbitDetails,
-  fetchSystemLogs,
   fetchEntityStats,
   fetchCatalogEntities,
   fetchEntity,
@@ -55,6 +56,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
   // Active navigation tab (left sidebar)
   // Options: 'global', 'alerts', 'cases', 'data_ai', 'plan'
   const [activeTab, setActiveTab] = useState<"global" | "alerts" | "cases" | "data_ai" | "plan">("global");
+  const { counts: catalogCounts } = useCatalogCounts();
   const [trajectoryPoints, setTrajectoryPoints] = useState<{ t_sec: number; pos_eci: [number, number, number]; alt_km: number }[] | null>(null);
 
   // Selected space entity
@@ -98,7 +100,6 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
     without_current: 0,
   });
 
-  const [logs, setLogs] = useState<string[]>([]);
 
   const selectCatalogObject = (entity: CatalogEntity, position: LivePosition | null = null) => {
     setSelectedObject({ entity, position });
@@ -130,16 +131,6 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
     }
   };
 
-  useEffect(() => {
-    const updateLogs = () => {
-      fetchSystemLogs()
-        .then((data) => setLogs(data))
-        .catch((err) => console.error("Logs fetch failed", err));
-    };
-    updateLogs();
-    const interval = setInterval(updateLogs, 12000);
-    return () => clearInterval(interval);
-  }, []);
 
   // The canonical metadata layer is intentionally separate from rendered
   // positions: records without a current TLE remain discoverable and selectable.
@@ -497,8 +488,10 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
                     {/* Rocket bodies small info box under Active mode */}
                     {catalogTier === "active" && (
                       <div className="mt-2.5 bg-black/40 border border-white/10 px-3 py-2 rounded-sm text-[10px] font-mono text-gray-400 flex justify-between items-center">
-                        <span className="uppercase tracking-wider">Rocket bodies currently trackable:</span>
-                        <span className="text-gray-200 font-bold">{stats.rockets.toLocaleString()}</span>
+                        <span className="uppercase tracking-wider" title="In-orbit rocket bodies in the catalogue (the Active tier contains payloads only)">Rocket bodies in orbit (catalogue):</span>
+                        <span className="text-gray-200 font-bold">
+                          {catalogCounts ? catalogCounts.tiers.in_orbit.by_type.rocket_body.toLocaleString() : "…"}
+                        </span>
                       </div>
                     )}
 
@@ -633,29 +626,8 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
 
       </main>
 
-      {/* 4. CHRONIC BOTTOM TIMELINE (Palantir Event log ledger) */}
-      <footer className="h-10 shrink-0 border-t border-white/5 bg-black flex items-center font-mono text-[9.5px] text-gray-500 px-6 justify-between select-none">
-        <div className="flex-grow flex-shrink min-w-0 flex gap-4 items-center overflow-x-auto whitespace-nowrap scrollbar-hide py-1 no-scrollbar">
-          <span className="text-emerald-500 font-bold uppercase tracking-wider">SYSTEM LOG:</span>
-          <span>[SYSTEM NORMAL]</span>
-          {logs.length === 0 ? (
-            <>
-              <span className="text-white/25">|</span>
-              <span>RETRIEVING FAC DATA STREAM...</span>
-            </>
-          ) : (
-            logs.map((log, index) => (
-              <span key={index} className="flex gap-4 items-center">
-                <span className="text-white/25">|</span>
-                <span>{log}</span>
-              </span>
-            ))
-          )}
-        </div>
-        <div className="shrink-0 text-right ml-4 text-[8px] tracking-widest text-[#f2ab3b] font-bold">
-          EPH_V2.1 // NOTIONAL DATA DEMONSTRATION
-        </div>
-      </footer>
+      {/* 4. STATUS FOOTER: ingestion status, newest alert, data scope */}
+      <StatusFooter />
 
     </div>
   );

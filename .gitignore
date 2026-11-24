@@ -34,3 +34,6 @@ ephemeris_backup*.sql
 
 # --- Local caches (e.g. SATCAT offline fallback) ---
 data/cache/
+
+# --- Owner design references (never committed) ---
+design_ref/

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
+import ElementHistoryCharts from "./charts/ElementHistoryCharts";
 import { fetchEntityHistory, fetchOrbitDetails, TleHistoryPoint, EntityOrbitDetails } from "../api";
 
 export default function JourneyPanel({ entityId }: { entityId: number }) {
@@ -14,14 +14,9 @@ export default function JourneyPanel({ entityId }: { entityId: number }) {
     setError(null);
     
     Promise.all([
-      fetchEntityHistory(entityId, 30)
-        .then((data) =>
-          data.map((d) => ({
-            ...d,
-            epoch: new Date(d.epoch).toLocaleDateString(),
-          }))
-        )
-        .catch(() => [] as TleHistoryPoint[]),
+      // Keep ISO epochs: the charts need a real time axis (locale date strings
+      // collapsed same-day element sets and hid gaps).
+      fetchEntityHistory(entityId, 30).catch(() => [] as TleHistoryPoint[]),
       fetchOrbitDetails(entityId)
         .catch((err) => {
           console.error(err);
@@ -282,35 +277,8 @@ export default function JourneyPanel({ entityId }: { entityId: number }) {
         )}
       </div>
 
-      {/* HISTORIC PATH CHART */}
-      {history.length >= 2 && (
-        <div className="border-t border-white/10 pt-3 space-y-3">
-          <div>
-            <div className="text-[10px] text-gray-500 uppercase tracking-widest mb-1.5 select-none">Altitude (perigee/apogee, km) — last 30 days</div>
-            <ResponsiveContainer width="100%" height={80}>
-              <LineChart data={history}>
-                <XAxis dataKey="epoch" hide />
-                <YAxis width={30} tick={{ fontSize: 8, fill: "#666" }} domain={["auto", "auto"]} />
-                <Tooltip contentStyle={{ background: "var(--bg-panel-raised)", border: "1px solid #262626", fontSize: 10, fontFamily: "monospace" }} />
-                <Line type="monotone" dataKey="apogee_km" stroke="#fafafa" dot={false} strokeWidth={1} />
-                <Line type="monotone" dataKey="perigee_km" stroke="#d97706" dot={false} strokeWidth={1} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-
-          <div>
-            <div className="text-[10px] text-gray-500 uppercase tracking-widest mb-1.5 select-none">Inclination (°) — last 30 days</div>
-            <ResponsiveContainer width="100%" height={70}>
-              <LineChart data={history}>
-                <XAxis dataKey="epoch" hide />
-                <YAxis width={30} tick={{ fontSize: 8, fill: "#666" }} domain={["auto", "auto"]} />
-                <Tooltip contentStyle={{ background: "var(--bg-panel-raised)", border: "1px solid #262626", fontSize: 10, fontFamily: "monospace" }} />
-                <Line type="monotone" dataKey="inclination_deg" stroke="#b91c1c" dot={false} strokeWidth={1} />
-              </LineChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      )}
+      {/* ELEMENT-SET HISTORY (small multiples, real time axis) */}
+      <ElementHistoryCharts history={history} requestedDays={30} />
 
       {/* PROVENANCE DISPLAY */}
       <div className="text-[8.5px] text-gray-600 border-t border-white/5 pt-2 text-right uppercase select-none">

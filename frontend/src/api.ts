@@ -35,6 +35,7 @@ export type TleHistoryPoint = {
   apogee_km: number | null;
   perigee_km: number | null;
   mean_motion_rev_per_day: number | null;
+  element_format?: "TLE" | "OMM" | null;
 };
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";

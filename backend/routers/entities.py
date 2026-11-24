@@ -453,14 +453,16 @@ async def get_live_position(entity_id: int, actor: str = Query("anonymous")):
 @router.get("/{entity_id}/history", response_model=list[TleHistoryPointOut])
 async def get_tle_history(
     entity_id: int,
-    days: int = Query(30, description="How far back to pull TLE history for journey graphs"),
+    days: int = Query(30, ge=1, le=365, description="Window in days. If the object has no element set in the window, "
+                                                   "the latest 50 element sets are returned instead; clients must label "
+                                                   "the chart from the returned epochs, not from this parameter."),
     actor: str = Query("anonymous"),
 ):
     pool = get_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
-            SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day
+            SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day, element_format
             FROM tle_history_usable
             WHERE entity_id = $1
               AND epoch > now() - ($2 * interval '1 day')
@@ -471,7 +473,7 @@ async def get_tle_history(
         if not rows:
             rows = await conn.fetch(
                 """
-                SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day
+                SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day, element_format
                 FROM tle_history_usable
                 WHERE entity_id = $1
                 ORDER BY epoch DESC

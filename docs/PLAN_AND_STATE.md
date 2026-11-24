@@ -1,8 +1,8 @@
 # Ephemeris remediation — plan and current state
 
-Last updated: 2026-11-24 (Asia/Kolkata), after Step 6. Branch: `remediation/audit-2026-11`.
+Last updated: 2026-11-24 (Asia/Kolkata), after Step 8a. Branch: `remediation/audit-2026-11`.
 Read this first when resuming. Background audit: `arectretrue/` (read-only evidence).
-Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `docs/step4b_synthetic_alerts.md`, `docs/step5_assistant_not_found.md`, `docs/step6_catalog_counts.md`, `docs/tmp_classification.md`.
+Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `docs/step4b_synthetic_alerts.md`, `docs/step5_assistant_not_found.md`, `docs/step6_catalog_counts.md`, `docs/step8a_charts_pdf_labels.md`, `docs/tmp_classification.md`.
 
 ---
 
@@ -39,10 +39,12 @@ Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `
 | 4b Co-orbital + synthetic | *(this commit; see `git log`)* | Cause of IMAGE/KUIPER 3.42 km found (test script inserted synthetic alerts); migration 005 + suppression of 6 synthetic alerts; severity-v3 re-rate. Default view 50 → 48. Compose mounts 004/005. |
 | 5 Assistant not found | *(this commit; see `git log`)* | Grounding contract for all answer paths (NOT_FOUND when nothing is retrieved, citations otherwise); hard-coded narratives removed; RAG cutoff 0.55; alerts tool uses default view. No DB changes. |
 | 6 Catalogue counts | *(this commit; see `git log`)* | `backend/catalog_stats.py` + `GET /catalog/counts`; summary endpoint, situation PDF, Explore, Dashboard derived from it; Globe count labelled as plotted; fake INGEST log time removed. No DB changes. |
+| 6b Field rename | *(see `git log`)* | `with_current_elements`/`without_current_elements` (old names deprecated aliases); second approved fetch. |
+| 8a Charts, PDF, labels, footer | *(this commit; see `git log`)* | Object charts rebuilt (time axis, small multiples, honest window); alerts PDF rebuilt (summary/charts first, capped tables, banner, appendix, methods footer); honest footer. Screenshots in `logs/screenshots/`. |
 
 Live database state: migrations `003, 003b, 004, 005`; 41,048 alerts on `severity-v3` (default view 48); ingestion status OK
 after the 2026-11-23 `active` fetch (it becomes STALE after 24 h without a new recorded success).
-Tests: 142/142 offline; frontend build passes.
+Tests: 149/149 offline; frontend build passes.
 
 Backups (outside the repo, never delete): `D:\Downloads\backups\`
 - `ephemeris_backup.sql` (pre-remediation, moved in Step 0)
@@ -59,7 +61,7 @@ Backups (outside the repo, never delete): `D:\Downloads\backups\`
 | ~~4b~~ | Done (see Step 4b above). |
 | ~~5~~ Done — assistant "not found" | Remove hard-coded narratives from `_ask_mock`; relevance cutoff in `rag.retrieve_similar`; short-circuit to "Not found in Ephemeris records" when every tool result is empty; cite retrieved document ids; fix `"iss" in q` substring matching. Tests for empty corpus, no invented text, citations. |
 | ~~6~~ Done — single source for catalog counts | `backend/catalog_stats.py` with defined tiers (total, in-orbit, active payloads, with current elements, plottable) + `as_of`; used by stats endpoint, both PDFs, assistant, Dashboard, Explore (currently capped at 5,000), Globe via one `useCatalogCounts` hook. Remove the fabricated "INGEST now−5 min" system-log line. |
-| **8** Charts and alerts PDF redesign *(before 7, by decision)* | **Wait for the owner's design reference in `design_ref/`** — use it for layout patterns only (no branding, no copied assets). Load the dataviz skill first. Alerts PDF: ingestion-status banner, Critical/High counts, tables by rule (miss distance, TCA, data age, ack/close), experimental appendix, methods/limitations footer. Replace ratio-based "severity distribution" chart; redesign JourneyPanel / TrajectoryOverlayChart / Dashboard charts. |
+| **8** Split by owner: ~~8a~~ done · **8b** layout shell (glass panels, object list, icon rail) · **8c** time scrubber (`at=`, ±48 h, time-bucket cache, ~1 req/s) + OEM-first Plan tab (CLEAR = "no qualifying encounter in the available catalogue at this sampling resolution"; OEM upload slot visibly disabled). Stop for review after each. | **Wait for the owner's design reference in `design_ref/`** — use it for layout patterns only (no branding, no copied assets). Load the dataviz skill first. Alerts PDF: ingestion-status banner, Critical/High counts, tables by rule (miss distance, TCA, data age, ack/close), experimental appendix, methods/limitations footer. Replace ratio-based "severity distribution" chart; redesign JourneyPanel / TrajectoryOverlayChart / Dashboard charts. |
 | **7** OEM-first Plan | CCSDS OEM (KVN) parser/validator (`backend/plan/oem.py`), `POST /plan/oem/validate`, immutable trajectory storage with hash, screens persisted in DB (not process memory). Relabel maneuver detector as experimental in Docs/Home copy (Docs still says "inclination or RAAN"). |
 | **9** Final verification *(proposed; scope to be confirmed by owner)* | View the frontend in a browser; full offline suite + build; read-only v2 snapshot; drop scratch databases after approval; review `_to_delete/` with owner; final report. |
 

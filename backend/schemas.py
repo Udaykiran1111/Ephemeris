@@ -38,6 +38,7 @@ class TleHistoryPointOut(BaseModel):
     apogee_km: float | None
     perigee_km: float | None
     mean_motion_rev_per_day: float | None
+    element_format: str | None = None   # 'TLE' or 'OMM'
 
 
 class AlertOut(BaseModel):
