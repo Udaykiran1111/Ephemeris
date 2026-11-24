@@ -148,7 +148,7 @@ export default function LaunchPlanPanel() {
   const isProvidedTrajectory = Boolean(machineDetail?.config.provided_trajectory);
 
   return (
-    <div className="flex flex-col h-full bg-black text-gray-300 gap-4 p-1">
+    <div className="flex flex-col h-full bg-transparent text-gray-300 gap-4 p-1">
       {/* Header */}
       <div className="flex justify-between items-center pb-3 border-b border-white/10">
         <div>

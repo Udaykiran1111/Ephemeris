@@ -270,7 +270,16 @@ export default function JourneyPanel({ entityId }: { entityId: number }) {
                   {details.rag_incident_id && <span className="text-gray-500 normal-case"> · id {details.rag_incident_id}</span>}
                 </div>
                 <p className="font-sans font-light leading-relaxed">{details.rag_incident}</p>
-                <p className="text-[9px] text-gray-500 mt-1.5 font-sans">Summary of public reporting stored in the index; not an assessment of this object.</p>
+                <p className="text-[9.5px] mt-1.5 font-sans">
+                  {details.rag_incident_source_url ? (
+                    <a href={details.rag_incident_source_url} target="_blank" rel="noopener noreferrer" className="text-[#7fb2f0] underline underline-offset-2 break-all">
+                      Source: {details.rag_incident_source_url}
+                    </a>
+                  ) : (
+                    <span className="text-gray-500">No source recorded for this record.</span>
+                  )}
+                </p>
+                <p className="text-[9px] text-gray-500 mt-1 font-sans">Summary of public reporting stored in the index; not an assessment of this object.</p>
               </div>
             ) : (
               <div className="bg-white/5 border border-white/10 p-2.5 text-gray-500 leading-normal text-[10px]">

@@ -93,7 +93,7 @@ export default function ObjectsPanel({
       </header>
 
       {open && (
-        <div className="px-4 pb-4 flex flex-col gap-3 min-h-0">
+        <div className="px-4 pb-4 flex flex-col gap-3 flex-1 min-h-0">
           {/* Tier switch */}
           <div role="radiogroup" aria-label="Catalogue view" className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-black/40 border border-white/10 text-[11px]">
             {(["active", "in_orbit"] as CatalogFilterTier[]).map((t) => (
@@ -151,7 +151,7 @@ export default function ObjectsPanel({
           </div>
 
           {/* Search */}
-          <div className="flex flex-col min-h-0">
+          <div className="flex flex-col flex-1 min-h-0">
             <label className="sr-only" htmlFor="object-search">Search the catalogue</label>
             <div className="relative">
               <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-500" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
@@ -168,7 +168,7 @@ export default function ObjectsPanel({
               />
             </div>
 
-            <ul className="mt-2 overflow-y-auto no-scrollbar space-y-0.5 min-h-0" aria-label="Search results">
+            <ul className="mt-2 flex-1 min-h-0 overflow-y-auto panel-scroll space-y-0.5 pr-1" aria-label="Search results">
               {query.trim() && searching && <li className="text-[11px] text-gray-500 py-2 px-1">Searching…</li>}
               {query.trim() && !searching && results.length === 0 && (
                 <li className="text-[11px] text-gray-500 py-2 px-1">No matching objects in the catalogue.</li>
@@ -184,7 +184,7 @@ export default function ObjectsPanel({
                       onClick={() => onSelect(entity, position)}
                       aria-pressed={selected}
                       className={`w-full text-left flex items-center gap-2.5 px-2 py-1.5 rounded-lg transition-colors ${
-                        selected ? "bg-white/12 ring-1 ring-white/25" : "hover:bg-white/[0.06]"
+                        selected ? "bg-white/[0.12] ring-1 ring-white/25" : "hover:bg-white/[0.06]"
                       }`}
                     >
                       <Dot type={(entity.object_type as keyof typeof OBJECT_COLORS) || "unknown"} />

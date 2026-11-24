@@ -374,7 +374,7 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
       )}
 
       {/* List */}
-      <div className="flex-grow overflow-y-auto space-y-1 pr-1 max-h-[50vh]">
+      <div className="flex-1 min-h-0 overflow-y-auto panel-scroll space-y-1 pr-1">
         {loading ? (
           <div className="text-gray-500 text-center py-8">Loading alerts...</div>
         ) : loadError ? (

@@ -105,9 +105,9 @@ export default function CasesPanel({ onEntitySelect }: CasesPanelProps) {
         <button onClick={loadCases} className="px-2 py-0.5 border border-white/20 hover:border-white/50 text-[10px]">RELOAD</button>
       </div>
 
-      <div className="grid grid-cols-2 gap-4 flex-grow h-[55vh]">
+      <div className="grid grid-cols-2 gap-4 flex-1 min-h-0">
         {/* Left Side: Cases List */}
-        <div className="flex flex-col border-r border-white/10 pr-4 overflow-y-auto max-h-[50vh]">
+        <div className="flex flex-col border-r border-white/10 pr-4 overflow-y-auto panel-scroll min-h-0">
           {/* Status Filter */}
           <div className="mb-3">
              <select 
@@ -157,7 +157,7 @@ export default function CasesPanel({ onEntitySelect }: CasesPanelProps) {
         </div>
 
         {/* Right Side: Case Detail */}
-        <div className="overflow-y-auto max-h-[50vh] pl-1">
+        <div className="overflow-y-auto panel-scroll min-h-0 pl-1">
           {selectedCase ? (
             <div className="space-y-4">
               {/* Header Details */}

@@ -54,6 +54,17 @@ DECAY_RATE_KM_PER_DAY_THRESHOLD = 5.0
 MAX_PHYSICAL_PERIGEE_DROP_KM_SINGLE_EPOCH = 15.0
 MAX_DECAY_RATE_KM_PER_DAY = 50.0
 
+# PHYSICAL VALIDITY (Step 8b-2): a perigee below 0 km (perigee radius inside the Earth)
+# cannot describe an orbiting object; it means the element set itself is invalid
+# (e.g. alert 403425, CLUSTER II-FM8, perigee -101.5 km). Such pairs never raise a
+# decay alert.
+MIN_PHYSICAL_PERIGEE_KM = 0.0
+
+
+def perigees_physically_valid(*perigees_km: float | None) -> bool:
+    """False when any given perigee is missing or below 0 km."""
+    return all(p is not None and p >= MIN_PHYSICAL_PERIGEE_KM for p in perigees_km)
+
 # CATALOG GAP: 3 days without new TLE for a recently-tracked object
 CATALOG_GAP_DAYS_THRESHOLD = 3
 
@@ -210,7 +221,10 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
                     alerts_written += 1
 
         # ── Orbit decay check ────────────────────────────────────────────────
-        if curr_per is not None and prev_per is not None:
+        if curr_per is not None and prev_per is not None and not perigees_physically_valid(prev_per, curr_per):
+            print(f"[ANOMALY] decay check skipped for entity {entity_id}: physically impossible perigee "
+                  f"(prev {prev_per:.1f} km, curr {curr_per:.1f} km) -- invalid element set")
+        elif curr_per is not None and prev_per is not None:
             perigee_drop = prev_per - curr_per
             decay_rate = perigee_drop / days_elapsed
 

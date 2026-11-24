@@ -810,10 +810,12 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
     #    catalogue name); semantic similarity alone is not a match. No text is generated here.
     rag_incident = None
     rag_incident_id = None
+    rag_incident_source_url = None
     try:
         hit = incident_for_entity(get_client(), entity["name"], entity["norad_id"])
         if hit:
             rag_incident, rag_incident_id = hit["text"], hit["id"]
+            rag_incident_source_url = hit.get("source_url")
     except Exception as e:
         print(f"RAG query failed: {e}")
 
@@ -853,6 +855,7 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
         "open_alert_count": open_alert_count,
         "rag_incident": rag_incident,
         "rag_incident_id": rag_incident_id,
+        "rag_incident_source_url": rag_incident_source_url,
         "provenance_data_source": "CelesTrak (TLE/SATCAT)"
     }
 

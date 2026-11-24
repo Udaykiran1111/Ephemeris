@@ -95,6 +95,7 @@ export default function SidePanel({
   nameFor,
   onOpenEntity,
   isGuest,
+  bottomClass = "bottom-[132px]",
 }: {
   view: RailView;
   onClose: () => void;
@@ -103,11 +104,12 @@ export default function SidePanel({
   nameFor: (id: number) => string | null;
   onOpenEntity: (entityId: number) => void;
   isGuest: boolean;
+  bottomClass?: string;
 }) {
   return (
     <aside
       aria-label="Side panel"
-      className={`${PANEL} absolute right-[72px] top-[84px] bottom-[132px] w-[360px] z-20 flex flex-col overflow-hidden`}
+      className={`${PANEL} absolute right-[72px] top-[84px] ${bottomClass} w-[360px] z-20 flex flex-col overflow-hidden`}
     >
       {view === "object" &&
         (selected ? (
@@ -120,7 +122,7 @@ export default function SidePanel({
                 </button>
               </p>
             </Header>
-            <div className="flex-1 overflow-y-auto no-scrollbar px-4 py-3">
+            <div className="flex-1 min-h-0 overflow-y-auto panel-scroll px-4 py-3">
               {selected.position ? (
                 <JourneyPanel entityId={selected.entity.id} />
               ) : (
@@ -144,7 +146,7 @@ export default function SidePanel({
           <Header title="Critical and High alerts" onClose={onClose}>
             <p className="text-[10.5px] text-gray-500 mt-0.5">Last 14 days · TLE-based screening, not operational</p>
           </Header>
-          <div className="flex-1 overflow-y-auto no-scrollbar">
+          <div className="flex-1 min-h-0 overflow-y-auto panel-scroll">
             {isGuest ? (
               <p className="px-4 py-3 text-[11px] text-gray-400">Sign in to view alerts.</p>
             ) : (

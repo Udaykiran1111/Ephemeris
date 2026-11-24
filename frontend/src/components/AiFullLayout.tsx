@@ -271,7 +271,7 @@ export default function AiFullLayout() {
             onChange={(e) => setInput(e.target.value)}
             disabled={loading}
             placeholder="Ask about orbital data, alerts, maneuvers, debris..."
-            className="w-full bg-black border border-white/15 rounded-xl px-5 py-3.5 text-white text-base placeholder-white/25 focus:outline-none focus:border-white/35 focus:ring-1 focus:ring-white/15 transition-all disabled:opacity-40 select-text"
+            className="w-full bg-black border border-white/15 rounded-xl px-5 py-3.5 text-white text-base placeholder-white/25 focus:outline-none focus:border-white/[0.35] focus:ring-1 focus:ring-white/15 transition-all disabled:opacity-40 select-text"
           />
           <button
             type="submit"
@@ -287,17 +287,17 @@ export default function AiFullLayout() {
 
   /* ── Render ────────────────────────────────────────────────────── */
   return (
-    <div className="flex h-full w-full bg-black">
+    <div className="flex h-full w-full bg-transparent">
 
       {/* ── LEFT: Chat History Sidebar ─────────────────────────── */}
       {showSidebar && (
-        <aside className="w-[240px] border-r border-white/8 bg-black flex flex-col shrink-0">
+        <aside className="w-[240px] border-r border-white/[0.08] bg-black/30 flex flex-col shrink-0">
           {/* Header */}
-          <div className="p-3 border-b border-white/8 flex items-center justify-between">
+          <div className="p-3 border-b border-white/[0.08] flex items-center justify-between">
             <span className="text-[10px] text-white/40 uppercase tracking-widest font-bold">Conversations</span>
             <button
               onClick={createNewConversation}
-              className="p-1.5 rounded-md hover:bg-white/8 text-white/40 hover:text-white transition"
+              className="p-1.5 rounded-md hover:bg-white/[0.08] text-white/40 hover:text-white transition"
               title="New conversation"
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" /></svg>
@@ -312,10 +312,10 @@ export default function AiFullLayout() {
               conversations.map((conv) => (
                 <div
                   key={conv.id}
-                  className={`group flex items-center justify-between px-3 py-2.5 cursor-pointer border-b border-white/4 transition-colors ${
+                  className={`group flex items-center justify-between px-3 py-2.5 cursor-pointer border-b border-white/[0.04] transition-colors ${
                     conv.id === activeConvId
-                      ? "bg-white/6 border-l-2 border-l-white"
-                      : "hover:bg-white/4 border-l-2 border-l-transparent"
+                      ? "bg-white/[0.06] border-l-2 border-l-white"
+                      : "hover:bg-white/[0.04] border-l-2 border-l-transparent"
                   }`}
                   onClick={() => { setActiveConvId(conv.id); setDetailEntity(null); }}
                 >
@@ -340,7 +340,7 @@ export default function AiFullLayout() {
           </div>
 
           {/* Footer */}
-          <div className="p-3 border-t border-white/8 text-[9px] text-white/20 text-center uppercase tracking-wider">
+          <div className="p-3 border-t border-white/[0.08] text-[9px] text-white/20 text-center uppercase tracking-wider">
             EPH INTELLIGENCE v2.1
           </div>
         </aside>
@@ -424,7 +424,7 @@ export default function AiFullLayout() {
                   onChange={(e) => setInput(e.target.value)}
                   disabled={loading}
                   placeholder="Ask about orbital data, alerts, maneuvers, debris..."
-                  className="w-full bg-black border border-white/15 rounded-xl px-5 py-3 text-white text-base placeholder-white/25 focus:outline-none focus:border-white/35 focus:ring-1 focus:ring-white/15 transition-all disabled:opacity-40 select-text"
+                  className="w-full bg-black border border-white/15 rounded-xl px-5 py-3 text-white text-base placeholder-white/25 focus:outline-none focus:border-white/[0.35] focus:ring-1 focus:ring-white/15 transition-all disabled:opacity-40 select-text"
                 />
                 <button
                   type="submit"
@@ -441,9 +441,9 @@ export default function AiFullLayout() {
 
       {/* ── RIGHT: Detail Panel ───────────────────────────────── */}
       {detailEntity && (
-        <aside className="w-[360px] border-l border-white/8 bg-black flex flex-col shrink-0 overflow-y-auto no-scrollbar">
+        <aside className="w-[360px] border-l border-white/[0.08] bg-black/30 flex flex-col shrink-0 overflow-y-auto panel-scroll">
           {/* Header */}
-          <div className="p-4 border-b border-white/8 flex items-center justify-between">
+          <div className="p-4 border-b border-white/[0.08] flex items-center justify-between">
             <div>
               <div className="text-[9px] text-white/40 uppercase tracking-widest font-bold">Object Details</div>
               <h3 className="text-white text-sm font-bold mt-1">{detailEntity.name}</h3>
@@ -451,7 +451,7 @@ export default function AiFullLayout() {
             </div>
             <button
               onClick={() => setDetailEntity(null)}
-              className="p-1.5 rounded-md hover:bg-white/8 text-white/40 hover:text-white transition"
+              className="p-1.5 rounded-md hover:bg-white/[0.08] text-white/40 hover:text-white transition"
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
             </button>
@@ -473,26 +473,26 @@ export default function AiFullLayout() {
             <div className="p-4 space-y-4">
               {/* Quick stats */}
               <div className="grid grid-cols-2 gap-2">
-                <div className="bg-white/[0.03] border border-white/8 rounded-lg p-3">
+                <div className="bg-white/[0.03] border border-white/[0.08] rounded-lg p-3">
                   <div className="text-[8px] text-white/30 uppercase tracking-wider font-bold">Altitude</div>
                   <div className="text-lg font-bold text-white mt-1 font-mono">{detailOrbit.dynamic_state?.altitude_km?.toFixed(0) || "—"} <span className="text-[10px] text-white/30">km</span></div>
                 </div>
-                <div className="bg-white/[0.03] border border-white/8 rounded-lg p-3">
+                <div className="bg-white/[0.03] border border-white/[0.08] rounded-lg p-3">
                   <div className="text-[8px] text-white/30 uppercase tracking-wider font-bold">Velocity</div>
                   <div className="text-lg font-bold text-white mt-1 font-mono">{detailOrbit.dynamic_state?.velocity_km_s?.toFixed(2) || "—"} <span className="text-[10px] text-white/30">km/s</span></div>
                 </div>
-                <div className="bg-white/[0.03] border border-white/8 rounded-lg p-3">
+                <div className="bg-white/[0.03] border border-white/[0.08] rounded-lg p-3">
                   <div className="text-[8px] text-white/30 uppercase tracking-wider font-bold">Perigee</div>
                   <div className="text-base font-bold text-white mt-1 font-mono">{detailOrbit.perigee_km?.toFixed(1) || "—"} <span className="text-[10px] text-white/30">km</span></div>
                 </div>
-                <div className="bg-white/[0.03] border border-white/8 rounded-lg p-3">
+                <div className="bg-white/[0.03] border border-white/[0.08] rounded-lg p-3">
                   <div className="text-[8px] text-white/30 uppercase tracking-wider font-bold">Apogee</div>
                   <div className="text-base font-bold text-white mt-1 font-mono">{detailOrbit.apogee_km?.toFixed(1) || "—"} <span className="text-[10px] text-white/30">km</span></div>
                 </div>
               </div>
 
               {/* Orbital parameters */}
-              <div className="bg-white/[0.02] border border-white/8 rounded-lg p-3 space-y-2">
+              <div className="bg-white/[0.02] border border-white/[0.08] rounded-lg p-3 space-y-2">
                 <div className="text-[9px] text-white/30 uppercase tracking-wider font-bold mb-2">Orbital Parameters</div>
                 {[
                   { label: "Inclination", value: `${detailOrbit.inclination_deg?.toFixed(2)}°` },
@@ -545,7 +545,7 @@ export default function AiFullLayout() {
 
               {/* Journey panel */}
               {detailEntityId && (
-                <div className="border-t border-white/8 pt-4 mt-2">
+                <div className="border-t border-white/[0.08] pt-4 mt-2">
                   <JourneyPanel entityId={detailEntityId} />
                 </div>
               )}

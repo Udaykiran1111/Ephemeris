@@ -79,6 +79,23 @@ SEED_INCIDENTS = [
 ]
 
 
+# ─── Sources (Step 8b-2) ──────────────────────────────────────────────────────
+# One public reference page per seed record, recorded only where the page was
+# checked on 2026-11-24 (HTTP 200 and the page text names the event). Records
+# without a checked page have no source; the UI says "No source recorded".
+INCIDENT_SOURCES: dict[str, str | None] = {
+    "nudol-2021": "https://en.wikipedia.org/wiki/Kosmos_1408",
+    "kosmos-2542-2543-2019-2020": None,
+    "sj-21-2022": None,
+    "china-asat-2007": "https://en.wikipedia.org/wiki/2007_Chinese_anti-satellite_missile_test",
+    "starlink-collision-avoidance": None,
+}
+
+
+def source_url_for(doc_id: str) -> str | None:
+    return INCIDENT_SOURCES.get(doc_id)
+
+
 from typing import Any
 
 def get_client(persist_directory: str = "./chroma_data") -> Any:
@@ -233,11 +250,13 @@ def filter_relevant(results: dict, max_distance: float) -> list[dict]:
         dist = dists[i] if i < len(dists) else None
         if dist is None or dist > max_distance:
             continue
+        meta = (metas[i] if i < len(metas) else {}) or {}
         output.append({
             "id": doc_id,
             "text": docs[i] if i < len(docs) else "",
-            "metadata": metas[i] if i < len(metas) else {},
+            "metadata": meta,
             "distance": dist,
+            "source_url": meta.get("source_url") or source_url_for(doc_id),
         })
     return output
 
@@ -284,9 +303,16 @@ def incident_mentions_entity(text: str, name: str | None, norad_id: int | None) 
     return any(f" {n} " in body for n in names)
 
 
+OBJECT_PAGE_SHORTLIST_DISTANCE = 1.5
+
+
 def incident_for_entity(client: Any, name: str | None, norad_id: int | None) -> dict | None:
-    """The closest retrieved incident that names this object, or None."""
-    for hit in retrieve_similar(client, name or "", top_k=3):
+    """The closest retrieved incident that names this object, or None.
+
+    Similarity only shortlists here (loose cutoff); the name/NORAD mention decides.
+    The assistant keeps the strict RAG_MAX_DISTANCE cutoff.
+    """
+    for hit in retrieve_similar(client, name or "", top_k=5, max_distance=OBJECT_PAGE_SHORTLIST_DISTANCE):
         if incident_mentions_entity(hit.get("text", ""), name, norad_id):
             return hit
     return None

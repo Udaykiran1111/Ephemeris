@@ -32,5 +32,19 @@ class Mentions(unittest.TestCase):
             self.assertEqual(rag.incident_for_entity(object(), "SJ-21", 49330)["id"], "sj-21-2022")
 
 
+class Sources(unittest.TestCase):
+    def test_every_seed_record_has_a_source_entry(self):
+        self.assertEqual({i["id"] for i in rag.SEED_INCIDENTS}, set(rag.INCIDENT_SOURCES))
+        for url in filter(None, rag.INCIDENT_SOURCES.values()):
+            self.assertTrue(url.startswith("https://"), url)
+
+    def test_hits_carry_source_or_none(self):
+        res = {"ids": [["china-asat-2007", "sj-21-2022"]], "documents": [["a", "b"]],
+               "metadatas": [[{}, {}]], "distances": [[0.2, 0.3]]}
+        hits = rag.filter_relevant(res, 0.55)
+        self.assertTrue(hits[0]["source_url"].startswith("https://en.wikipedia.org/"))
+        self.assertIsNone(hits[1]["source_url"])
+
+
 if __name__ == "__main__":
     unittest.main()

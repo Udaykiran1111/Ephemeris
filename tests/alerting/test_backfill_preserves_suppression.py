@@ -37,6 +37,9 @@ class PreserveSuppression(unittest.TestCase):
                                   norad_a=68883, norad_b=26113, existing_suppressed="synthetic_test_data")),
                          "synthetic_test_data")
 
+    def test_invalid_elements_kept_on_rerate(self):
+        self.assertEqual(plan(row(existing_suppressed="invalid_elements")), "invalid_elements")
+
     def test_derived_reasons_are_recomputed(self):
         # A stale derived reason does not stick when the rule no longer applies.
         self.assertIsNone(plan(row(existing_suppressed="same_assembly:co_moving")))

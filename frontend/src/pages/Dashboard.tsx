@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import Globe from "../components/Globe";
-import JourneyPanel from "../components/JourneyPanel";
 import AlertsPanel from "../components/AlertsPanel";
 import CasesPanel from "../components/CasesPanel";
 import AiFullLayout from "../components/AiFullLayout";
@@ -11,6 +10,7 @@ import ObjectsPanel from "../components/shell/ObjectsPanel";
 import IconRail, { RailView } from "../components/shell/IconRail";
 import SidePanel from "../components/shell/SidePanel";
 import TimeScrubberPlaceholder from "../components/shell/TimeScrubberPlaceholder";
+import { PANEL } from "../components/shell/glass";
 import {
   fetchBulkPositions,
   LivePosition,
@@ -358,10 +358,16 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
             {TABS.map((t) => (
               <button
                 key={t.id}
-                onClick={() => setActiveTab(t.id)}
+                onClick={() => {
+                  setActiveTab(t.id);
+                  if (t.id === "alerts" || t.id === "cases") {
+                    setRailView("object");
+                    setRailOpen(true);
+                  }
+                }}
                 aria-current={activeTab === t.id ? "page" : undefined}
                 className={`px-4 py-1.5 rounded-xl text-[12.5px] transition-colors ${
-                  activeTab === t.id ? "bg-white/12 text-white font-semibold" : "text-gray-400 hover:text-white hover:bg-white/[0.06]"
+                  activeTab === t.id ? "bg-white/[0.12] text-white font-semibold" : "text-gray-400 hover:text-white hover:bg-white/[0.06]"
                 }`}
               >
                 {t.label}
@@ -383,7 +389,15 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
           )}
         </div>
 
-        {/* GLOBAL: floating panels over the full-bleed globe */}
+        {/* Every tab except Global dims the globe behind its panels. */}
+        <div
+          aria-hidden="true"
+          className={`absolute inset-0 z-10 pointer-events-none transition-opacity duration-300 bg-[#02040a]/70 ${
+            activeTab === "global" ? "opacity-0" : "opacity-100"
+          }`}
+        />
+
+        {/* GLOBAL: Objects panel and time scrubber placeholder */}
         {activeTab === "global" && (
           <>
             <ObjectsPanel
@@ -399,6 +413,25 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
               onSelect={(entity, position) => selectCatalogObject(entity, position)}
               isGuest={isGuest}
             />
+            <TimeScrubberPlaceholder computedAt={latestComputedAt} />
+          </>
+        )}
+
+        {/* ALERTS / CASES: work panel on the left; object details via the rail on the right */}
+        {activeTab === "alerts" && (
+          <section aria-label="Alerts" className={`${PANEL} absolute left-6 top-[84px] bottom-12 w-[560px] z-20 p-5 flex flex-col min-h-0 overflow-hidden`}>
+            <AlertsPanel onAlertClick={selectEntityById} />
+          </section>
+        )}
+        {activeTab === "cases" && (
+          <section aria-label="Cases" className={`${PANEL} absolute left-6 top-[84px] bottom-12 w-[760px] z-20 p-5 flex flex-col min-h-0 overflow-hidden`}>
+            <CasesPanel onEntitySelect={selectEntityById} />
+          </section>
+        )}
+
+        {/* Icon rail + side panel on Global, Alerts and Cases */}
+        {(activeTab === "global" || activeTab === "alerts" || activeTab === "cases") && (
+          <>
             <IconRail
               view={railView}
               open={railOpen}
@@ -423,54 +456,29 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
                   setRailView("object");
                 }}
                 isGuest={isGuest}
+                bottomClass={activeTab === "global" ? "bottom-[132px]" : "bottom-12"}
               />
             )}
-            <TimeScrubberPlaceholder computedAt={latestComputedAt} />
           </>
         )}
 
-        {/* ALERTS / CASES: previous layout (the shell is applied after review of the Global tab) */}
-        {(activeTab === "alerts" || activeTab === "cases") && (
-          <>
-            <aside className="absolute left-0 top-[52px] bottom-9 w-[360px] z-20 border-r border-white/10 bg-[#080808]/95 p-6 overflow-y-auto no-scrollbar">
-              {activeTab === "alerts" && <AlertsPanel onAlertClick={selectEntityById} />}
-              {activeTab === "cases" && <CasesPanel onEntitySelect={selectEntityById} />}
-            </aside>
-            <aside className="absolute right-0 top-[52px] bottom-9 w-[360px] z-20 border-l border-white/10 bg-[#080808]/95 p-6 overflow-y-auto no-scrollbar font-mono">
-              {selectedObject ? (
-                <div className="space-y-4">
-                  <div className="border-b border-white/10 pb-2">
-                    <h3 className="text-white text-base font-bold leading-tight">{selectedObject.entity.name}</h3>
-                    <p className="text-[10px] text-gray-500 mt-1 uppercase">
-                      NORAD #{selectedObject.entity.norad_id} {"\u00b7"} {selectedObject.entity.object_type}
-                    </p>
-                  </div>
-                  {selectedObject.position ? (
-                    <JourneyPanel entityId={selectedObject.entity.id} />
-                  ) : (
-                    <div className="text-[10px] text-amber-100/80">No valid current orbital state is available to plot.</div>
-                  )}
-                  <button
-                    onClick={() => setSelectedObject(null)}
-                    className="w-full border border-white/20 text-gray-400 hover:text-white py-2 uppercase text-[10px]"
-                  >
-                    Clear selection
-                  </button>
-                </div>
-              ) : (
-                <p className="text-[11px] text-gray-500 text-center mt-10">Select an alert or case-linked object to inspect it.</p>
-              )}
-            </aside>
-          </>
-        )}
-
-        {/* DATA & AI / PLAN: previous full-width layouts (always mounted for state) */}
-        <div className="absolute inset-x-0 top-[52px] bottom-9 z-20 bg-[#050505]" style={{ display: activeTab === "data_ai" ? "flex" : "none" }}>
+        {/* DATA & AI / PLAN: one large glass panel each (always mounted for state) */}
+        <section
+          aria-label="Data and AI"
+          className={`${PANEL} absolute left-6 right-6 top-[84px] bottom-12 z-20 overflow-hidden`}
+          style={{ display: activeTab === "data_ai" ? "flex" : "none" }}
+        >
           <AiFullLayout />
-        </div>
-        <div className="absolute inset-x-0 top-[52px] bottom-9 z-20 bg-[#050505]" style={{ display: activeTab === "plan" ? "flex" : "none" }}>
-          <LaunchPlanPanel />
-        </div>
+        </section>
+        <section
+          aria-label="Plan"
+          className={`${PANEL} absolute left-6 right-6 top-[84px] bottom-12 z-20 overflow-hidden p-5`}
+          style={{ display: activeTab === "plan" ? "flex" : "none" }}
+        >
+          <div className="flex-1 min-w-0 min-h-0">
+            <LaunchPlanPanel />
+          </div>
+        </section>
 
         {/* Status line: ingestion status, newest alert, data scope */}
         <div className="absolute inset-x-0 bottom-0 z-30">
