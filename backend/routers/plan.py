@@ -42,8 +42,10 @@ touching the database in this file, and it's the one that can't race.
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+
+from backend.auth import require_role
 
 from backend.db import get_pool
 from backend.plan.models import (
@@ -66,7 +68,9 @@ from backend.plan.best_hour import run_best_hour_scan
 from backend.plan.pdf_report import generate_machine_pdf, generate_plan_pdf
 from backend.plan.job_tracker import tracker, JobNotFoundError
 
-router = APIRouter(prefix="/plan", tags=["plan"])
+# Every /plan route (machines, runs, best-hour, PDFs, provided-trajectory screen, OEM validate,
+# trajectory upload, saved screens) requires a valid token with at least the analyst role.
+router = APIRouter(prefix="/plan", tags=["plan"], dependencies=[Depends(require_role("analyst"))])
 
 
 def _not_found(exc: Exception) -> HTTPException:

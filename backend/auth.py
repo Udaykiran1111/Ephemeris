@@ -25,19 +25,28 @@ def create_token(username: str, role: str, expires_in_hours: int = 12) -> str:
     return jwt.encode(payload, secret, algorithm="HS256")
 
 
+_CHALLENGE = {"WWW-Authenticate": "Bearer"}
+
+
 def decode_token(token: str) -> dict:
     secret = resolve_jwt_secret()
     try:
         return jwt.decode(token, secret, algorithms=["HS256"])
     except jwt.PyJWTError as exc:
-        raise HTTPException(401, f"Invalid or expired token: {exc}")
+        raise HTTPException(401, f"Invalid or expired token: {exc}", headers=_CHALLENGE)
 
 
-async def get_current_user(authorization: str = Header(...)) -> dict:
+async def get_current_user(authorization: str | None = Header(None)) -> dict:
+    # Header(None) + an explicit check: a missing header is an authentication failure (401),
+    # not a request-validation error (422).
+    if not authorization:
+        raise HTTPException(401, "Missing Authorization header (expected 'Bearer <token>')", headers=_CHALLENGE)
     if not authorization.startswith("Bearer "):
-        raise HTTPException(401, "Expected 'Bearer <token>' Authorization header")
+        raise HTTPException(401, "Expected 'Bearer <token>' Authorization header", headers=_CHALLENGE)
     token = authorization.removeprefix("Bearer ").strip()
     payload = decode_token(token)
+    if "sub" not in payload or payload.get("role") not in ROLE_RANK:
+        raise HTTPException(401, "Token is missing a subject or a known role", headers=_CHALLENGE)
     return {"username": payload["sub"], "role": payload["role"]}
 
 

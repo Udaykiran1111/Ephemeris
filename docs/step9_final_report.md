@@ -49,13 +49,14 @@ retired scrubber placeholder. Awaiting owner review.
    CANNOT_SCREEN unless an approach by a current object gives CLOSE_APPROACH.
 3. **Catalogue goes STALE at ~12:06 IST on 2026-11-25** (24 h after the last `active` run) unless 008 is
    applied and the scheduler is enabled, or a manual approved fetch runs. A stale catalogue blocks every screen.
-4. **Plan API is unauthenticated** (`/plan/oem/validate`, `/plan/trajectories`, `/plan/screens`, and the
-   older plan routes): anyone who can reach the API can upload and screen. Localhost only. (Missing auth
-   header on other routes returns 422 instead of 401 — open finding.)
+4. ~~Plan API is unauthenticated~~ — **resolved after Step 9**: every `/plan` route (16 operations) now
+   requires a valid token with at least the analyst role; a missing/invalid token returns 401 with
+   `WWW-Authenticate: Bearer` on all 30 protected operations (was 422 for a missing header).
+   `/mission` (launch sites, weather, vehicles reference data) and read-only catalogue/status routes remain
+   public.
 5. **Alert generation has not run since the remediation**: newest alert 2026-10-19; the anomaly/conjunction
    loops (severity-v3 writers, assembly exclusion, decay guard) are tested offline only. `backend/.env`
-   sets `ENABLE_BACKGROUND_JOBS=true`, so a normal API start WOULD start them and write alerts — run them
-   only deliberately.
+   now sets `ENABLE_BACKGROUND_JOBS=false` (was `true`), so a normal API start no longer writes alerts.
 6. **Maneuver detection is experimental** (no validated precision/recall; capped at Medium).
 7. **Legacy vehicle simulator** is parked behind a flag; its `LaunchVisualization` still uses the old,
    mirrored ECI→scene mapping (not fixed; only reachable with the legacy flag).

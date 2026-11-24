@@ -316,7 +316,9 @@ export default function PlanTab() {
                     >
                       <span className="font-mono text-gray-400">#{h.screen_id}</span>
                       <span className="text-gray-200 truncate">{h.object_name ?? (h.source_format === "OEM" ? "OEM" : "JSON")}</span>
-                      <span className="ml-auto text-gray-400">{h.verdict.replace("_", " ").toLowerCase()}</span>
+                      <span className="ml-auto text-gray-400" title={h.verdict}>
+                        {(OUTCOME_STYLE[h.verdict as ProvidedScreenResult["outcome"]]?.title ?? h.verdict).toLowerCase()}
+                      </span>
                       <span className="text-gray-500 font-mono">{h.created_at.slice(5, 16).replace("T", " ")}</span>
                     </button>
                   </li>

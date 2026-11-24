@@ -777,7 +777,7 @@ interface RawLaunchSite {
 async function planRequest<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers: authHeaders({ "Content-Type": "application/json", ...((init?.headers as Record<string, string>) ?? {}) }),
   });
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
@@ -789,7 +789,7 @@ async function planRequest<T>(path: string, init?: RequestInit): Promise<T> {
 async function planRequestBlob(path: string, init?: RequestInit): Promise<Blob> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers: authHeaders({ "Content-Type": "application/json", ...((init?.headers as Record<string, string>) ?? {}) }),
   });
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
