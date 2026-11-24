@@ -308,3 +308,104 @@ async def screen_provided(body: ProvidedScreenRequest) -> dict:
         catalog = await fetch_screening_catalog(conn)   # also needed for the freshness figures
         feeds = await fetch_feed_context(conn)
     return await screen_provided_trajectory(body.trajectory, catalog, ingestion, name=body.name, feeds=feeds)
+
+
+# ─── Step 7: OEM upload, immutable trajectory storage, persisted screens ─────────
+from fastapi import Header, Query, Request  # noqa: E402
+
+from backend.plan import screen_store  # noqa: E402
+from backend.plan.oem import MAX_FILE_BYTES  # noqa: E402
+
+
+async def _read_capped(request: Request, limit: int = MAX_FILE_BYTES) -> bytes:
+    """Raw request body, refusing anything over `limit` bytes without buffering it all."""
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > limit:
+        raise HTTPException(413, f"File is {int(declared):,} bytes; the limit is {limit:,} bytes.")
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > limit:
+            raise HTTPException(413, f"File exceeds the {limit:,}-byte limit.")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _actor(authorization: str | None) -> str | None:
+    if not authorization or not authorization.lower().startswith("bearer "):
+        return None
+    try:
+        from backend.auth import decode_token
+        return decode_token(authorization.split(" ", 1)[1]).get("sub")
+    except Exception:
+        return None
+
+
+@router.post("/oem/validate")
+async def validate_oem(request: Request) -> dict:
+    """Validate a CCSDS OEM (KVN) file sent as the raw request body. Stores nothing."""
+    raw = await _read_capped(request)
+    out = screen_store.validate_raw(raw, "oem")
+    out.pop("trajectory", None)              # validation answer only; the upload endpoint stores it
+    return out
+
+
+@router.post("/trajectories")
+async def upload_trajectory(request: Request, format: str = Query(..., pattern="^(oem|json)$"),
+                            authorization: str | None = Header(None)) -> dict:
+    """Store a provided trajectory (OEM or V1 JSON, raw body) immutably, keyed by SHA-256.
+
+    Invalid input → 422 with the same reasons list as /plan/oem/validate. Re-uploading identical
+    bytes returns the existing record (created=false).
+    """
+    raw = await _read_capped(request)
+    checked = screen_store.validate_raw(raw, format)
+    if not checked["ok"]:
+        raise HTTPException(422, {"errors": checked["errors"], "notes": checked["notes"], "sha256": checked["sha256"]})
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        stored = await screen_store.store_trajectory(conn, raw, format, checked, _actor(authorization))
+    return {**stored, "format": format, "summary": checked["summary"], "notes": checked["notes"],
+            "metadata": checked["metadata"]}
+
+
+class ScreenRequest(BaseModel):
+    trajectory_sha256: str = _Field(..., pattern="^[0-9a-f]{64}$")
+
+
+@router.post("/screens")
+async def create_screen(body: ScreenRequest, authorization: str | None = Header(None)) -> dict:
+    """Screen a stored trajectory at its reference epoch and persist the result (read-only for the catalogue)."""
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        stored = await screen_store.load_trajectory(conn, body.trajectory_sha256)
+        if stored is None:
+            raise HTTPException(404, "No stored trajectory with that SHA-256; upload it first.")
+        ingestion = await get_ingestion_status(conn)
+        catalog = await fetch_screening_catalog(conn)
+        feeds = await fetch_feed_context(conn)
+        snapshot = await screen_store.catalogue_snapshot(conn, ingestion)
+    trajectory = ProvidedTrajectory.model_validate(stored["normalized"])
+    name = (stored["source_metadata"] or {}).get("OBJECT_NAME") or "provided-trajectory"
+    result = await screen_provided_trajectory(trajectory, catalog, ingestion, name=name, feeds=feeds)
+    async with pool.acquire() as conn:
+        saved = await screen_store.save_screen(conn, body.trajectory_sha256, result, snapshot, _actor(authorization))
+    return {**saved, "trajectory_sha256": body.trajectory_sha256, "catalogue_snapshot": snapshot,
+            "screening_model": screen_store.SCREENING_MODEL, "result": result}
+
+
+@router.get("/screens")
+async def list_saved_screens(limit: int = Query(20, ge=1, le=100)) -> list[dict]:
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        return await screen_store.list_screens(conn, limit)
+
+
+@router.get("/screens/{screen_id}")
+async def get_saved_screen(screen_id: int) -> dict:
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        row = await screen_store.get_screen(conn, screen_id)
+    if row is None:
+        raise HTTPException(404, "Screen not found.")
+    return row

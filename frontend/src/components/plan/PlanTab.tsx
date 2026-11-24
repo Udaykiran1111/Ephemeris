@@ -1,5 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
-import { ProvidedScreenResult, ProvidedTrajectoryRejected, screenProvidedTrajectory } from "../../api";
+import {
+  createScreen,
+  getScreen,
+  listScreens,
+  MAX_TRAJECTORY_FILE_BYTES,
+  ProvidedScreenResult,
+  ProvidedTrajectoryRejected,
+  SavedScreen,
+  SavedScreenSummary,
+  TrajectoryCheck,
+  uploadTrajectory,
+  validateOemFile,
+} from "../../api";
 import LaunchPlanPanel from "../LaunchPlanPanel";
 import { exampleTrajectory, validateProvidedText } from "./providedValidation";
 
@@ -28,7 +40,7 @@ const STATE_DOT: Record<string, string> = { OK: "bg-emerald-500", DEGRADED: "bg-
 
 const OUTCOME_STYLE: Record<ProvidedScreenResult["outcome"], { box: string; word: string; title: string }> = {
   CLEAR: { box: "border-[#3987e5]/50 bg-[#3987e5]/10", word: "text-[#7fb2f0]", title: "No qualifying encounter" },
-  CLOSE_APPROACH: { box: "border-[#ec835a]/60 bg-[#ec835a]/10", word: "text-[#ec835a]", title: "Close approach" },
+  CLOSE_APPROACH: { box: "border-[#ec835a]/60 bg-[#ec835a]/10", word: "text-[#ec835a]", title: "Inside screening radius" },
   CANNOT_SCREEN: { box: "border-white/20 bg-white/[0.04]", word: "text-gray-200", title: "Cannot screen" },
 };
 
@@ -62,6 +74,41 @@ export default function PlanTab() {
   const [debounced, setDebounced] = useState(text);
   const [showLegacy, setShowLegacy] = useState(false);
   const [showUnresolved, setShowUnresolved] = useState(false);
+  // Step 7: OEM upload + persisted screens.
+  const [source, setSource] = useState<"json" | "oem">("json");
+  const [oemFile, setOemFile] = useState<{ name: string; size: number; raw: string } | null>(null);
+  const [oemCheck, setOemCheck] = useState<TrajectoryCheck | null>(null);
+  const [oemChecking, setOemChecking] = useState(false);
+  const [saved, setSaved] = useState<SavedScreen | null>(null);
+  const [history, setHistory] = useState<SavedScreenSummary[]>([]);
+
+  const refreshHistory = () => listScreens(8).then(setHistory).catch(() => setHistory([]));
+  useEffect(() => {
+    refreshHistory();
+  }, []);
+
+  const onOemSelected = async (file: File | undefined) => {
+    if (!file) return;
+    setSource("oem");
+    setResult(null);
+    setSaved(null);
+    setServerIssues([]);
+    if (file.size > MAX_TRAJECTORY_FILE_BYTES) {
+      setOemFile({ name: file.name, size: file.size, raw: "" });
+      setOemCheck({ ok: false, errors: [`File is ${file.size.toLocaleString()} bytes; the limit is ${MAX_TRAJECTORY_FILE_BYTES.toLocaleString()} bytes.`], notes: [], sha256: null, metadata: {}, summary: null });
+      return;
+    }
+    const raw = await file.text();
+    setOemFile({ name: file.name, size: file.size, raw });
+    setOemChecking(true);
+    try {
+      setOemCheck(await validateOemFile(raw));
+    } catch (e: any) {
+      setOemCheck({ ok: false, errors: [e.message || "Validation failed"], notes: [], sha256: null, metadata: {}, summary: null });
+    } finally {
+      setOemChecking(false);
+    }
+  };
 
   useEffect(() => {
     const id = setTimeout(() => setDebounced(text), 250);
@@ -69,15 +116,23 @@ export default function PlanTab() {
   }, [text]);
   const validation = useMemo(() => validateProvidedText(debounced), [debounced]);
 
+  const sourceReady = source === "oem" ? !!(oemCheck?.ok && oemFile?.raw) : validation.ok;
+
   const run = async () => {
-    if (!validation.ok || !validation.trajectory) return;
+    if (!sourceReady) return;
     setRunning(true);
     setError(null);
     setServerIssues([]);
     setResult(null);
+    setSaved(null);
     try {
       setShowUnresolved(false);
-      setResult(await screenProvidedTrajectory(validation.trajectory));
+      // Store the exact bytes (immutable, SHA-256), then screen the stored trajectory; the result is persisted.
+      const stored = source === "oem" ? await uploadTrajectory(oemFile!.raw, "oem") : await uploadTrajectory(text, "json");
+      const screen = await createScreen(stored.sha256);
+      setSaved(screen);
+      setResult(screen.result);
+      refreshHistory();
     } catch (e: any) {
       if (e instanceof ProvidedTrajectoryRejected) setServerIssues(e.issues);
       else setError(e.message || "Screening failed");
@@ -86,7 +141,23 @@ export default function PlanTab() {
     }
   };
 
-  const epoch = validation.summary?.epoch;
+  const epoch = source === "oem" ? oemCheck?.summary?.reference_epoch_utc : validation.summary?.epoch;
+
+  const openSaved = async (id: number) => {
+    setError(null);
+    try {
+      const s = await getScreen(id);
+      if (!s.result || !(s.result as any).freshness) {
+        setError(`Saved record #${id} is not a complete screen result (for example a migration verification row).`);
+        return;
+      }
+      setSaved(s);
+      setResult(s.result);
+      setShowUnresolved(false);
+    } catch (e: any) {
+      setError(e.message || "Could not load saved screen");
+    }
+  };
 
   return (
     <div className="flex flex-col h-full min-h-0 text-gray-300">
@@ -105,29 +176,66 @@ export default function PlanTab() {
       <div className="flex-1 min-h-0 grid grid-cols-[440px_1fr] gap-5 pt-4">
         {/* ── Input column ── */}
         <div className="min-h-0 overflow-y-auto panel-scroll pr-1 pt-0.5 pb-2 space-y-3">
-          <Card title="CCSDS OEM upload" step="A">
-            <div
-              aria-disabled="true"
-              title="CCSDS OEM upload arrives in Step 7"
-              className="rounded-lg border border-dashed border-white/15 px-3 py-2 flex items-center gap-3 opacity-50 cursor-not-allowed select-none"
+          <Card title="CCSDS OEM upload (KVN)" step="A">
+            <label
+              className={`rounded-lg border border-dashed px-3 py-2 flex items-center gap-3 cursor-pointer select-none transition-colors ${
+                source === "oem" ? "border-[#3987e5]/60 bg-[#3987e5]/[0.06]" : "border-white/20 hover:border-white/40"
+              }`}
             >
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-gray-400 shrink-0">
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-gray-300 shrink-0" aria-hidden="true">
                 <path d="M10 13V4M6.5 7.5 10 4l3.5 3.5M4 13v2.5h12V13" strokeLinecap="round" strokeLinejoin="round" />
               </svg>
-              <div className="text-[11.5px]">
-                <div className="text-gray-200">Upload an OEM file (.oem / .txt)</div>
-                <div className="text-gray-400">Disabled — arrives in Step 7</div>
+              <div className="text-[11.5px] min-w-0">
+                <div className="text-gray-100 truncate">{oemFile ? oemFile.name : "Choose an OEM file (.oem / .txt / .kvn)"}</div>
+                <div className="text-gray-400">
+                  {oemFile ? `${oemFile.size.toLocaleString()} bytes` : "EARTH · TEME · UTC · one segment · ≤ 5 MB"}
+                </div>
               </div>
-              <input type="file" disabled aria-label="OEM upload (disabled until Step 7)" className="hidden" />
+              <input
+                type="file"
+                accept=".oem,.txt,.kvn,text/plain"
+                aria-label="OEM file"
+                className="sr-only"
+                onChange={(e) => {
+                  onOemSelected(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+            <div className="mt-2" aria-live="polite">
+              {oemChecking && <p className="text-[11px] text-gray-400">Validating…</p>}
+              {!oemChecking && oemCheck && oemCheck.ok && oemCheck.summary && (
+                <div className="text-[11px] text-emerald-300/90">
+                  ✓ Valid OEM · {oemCheck.summary.object_name ?? "object"} · {oemCheck.summary.states} states ·{" "}
+                  {oemCheck.summary.duration_s} s · max gap {oemCheck.summary.max_gap_s} s
+                  {oemCheck.sha256 && <span className="text-gray-500 font-mono"> · sha256 {oemCheck.sha256.slice(0, 12)}…</span>}
+                </div>
+              )}
+              {!oemChecking && oemCheck && !oemCheck.ok && (
+                <ul className="text-[11px] text-amber-200 space-y-0.5 list-disc pl-4">
+                  {oemCheck.errors.slice(0, 8).map((e) => <li key={e}>{e}</li>)}
+                  {oemCheck.errors.length > 8 && <li>+{oemCheck.errors.length - 8} more</li>}
+                </ul>
+              )}
+              {!oemChecking && oemCheck && oemCheck.notes.length > 0 && (
+                <ul className="mt-1 text-[10.5px] text-gray-400 space-y-0.5 list-disc pl-4">
+                  {oemCheck.notes.map((n) => <li key={n}>{n}</li>)}
+                </ul>
+              )}
+              {source === "oem" && (
+                <button onClick={() => setSource("json")} className="mt-1 text-[10.5px] text-gray-400 underline underline-offset-2 hover:text-white">
+                  Use the JSON input instead
+                </button>
+              )}
             </div>
           </Card>
 
-          <Card title="Provided Trajectory V1 · TEME JSON" step="B">
+          <Card title={`Provided Trajectory V1 · TEME JSON${source === "json" ? " (active input)" : ""}`} step="B">
             <div className="flex flex-wrap gap-1.5 mb-2">
-              <button onClick={() => setText(exampleTrajectory(550, 53))} className="text-[10.5px] px-2 py-1 rounded-md border border-white/15 hover:bg-white/10">
+              <button onClick={() => { setSource("json"); setText(exampleTrajectory(550, 53)); }} className="text-[10.5px] px-2 py-1 rounded-md border border-white/15 hover:bg-white/10">
                 Insert example: 550 km arc
               </button>
-              <button onClick={() => setText(exampleTrajectory(3000, 30))} className="text-[10.5px] px-2 py-1 rounded-md border border-white/15 hover:bg-white/10">
+              <button onClick={() => { setSource("json"); setText(exampleTrajectory(3000, 30)); }} className="text-[10.5px] px-2 py-1 rounded-md border border-white/15 hover:bg-white/10">
                 Insert example: 3,000 km arc
               </button>
               <button onClick={() => { setText(""); setResult(null); setServerIssues([]); }} className="text-[10.5px] px-2 py-1 rounded-md text-gray-400 hover:text-white">
@@ -136,7 +244,7 @@ export default function PlanTab() {
             </div>
             <textarea
               value={text}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => { setSource("json"); setText(e.target.value); }}
               spellCheck={false}
               aria-label="Provided trajectory JSON"
               aria-invalid={!validation.ok && !!debounced.trim()}
@@ -186,11 +294,36 @@ export default function PlanTab() {
 
           <button
             onClick={run}
-            disabled={!validation.ok || running}
+            disabled={!sourceReady || running}
             className="w-full py-2.5 rounded-lg bg-[#3987e5] text-white text-[12.5px] font-semibold disabled:bg-white/10 disabled:text-gray-500 hover:bg-[#2a78d6] transition-colors"
           >
-            {running ? "Screening… (freshness check, then sampled screen)" : "Screen against catalogue"}
+            {running ? "Saving and screening… (freshness check, then sampled screen)" : `Screen ${source === "oem" ? "OEM file" : "JSON trajectory"} against catalogue`}
           </button>
+
+          <Card title="Saved screens">
+            {history.length === 0 ? (
+              <p className="text-[11px] text-gray-500">No saved screens yet. Every screen is stored with its trajectory hash and catalogue snapshot.</p>
+            ) : (
+              <ul className="space-y-0.5" aria-label="Saved screens">
+                {history.map((h) => (
+                  <li key={h.screen_id}>
+                    <button
+                      onClick={() => openSaved(h.screen_id)}
+                      aria-pressed={saved?.screen_id === h.screen_id}
+                      className={`w-full text-left px-2 py-1 rounded-md text-[11px] flex items-center gap-2 ${
+                        saved?.screen_id === h.screen_id ? "bg-white/[0.1]" : "hover:bg-white/[0.06]"
+                      }`}
+                    >
+                      <span className="font-mono text-gray-400">#{h.screen_id}</span>
+                      <span className="text-gray-200 truncate">{h.object_name ?? (h.source_format === "OEM" ? "OEM" : "JSON")}</span>
+                      <span className="ml-auto text-gray-400">{h.verdict.replace("_", " ").toLowerCase()}</span>
+                      <span className="text-gray-500 font-mono">{h.created_at.slice(5, 16).replace("T", " ")}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
 
           <div className="text-[10.5px] text-gray-500 border-t border-white/10 pt-2">
             {LEGACY_ENABLED ? (
@@ -213,6 +346,17 @@ export default function PlanTab() {
             </div>
           ) : (
             <>
+              {saved && (
+                <div className="rounded-lg border border-white/10 bg-black/25 px-4 py-2 text-[11px] text-gray-400 leading-relaxed">
+                  <span className="text-gray-200">Saved screen #{saved.screen_id}</span> · {saved.created_at.slice(0, 19).replace("T", " ")} UTC ·
+                  trajectory <span className="font-mono">sha256 {saved.trajectory_sha256.slice(0, 16)}…</span>
+                  {saved.source_format && <> ({saved.source_format}{saved.state_count ? `, ${saved.state_count} states` : ""})</>} ·
+                  catalogue snapshot:{" "}
+                  {Object.entries(saved.catalogue_snapshot?.feeds ?? {})
+                    .map(([g, f]) => `${g} #${f.ingestion_run_row_id}`)
+                    .join(", ") || "none"}
+                </div>
+              )}
               <Card title="Catalogue freshness (checked first)" step="1">
                 <div className="flex items-center gap-2 mb-2 text-[12px]">
                   <span className={`w-2.5 h-2.5 rounded-full ${STATE_DOT[result.freshness.ingestion_state ?? ""] ?? "bg-gray-500"}`} aria-hidden="true" />
@@ -237,6 +381,12 @@ export default function PlanTab() {
                     {OUTCOME_STYLE[result.outcome].title}
                   </div>
                   <p className="text-[13px] text-gray-100 mt-1 leading-snug">{result.statement}</p>
+                  {result.outcome === "CLOSE_APPROACH" && (
+                    <p className="text-[11px] text-gray-300 mt-1.5">
+                      The {result.screening_radius_km_min} km radius is a screening gate for follow-up, not a collision
+                      threshold. No probability of collision is computed.
+                    </p>
+                  )}
                   {result.reasons.length > 0 && (
                     <ul className="mt-2 text-[11px] text-gray-300 list-disc pl-4 space-y-0.5">
                       {result.reasons.map((r) => <li key={r}>{r}</li>)}
@@ -265,8 +415,8 @@ export default function PlanTab() {
                           Full reason text on hover.
                         </p>
                         <table className="w-full text-[10.5px]">
-                          <thead className="text-gray-400 text-left sticky top-0 bg-[#16130c]">
-                            <tr>
+                          <thead className="text-gray-400 text-left sticky top-0 z-10">
+                            <tr className="[&>th]:bg-[#17140e] [&>th]:shadow-[0_1px_0_rgba(255,255,255,0.08)]">
                               <th className="font-normal py-1 pr-2">NORAD</th>
                               <th className="font-normal pr-2">Name</th>
                               <th className="font-normal pr-2">Type</th>

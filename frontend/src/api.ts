@@ -998,3 +998,80 @@ export async function screenProvidedTrajectory(trajectory: ProvidedTrajectoryV1,
   if (!res.ok) throw new Error(await errorText(res, "Screening failed"));
   return res.json();
 }
+
+// ─── Step 7: OEM upload, immutable trajectory storage, persisted screens ─────────
+export const MAX_TRAJECTORY_FILE_BYTES = 5 * 1024 * 1024;
+
+export type TrajectoryCheck = {
+  ok: boolean;
+  errors: string[];
+  notes: string[];
+  sha256: string | null;
+  metadata: Record<string, string>;
+  summary: { states: number; duration_s: number; max_gap_s: number; reference_epoch_utc: string; object_name?: string | null; object_id?: string | null; max_altitude_km?: number } | null;
+};
+
+export async function validateOemFile(raw: string): Promise<TrajectoryCheck> {
+  const res = await fetch(`${API_BASE}/plan/oem/validate`, { method: "POST", headers: authHeaders({ "Content-Type": "text/plain" }), body: raw });
+  if (res.status === 413) return { ok: false, errors: [await errorText(res, "File too large")], notes: [], sha256: null, metadata: {}, summary: null };
+  if (!res.ok) throw new Error(await errorText(res, "OEM validation failed"));
+  return res.json();
+}
+
+export type StoredTrajectory = { sha256: string; created: boolean; format: "oem" | "json"; summary: TrajectoryCheck["summary"]; notes: string[] };
+
+export async function uploadTrajectory(raw: string, format: "oem" | "json"): Promise<StoredTrajectory> {
+  const res = await fetch(`${API_BASE}/plan/trajectories?format=${format}`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": format === "json" ? "application/json" : "text/plain" }),
+    body: raw,
+  });
+  if (res.status === 422) {
+    const body = await res.json().catch(() => ({}));
+    throw new ProvidedTrajectoryRejected(body?.detail?.errors ?? ["Rejected by the server."]);
+  }
+  if (!res.ok) throw new Error(await errorText(res, "Upload failed"));
+  return res.json();
+}
+
+export type CatalogueSnapshot = {
+  ingestion_state: string | null;
+  ingestion_last_success_at: string | null;
+  feeds: Record<string, { ingestion_run_row_id: number; run_id: string; kind: string; finished_at: string; newest_epoch: string | null; records_valid: number | null }>;
+};
+
+export type SavedScreen = {
+  screen_id: number;
+  created_at: string;
+  trajectory_sha256: string;
+  catalogue_snapshot: CatalogueSnapshot;
+  screening_model: string;
+  result: ProvidedScreenResult;
+  source_format?: string;
+  state_count?: number;
+  object_name?: string | null;
+};
+
+export async function createScreen(trajectory_sha256: string): Promise<SavedScreen> {
+  const res = await fetch(`${API_BASE}/plan/screens`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ trajectory_sha256 }),
+  });
+  if (!res.ok) throw new Error(await errorText(res, "Screening failed"));
+  return res.json();
+}
+
+export type SavedScreenSummary = { screen_id: number; trajectory_sha256: string; verdict: string; launch_time_utc: string; unresolved_total: number; created_at: string; source_format: string; object_name: string | null };
+
+export async function listScreens(limit = 8): Promise<SavedScreenSummary[]> {
+  const res = await fetch(`${API_BASE}/plan/screens?limit=${limit}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error(await errorText(res, "Could not list saved screens"));
+  return res.json();
+}
+
+export async function getScreen(id: number): Promise<SavedScreen> {
+  const res = await fetch(`${API_BASE}/plan/screens/${id}`, { headers: authHeaders() });
+  if (!res.ok) throw new Error(await errorText(res, "Could not load saved screen"));
+  return res.json();
+}

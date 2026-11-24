@@ -1,0 +1,118 @@
+"""Trajectory hashing/immutability and screen persistence (Step 7). Offline (fake DB).
+
+Real PostgreSQL behaviour of the immutability trigger is verified on a scratch database by
+tools/db/verify_migration_007.py; here we check the hash identity, idempotent storage, that the
+migration defines the trigger, and that results are read back from the database (a fresh
+connection standing in for an API restart), not from process memory.
+"""
+import asyncio
+import json
+import pathlib
+import unittest
+
+from backend.plan import screen_store
+from tests.test_oem import oem_text
+
+MIGRATION = pathlib.Path(__file__).resolve().parents[1] / "db" / "migrations" / "007_plan_trajectories_and_screens.sql"
+
+
+class FakeDb:
+    """Shared 'database' state; each FakeConn is a separate connection to it."""
+    def __init__(self):
+        self.trajectories, self.screens = {}, []
+
+
+class FakeConn:
+    def __init__(self, db):
+        self.db = db
+
+    async def fetchval(self, sql, *a):
+        assert "INSERT INTO plan_trajectories" in sql
+        if a[0] in self.db.trajectories:
+            return None
+        self.db.trajectories[a[0]] = {"sha256": a[0], "source_format": a[1], "raw_content": a[2], "size_bytes": a[3],
+                                      "reference_epoch_utc": a[5], "state_count": a[6], "normalized": a[7],
+                                      "source_metadata": a[8], "created_at": "t", "created_by": a[9]}
+        return a[0]
+
+    async def fetchrow(self, sql, *a):
+        if "INSERT INTO plan_screen_results" in sql:
+            row = {"id": len(self.db.screens) + 1, "created_at": "2026-11-24T13:00:00Z", "trajectory_sha256": a[0],
+                   "verdict": a[1], "launch_time_utc": a[2], "catalogue_snapshot": a[3], "unresolved": a[4],
+                   "unresolved_total": a[5], "result": a[6], "screening_model": a[7], "created_by": a[8]}
+            self.db.screens.append(row)
+            return row
+        if "FROM plan_trajectories WHERE sha256" in sql:
+            return self.db.trajectories.get(a[0])
+        if "FROM plan_screen_results s JOIN plan_trajectories" in sql:
+            for s in self.db.screens:
+                if s["id"] == a[0]:
+                    t = self.db.trajectories[s["trajectory_sha256"]]
+                    return {"screen_id": s["id"], **{k: s[k] for k in ("trajectory_sha256", "verdict", "launch_time_utc",
+                            "catalogue_snapshot", "unresolved_total", "result", "screening_model", "created_at",
+                            "created_by")}, "source_format": t["source_format"], "size_bytes": t["size_bytes"],
+                            "state_count": t["state_count"], "object_name": json.loads(t["source_metadata"]).get("OBJECT_NAME")}
+            return None
+        raise AssertionError(sql[:60])
+
+
+def run(c):
+    return asyncio.run(c)
+
+
+class HashAndImmutability(unittest.TestCase):
+    def test_sha256_is_of_the_raw_bytes(self):
+        raw = oem_text()
+        v = screen_store.validate_raw(raw, "oem")
+        import hashlib
+        self.assertEqual(v["sha256"], hashlib.sha256(raw).hexdigest())
+        crlf = oem_text(nl="\r\n")       # same content, different bytes → different identity
+        self.assertNotEqual(screen_store.validate_raw(crlf, "oem")["sha256"], v["sha256"])
+
+    def test_storage_is_idempotent_per_hash(self):
+        db, raw = FakeDb(), oem_text()
+        v = screen_store.validate_raw(raw, "oem")
+        first = run(screen_store.store_trajectory(FakeConn(db), raw, "oem", v, "analyst"))
+        again = run(screen_store.store_trajectory(FakeConn(db), raw, "oem", v, "someone-else"))
+        self.assertEqual((first["created"], again["created"]), (True, False))
+        self.assertEqual(db.trajectories[v["sha256"]]["created_by"], "analyst")     # never overwritten
+        self.assertEqual(db.trajectories[v["sha256"]]["raw_content"], raw)
+
+    def test_migration_defines_the_immutability_trigger(self):
+        sql = MIGRATION.read_text(encoding="utf-8")
+        self.assertIn("BEFORE UPDATE OR DELETE ON plan_trajectories", sql)
+        self.assertIn("BEFORE TRUNCATE ON plan_trajectories", sql)
+        self.assertIn("CHECK (sha256 ~ '^[0-9a-f]{64}$')", sql)
+        self.assertNotIn("DROP TABLE", sql)
+        self.assertNotIn("DELETE FROM", sql)
+
+    def test_json_input_validated_with_the_same_contract(self):
+        bad = json.dumps({"reference_frame": "ECI"}).encode()
+        v = screen_store.validate_raw(bad, "json")
+        self.assertFalse(v["ok"])
+        self.assertTrue(any(e.startswith("reference_frame") for e in v["errors"]))
+
+
+class Persistence(unittest.TestCase):
+    def test_screen_is_read_back_through_a_new_connection(self):
+        db, raw = FakeDb(), oem_text()
+        v = screen_store.validate_raw(raw, "oem")
+        run(screen_store.store_trajectory(FakeConn(db), raw, "oem", v, None))
+        result = {"outcome": "CANNOT_SCREEN", "launch_time_utc": "2026-11-24T12:00:00Z", "statement": "x",
+                  "unresolved": [{"norad_id": 1}], "unresolved_total": 1}
+        saved = run(screen_store.save_screen(FakeConn(db), v["sha256"], result, {"feeds": {}}, "analyst"))
+        # "Restart": a different connection object, nothing shared but the database.
+        back = run(screen_store.get_screen(FakeConn(db), saved["screen_id"]))
+        self.assertEqual(back["verdict"], "CANNOT_SCREEN")
+        self.assertEqual(back["result"]["unresolved_total"], 1)
+        self.assertEqual(back["object_name"], "TESTSAT")
+        self.assertEqual(back["trajectory_sha256"], v["sha256"])
+
+    def test_store_module_keeps_no_result_state(self):
+        mutable = [k for k, val in vars(screen_store).items()
+                   if not k.startswith("__") and isinstance(val, (dict, list, set)) and k != "FORMATS"]
+        self.assertEqual(mutable, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

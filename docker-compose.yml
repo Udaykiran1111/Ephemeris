@@ -22,6 +22,7 @@ services:
       - ./db/migrations/004_alert_severity_and_lifecycle.sql:/docker-entrypoint-initdb.d/04_alert_severity_and_lifecycle.sql:ro
       - ./db/migrations/005_suppress_reason_synthetic.sql:/docker-entrypoint-initdb.d/05_suppress_reason_synthetic.sql:ro
       - ./db/migrations/006_suppress_reason_invalid_elements.sql:/docker-entrypoint-initdb.d/06_suppress_reason_invalid_elements.sql:ro
+      - ./db/migrations/007_plan_trajectories_and_screens.sql:/docker-entrypoint-initdb.d/07_plan_trajectories_and_screens.sql:ro
 
 volumes:
   ephemeris_pgdata:
