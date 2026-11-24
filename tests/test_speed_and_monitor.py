@@ -83,7 +83,8 @@ class WarmUp(unittest.TestCase):
         with mock.patch.object(ent, "_bulk_positions_impl", side_effect=fake), \
              mock.patch.object(ent, "log_action", mock.AsyncMock()):
             run(ent.warm_positions_cache())                         # failure is logged, not raised
-        self.assertEqual(seen, [("active", 20000, "system:cache-warm"), ("in_orbit", 20000, "system:cache-warm")])
+        self.assertEqual(seen, [("active", 20000, "system:cache-warm"), ("in_orbit", 20000, "system:cache-warm"),
+                                ("active", 5000, "system:cache-warm")])
 
 
 class PublicFallbacks(unittest.TestCase):
@@ -128,7 +129,7 @@ class PublicFallbacks(unittest.TestCase):
         self.assertEqual(body["available"], False)
         self.assertNotIn("url", body)                               # no stand-in picture
         self.assertEqual(r.headers["x-ephemeris-fallback"], "unavailable")
-        with mock.patch.object(public, "_get_json", mock.AsyncMock(return_value={"title": "Nebula", "url": "https://apod/x.jpg",
+        with mock.patch.object(public, "_get_json", mock.AsyncMock(return_value={"title": "Nebula", "url": "https://apod.nasa.gov/apod/image/2611/x.jpg",
                                                                                   "media_type": "image", "date": "2026-11-25",
                                                                                   "explanation": "E"})):
             good = run(public.astronomy_picture_of_the_day(Response()))

@@ -1,4 +1,7 @@
-# Earth textures (Step 8b)
+# Earth textures (Step 8b; replaced in Step 12)
+
+**Superseded:** Step 12 replaced these files with a 1k / 4k / 8k day+night set from NASA's higher-resolution
+sources; see `docs/image_credits.md`. The files below were moved to `_to_delete/step12/`.
 
 Both files are NASA imagery, downloaded once on 2026-11-24 and resized locally (Pillow, Lanczos). No other
 image assets are used by the globe; stars, icons and panels are drawn in code.

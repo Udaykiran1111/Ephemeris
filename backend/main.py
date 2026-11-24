@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from backend.db import init_pool, close_pool, get_pool
 from backend.routers import entities, alerts, auth, cases, correlate, reports, assistant, launches, lookangle, public, subscriptions, plan, mission, ingestion, catalog
@@ -249,6 +250,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Ephemeris API", lifespan=lifespan)
 
+# Step 12: compress JSON (the positions payload shrinks several-fold); small bodies are left alone.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],

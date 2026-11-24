@@ -300,18 +300,58 @@ async def get_bulk_positions(
         _INFLIGHT.pop(key, None)
 
 
-WARM_FILTERS = ("active", "in_orbit")      # the two views the Global tab loads first (limit 20000)
+_COMPACT_TYPES = {"payload": "p", "rocket_body": "r", "debris": "d"}
+_COMPACT_CACHE: dict[tuple, tuple[bytes, bytes]] = {}       # (filter, limit) -> (source body, compact body)
+
+
+def compact_positions(body: bytes) -> bytes:
+    """Bulk positions JSON -> compact JSON for display-only clients (landing hero): ECI/TEME km rounded
+    to 1 km as a flat [x, y, z, ...] list plus one type letter per object (p/r/d/u)."""
+    rows = json.loads(body)
+    xyz: list[int] = []
+    for r in rows:
+        xyz += [round(r["eci_x_km"]), round(r["eci_y_km"]), round(r["eci_z_km"])]
+    out = {
+        "computed_at": rows[0]["computed_at"] if rows else None,
+        "count": len(rows),
+        "units": "km, ECI (TEME), rounded to 1 km; display only",
+        "xyz": xyz,
+        "types": "".join(_COMPACT_TYPES.get(r.get("object_type"), "u") for r in rows),
+    }
+    return json.dumps(out, separators=(",", ":")).encode("utf-8")
+
+
+@router.get("/positions/compact")
+async def get_compact_positions(
+    filter: str = Query("active", pattern="^(active|in_orbit)$"),
+    limit: int = Query(20000, ge=1, le=20000),
+):
+    """Display-only positions for the landing hero (Step 12): same cached computation as
+    /positions/bulk (warmed, shared), returned as rounded coordinates + type letters (~6x smaller)."""
+    resp = await get_bulk_positions(object_type=None, filter=filter, limit=limit, q=None, at=None, actor="anonymous")
+    key = (filter, limit)
+    hit = _COMPACT_CACHE.get(key)
+    if hit is None or hit[0] is not resp.body:            # recompute only when the source body changed
+        hit = (resp.body, compact_positions(resp.body))
+        _COMPACT_CACHE[key] = hit
+    return Response(content=hit[1], media_type="application/json")
+
+
+# (filter, limit) pairs requested first: the Global tab's two views, and the landing-page hero
+# (active 20 000 on wide screens = the Global key; active 5 000 on narrow screens).
+WARM_KEYS = (("active", 20000), ("in_orbit", 20000), ("active", 5000))
+WARM_FILTERS = tuple(dict.fromkeys(f for f, _ in WARM_KEYS))
 
 
 async def warm_positions_cache() -> None:
     """Fill the live positions cache at API startup (read-only; never touches alerts)."""
     import time as _time
-    for f in WARM_FILTERS:
+    for f, limit in WARM_KEYS:
         t0 = _time.perf_counter()
         try:
-            await get_bulk_positions(object_type=None, filter=f, limit=20000, q=None, at=None,
+            await get_bulk_positions(object_type=None, filter=f, limit=limit, q=None, at=None,
                                      actor="system:cache-warm")
-            print(f"[POSITIONS_CACHE] warmed '{f}' in {int((_time.perf_counter() - t0) * 1000)} ms")
+            print(f"[POSITIONS_CACHE] warmed '{f}' (limit {limit}) in {int((_time.perf_counter() - t0) * 1000)} ms")
         except Exception as exc:          # warming must never break startup
             print(f"[POSITIONS_CACHE] warm-up for '{f}' failed: {type(exc).__name__}: {exc}")
 

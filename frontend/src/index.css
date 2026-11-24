@@ -131,7 +131,7 @@ html, body, #root { min-height: 100%; margin: 0; background: var(--bg-void) !imp
 .home-platform { background-position: center; }
 
 /* Access screen */
-.login-page { position: relative; min-height: 100svh; display: flex; align-items: center; justify-content: center; padding: 2rem; overflow: hidden; color: #fff; background: #030307 url("https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?auto=format&fit=crop&w=2400&q=90") center / cover no-repeat; }
+.login-page { position: relative; min-height: 100svh; display: flex; align-items: center; justify-content: center; padding: 2rem; overflow: hidden; color: #fff; background: #030307 url("/textures/earth_night_4096.jpg") center / cover no-repeat; } /* NASA Black Marble 2016 — docs/image_credits.md */
 .login-page__veil { position: absolute; inset: 0; background: radial-gradient(circle at 72% 35%, rgba(18,33,57,.22), transparent 42%), rgba(1,2,7,.74); }
 .login-brand { position: absolute; z-index: 1; top: 2.2rem; left: 3rem; display: flex; align-items: center; gap: .85rem; }
 .login-brand img:first-child { width: 2.5rem; height: 2.5rem; object-fit: contain; }

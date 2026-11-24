@@ -33,8 +33,13 @@ export const OBJECT_COLORS = {
   unknown: "#8a8f98",
 } as const;
 
-const DAY_TEXTURE = "/textures/earth_day_bmng_200412_4096.jpg";
-const NIGHT_TEXTURE = "/textures/earth_night_blackmarble_2016_2048.jpg";
+// NASA Blue Marble NG (Dec 2004) / Black Marble 2016; sizes and credits: docs/image_credits.md.
+export const EARTH_TEXTURES = {
+  day: { 1024: "/textures/earth_day_1024.jpg", 4096: "/textures/earth_day_4096.jpg", 8192: "/textures/earth_day_8192.jpg" },
+  night: { 1024: "/textures/earth_night_1024.jpg", 4096: "/textures/earth_night_4096.jpg", 8192: "/textures/earth_night_8192.jpg" },
+} as const;
+const DAY_TEXTURE = EARTH_TEXTURES.day[4096];
+const NIGHT_TEXTURE = EARTH_TEXTURES.night[4096];
 
 function colorFor(pos: LivePosition): string {
   return OBJECT_COLORS[pos.object_type] ?? OBJECT_COLORS.unknown;
@@ -60,7 +65,7 @@ export function sunDirectionEci(date: Date): [number, number, number] {
   return [Math.cos(lambda), Math.cos(eps) * Math.sin(lambda), Math.sin(eps) * Math.sin(lambda)];
 }
 
-const EARTH_VERTEX = /* glsl */ `
+export const EARTH_VERTEX = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vNormalW;
   varying vec3 vPosW;
@@ -73,7 +78,7 @@ const EARTH_VERTEX = /* glsl */ `
   }
 `;
 
-const EARTH_FRAGMENT = /* glsl */ `
+export const EARTH_FRAGMENT = /* glsl */ `
   uniform sampler2D dayMap;
   uniform sampler2D nightMap;
   uniform vec3 sunDir;
@@ -97,7 +102,7 @@ const EARTH_FRAGMENT = /* glsl */ `
   }
 `;
 
-const ATMOSPHERE_VERTEX = /* glsl */ `
+export const ATMOSPHERE_VERTEX = /* glsl */ `
   varying vec3 vNormalV;
   varying vec3 vNormalW;
   void main() {
@@ -107,7 +112,7 @@ const ATMOSPHERE_VERTEX = /* glsl */ `
   }
 `;
 
-const ATMOSPHERE_FRAGMENT = /* glsl */ `
+export const ATMOSPHERE_FRAGMENT = /* glsl */ `
   uniform vec3 sunDir;
   varying vec3 vNormalV;
   varying vec3 vNormalW;

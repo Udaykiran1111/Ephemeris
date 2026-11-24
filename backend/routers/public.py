@@ -84,14 +84,27 @@ async def space_news(response: Response, limit: int = Query(6, ge=1, le=20)):
         return []
 
 
+APOD_IMAGE_PREFIX = "https://apod.nasa.gov/apod/image/"
+
+
 @router.get("/apod")
 async def astronomy_picture_of_the_day(response: Response):
     """NASA Astronomy Picture of the Day. On upstream error/timeout/rate limit: the last good picture
     (X-Ephemeris-Fallback: stale-cache) or {"available": false} — never placeholder content."""
     try:
         data = await _get_json(NASA_APOD_URL, {"api_key": NASA_API_KEY})
+        # Step 12: the API has been seen returning a degraded record whose "image" is the NASA insignia
+        # (science.nasa.gov/.../nasa-logo@2x.png, title "NASA Science"). Accept an image only when it is
+        # an actual APOD image; otherwise treat the picture as unavailable (last good, or hidden).
+        if data.get("media_type") == "image" and not str(data.get("url") or "").startswith(APOD_IMAGE_PREFIX):
+            raise ValueError("APOD returned an image outside apod.nasa.gov/apod/image/")
+        copyright_holder = (data.get("copyright") or "").strip() or None
         item = {
             "available": True,
+            # APOD includes "copyright" only for third-party images; without it the image is NASA's
+            # (public domain). The landing page shows the image only when public_domain is true.
+            "copyright": copyright_holder,
+            "public_domain": copyright_holder is None,
             "title": data.get("title"),
             "explanation": data.get("explanation"),
             "url": data.get("url"),

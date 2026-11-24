@@ -1,12 +1,15 @@
+import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import Home from "./pages/Home";
-import Explore from "./pages/Explore";
-import Login from "./pages/Login";
-import About from "./pages/About";
-import Docs from "./pages/Docs";
-import Status from "./pages/Status";
-import Changelog from "./pages/Changelog";
-import Dashboard from "./pages/Dashboard";
+
+// Step 12 performance budget: the landing page loads only its own code (plus three.js for the hero
+// globe). Every other route is a separate chunk fetched on navigation.
+const Login = lazy(() => import("./pages/Login"));
+const About = lazy(() => import("./pages/About"));
+const Docs = lazy(() => import("./pages/Docs"));
+const Status = lazy(() => import("./pages/Status"));
+const Changelog = lazy(() => import("./pages/Changelog"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
 
 function AppShell() {
   const token = localStorage.getItem("ephemeris_token");
@@ -17,19 +20,25 @@ function AppShell() {
   return <Dashboard isGuest={false} />;
 }
 
+function Loading() {
+  return <div style={{ minHeight: "100vh", background: "#03050a" }} aria-busy="true" />;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<Home />} />
-        <Route path="/explore" element={<Dashboard isGuest={true} />} />
-        <Route path="/login" element={<Login />} />
-        <Route path="/about" element={<About />} />
-        <Route path="/docs" element={<Docs />} />
-        <Route path="/status" element={<Status />} />
-        <Route path="/changelog" element={<Changelog />} />
-        <Route path="/app" element={<AppShell />} />
-      </Routes>
+      <Suspense fallback={<Loading />}>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/explore" element={<Dashboard isGuest={true} />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/about" element={<About />} />
+          <Route path="/docs" element={<Docs />} />
+          <Route path="/status" element={<Status />} />
+          <Route path="/changelog" element={<Changelog />} />
+          <Route path="/app" element={<AppShell />} />
+        </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 }

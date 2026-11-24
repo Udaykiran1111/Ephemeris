@@ -242,6 +242,10 @@ export type ApodItem = {
   url: string;
   media_type: string;
   date: string;
+  available?: boolean;
+  /** NASA's API returns `copyright` only for images NASA does not hold the rights to. */
+  copyright?: string | null;
+  public_domain?: boolean;
 };
 
 export type UpcomingLaunch = {
@@ -1114,3 +1118,12 @@ export async function fetchAlertMonitorStatus(): Promise<AlertMonitorStatus> {
 /** /alerts look-back for the Alerts-tab range selector ("all" = every stored alert). */
 export const ALERT_RANGE_HOURS = { "14d": 24 * 14, "90d": 24 * 90, all: 24 * 365 * 30 } as const;
 export type AlertRange = keyof typeof ALERT_RANGE_HOURS;
+
+// ─── Compact positions for the landing hero (Step 12) ───────────────────────────
+export type CompactPositions = { computed_at: string | null; count: number; units: string; xyz: number[]; types: string };
+
+export async function fetchCompactPositions(filter: "active" | "in_orbit" = "active", limit = 20000, signal?: AbortSignal): Promise<CompactPositions> {
+  const res = await fetch(`${API_BASE}/entities/positions/compact?filter=${filter}&limit=${limit}`, { signal });
+  if (!res.ok) throw new Error(`Failed to fetch positions (HTTP ${res.status})`);
+  return res.json();
+}
