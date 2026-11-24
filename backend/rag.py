@@ -206,20 +206,48 @@ def add_case_note(client: Any, case_id: int, title: str, notes: str) -> None:
     )
 
 
-def retrieve_similar(client: Any, query: str, top_k: int = 3) -> list[dict]:
-    if not HAS_CHROMADB or client is None:
+# Relevance cutoff (Chroma default L2 distance; lower = closer). Calibrated
+# 2026-11-24 on the seeded corpus with all-MiniLM-L6-v2: best matches for
+# on-topic queries 0.309-0.544, for off-topic queries 0.572-0.928. The margin
+# is narrow; override with RAG_MAX_DISTANCE and re-calibrate if the corpus or
+# embedding model changes.
+RAG_MAX_DISTANCE_DEFAULT = 0.55
+
+
+def rag_max_distance() -> float:
+    try:
+        return float(_os.environ.get("RAG_MAX_DISTANCE", RAG_MAX_DISTANCE_DEFAULT))
+    except ValueError:
+        return RAG_MAX_DISTANCE_DEFAULT
+
+
+def filter_relevant(results: dict, max_distance: float) -> list[dict]:
+    """Keep only hits within max_distance. Hits without a distance are dropped
+    (relevance cannot be assessed, so they must not be presented as matches)."""
+    ids = (results.get("ids") or [[]])[0]
+    docs = (results.get("documents") or [[]])[0]
+    metas = (results.get("metadatas") or [[]])[0]
+    dists = (results.get("distances") or [[]])[0]
+    output = []
+    for i, doc_id in enumerate(ids):
+        dist = dists[i] if i < len(dists) else None
+        if dist is None or dist > max_distance:
+            continue
+        output.append({
+            "id": doc_id,
+            "text": docs[i] if i < len(docs) else "",
+            "metadata": metas[i] if i < len(metas) else {},
+            "distance": dist,
+        })
+    return output
+
+
+def retrieve_similar(client: Any, query: str, top_k: int = 3, max_distance: float | None = None) -> list[dict]:
+    """Top-k incidents within the relevance cutoff; [] when nothing is close enough."""
+    if not HAS_CHROMADB or client is None or not (query or "").strip():
         return []
     collection = get_collection(client)
     if collection is None:
         return []
     results = collection.query(query_texts=[query], n_results=top_k)
-
-    output = []
-    for i in range(len(results["ids"][0])):
-        output.append({
-            "id": results["ids"][0][i],
-            "text": results["documents"][0][i],
-            "metadata": results["metadatas"][0][i],
-            "distance": results["distances"][0][i] if results.get("distances") else None,
-        })
-    return output
+    return filter_relevant(results, rag_max_distance() if max_distance is None else max_distance)

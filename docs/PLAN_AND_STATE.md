@@ -1,8 +1,8 @@
 # Ephemeris remediation — plan and current state
 
-Last updated: 2026-11-24 (Asia/Kolkata), after Step 4b. Branch: `remediation/audit-2026-11`.
+Last updated: 2026-11-24 (Asia/Kolkata), after Step 5. Branch: `remediation/audit-2026-11`.
 Read this first when resuming. Background audit: `arectretrue/` (read-only evidence).
-Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `docs/step4b_synthetic_alerts.md`, `docs/tmp_classification.md`.
+Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `docs/step4b_synthetic_alerts.md`, `docs/step5_assistant_not_found.md`, `docs/tmp_classification.md`.
 
 ---
 
@@ -37,10 +37,11 @@ Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `
 | 3 Pipeline | `30e88f6` | OMM pipeline + ledger + status; `backend/elements.py` (TLE/OMM); OMM provenance hashing; migrations 003, 003b (applied live); one `active` fetch (13,396 rows); CXO row 732568 quarantined; compose wiring. |
 | 4 Alerts | `a0cb19f` | Severity v2, same-assembly suppression, co-deployed downgrade, acknowledge/close API, ingestion-status endpoint, JWT_SECRET guard, frontend alerts panel; migration 004 + re-rate applied live. Default view 41,048 → 50. |
 | 4b Co-orbital + synthetic | *(this commit; see `git log`)* | Cause of IMAGE/KUIPER 3.42 km found (test script inserted synthetic alerts); migration 005 + suppression of 6 synthetic alerts; severity-v3 re-rate. Default view 50 → 48. Compose mounts 004/005. |
+| 5 Assistant not found | *(this commit; see `git log`)* | Grounding contract for all answer paths (NOT_FOUND when nothing is retrieved, citations otherwise); hard-coded narratives removed; RAG cutoff 0.55; alerts tool uses default view. No DB changes. |
 
 Live database state: migrations `003, 003b, 004, 005`; 41,048 alerts on `severity-v3` (default view 48); ingestion status OK
 after the 2026-11-23 `active` fetch (it becomes STALE after 24 h without a new recorded success).
-Tests: 120/120 offline; frontend build passes.
+Tests: 137/137 offline; frontend build passes.
 
 Backups (outside the repo, never delete): `D:\Downloads\backups\`
 - `ephemeris_backup.sql` (pre-remediation, moved in Step 0)
@@ -55,7 +56,7 @@ Backups (outside the repo, never delete): `D:\Downloads\backups\`
 | Step | Scope |
 |---|---|
 | ~~4b~~ | Done (see Step 4b above). |
-| **5** Assistant "not found" | Remove hard-coded narratives from `_ask_mock`; relevance cutoff in `rag.retrieve_similar`; short-circuit to "Not found in Ephemeris records" when every tool result is empty; cite retrieved document ids; fix `"iss" in q` substring matching. Tests for empty corpus, no invented text, citations. |
+| ~~5~~ Done — assistant "not found" | Remove hard-coded narratives from `_ask_mock`; relevance cutoff in `rag.retrieve_similar`; short-circuit to "Not found in Ephemeris records" when every tool result is empty; cite retrieved document ids; fix `"iss" in q` substring matching. Tests for empty corpus, no invented text, citations. |
 | **6** Single source for catalog counts | `backend/catalog_stats.py` with defined tiers (total, in-orbit, active payloads, with current elements, plottable) + `as_of`; used by stats endpoint, both PDFs, assistant, Dashboard, Explore (currently capped at 5,000), Globe via one `useCatalogCounts` hook. Remove the fabricated "INGEST now−5 min" system-log line. |
 | **8** Charts and alerts PDF redesign *(before 7, by decision)* | Load the dataviz skill first. Alerts PDF: ingestion-status banner, Critical/High counts, tables by rule (miss distance, TCA, data age, ack/close), experimental appendix, methods/limitations footer. Replace ratio-based "severity distribution" chart; redesign JourneyPanel / TrajectoryOverlayChart / Dashboard charts. |
 | **7** OEM-first Plan | CCSDS OEM (KVN) parser/validator (`backend/plan/oem.py`), `POST /plan/oem/validate`, immutable trajectory storage with hash, screens persisted in DB (not process memory). Relabel maneuver detector as experimental in Docs/Home copy (Docs still says "inclination or RAAN"). |
@@ -91,4 +92,4 @@ Backups (outside the repo, never delete): `D:\Downloads\backups\`
 
 ## 6. Model plan
 
-Remaining steps (5, 6, 8, 7, 9) run on **Opus**.
+Remaining steps (6, 8, 7, 9) run on **Opus**.

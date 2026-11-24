@@ -43,12 +43,16 @@ TOOL_ENTITY_PARAMS = {
 }
 
 TOOL_ALERTS_NAME = "get_recent_alerts"
-TOOL_ALERTS_DESC = "Retrieve recent anomalous events/alerts. Can filter by alert rule type or status values."
+TOOL_ALERTS_DESC = (
+    "Retrieve recent alerts from the default analyst view (Critical and High severity, excluding "
+    "suppressed same-assembly/synthetic alerts and per-object catalog gaps). Filter by rule to see "
+    "all severities of that rule. Conjunction alerts are TLE-based screening, not operational."
+)
 TOOL_ALERTS_PARAMS = {
     "type": "object",
     "properties": {
         "limit": {"type": "integer", "description": "Maximum number of alerts to return (default 10, max 50)."},
-        "status": {"type": "string", "enum": ["open", "acknowledged", "dismissed"], "description": "Filter by status."},
+        "status": {"type": "string", "enum": ["open", "acknowledged", "closed"], "description": "Filter by status."},
         "rule": {"type": "string", "enum": ["orbit_decay_anomaly", "maneuver_detected", "catalog_gap", "conjunction_risk", "co_orbital_proximity"], "description": "Filter by rule."}
     },
     "required": []
@@ -83,10 +87,94 @@ SYSTEM_PROMPT = (
     "Use the provided tools to retrieve verified, real orbital data and historical incident records. "
     "Always call at least one tool before answering so your response is grounded in real data. "
     "CRITICAL: Do NOT fabricate or invent any satellite names, NORAD IDs, or alert details. "
-    "Base your answer EXCLUSIVELY on the data returned by the tools. If a tool returns no data or an empty list, state clearly that no matching records were found in the system."
+    "Base your answer EXCLUSIVELY on the data returned by the tools. If a tool returns no data or an empty list, state clearly that no matching records were found in the system. "
+    "If the tools return nothing relevant to the question, answer exactly: 'Not found in Ephemeris records.' "
+    "Never add background knowledge, history, or narrative that is not in the tool results. "
+    "Cite the record ids you used (NORAD ids, alert ids, case ids, incident ids)."
 )
 
 from typing import Any
+import re
+
+# ----------------- Grounding: "not found" instead of invented narrative -----------------
+
+NOT_FOUND = "Not found in Ephemeris records."
+NO_LOOKUP = "Not found in Ephemeris records (no Ephemeris record was consulted for this answer)."
+
+
+class ToolTrace:
+    """Records every tool call and its parsed result for one assistant answer."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def record(self, name: str, args: dict, result_json: str) -> None:
+        try:
+            parsed = json.loads(result_json)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, list):
+            n, err = len(parsed), None
+        elif isinstance(parsed, dict) and "error" in parsed:
+            n, err = 0, str(parsed["error"])
+        else:
+            n, err = 0, "unparseable tool result"
+        self.calls.append({"name": name, "args": dict(args or {}), "records": parsed if isinstance(parsed, list) else [],
+                           "count": n, "error": err, "raw": result_json})
+
+    @property
+    def total_records(self) -> int:
+        return sum(c["count"] for c in self.calls)
+
+    def sources(self) -> list[str]:
+        out: list[str] = []
+        for c in self.calls:
+            for r in c["records"]:
+                if not isinstance(r, dict):
+                    continue
+                if c["name"] == SEARCH_TOOL_NAME and r.get("id"):
+                    out.append(f"incident:{r['id']}")
+                elif c["name"] == TOOL_ENTITY_NAME and r.get("norad_id") is not None:
+                    out.append(f"NORAD {r['norad_id']}")
+                elif c["name"] == TOOL_ALERTS_NAME and r.get("id") is not None:
+                    out.append(f"alert #{r['id']}")
+                elif c["name"] == TOOL_CASES_NAME and r.get("id") is not None:
+                    out.append(f"case #{r['id']}")
+        return list(dict.fromkeys(out))
+
+    def evidence_text(self) -> str:
+        return " ".join(c["raw"] for c in self.calls)
+
+
+def _unverified_identifiers(answer: str, trace: ToolTrace) -> list[str]:
+    """5-6 digit identifiers (NORAD/alert ids) in the answer that appear in no tool result."""
+    evidence = trace.evidence_text()
+    # Not part of a longer number or a decimal (12345.6), but a sentence-ending "." is fine.
+    found = dict.fromkeys(re.findall(r"(?<![\w.])\d{5,6}(?!\w|\.\d)", answer or ""))
+    return [n for n in found if n not in evidence]
+
+
+def finalize_answer(answer: str, queries: list[str], incidents: list[dict], trace: ToolTrace) -> dict:
+    """Apply the grounding contract to any provider's final text.
+
+    - no tool consulted, or every tool returned nothing -> NOT_FOUND (the model's text is discarded)
+    - otherwise keep the text, attach the cited record ids, and flag identifiers
+      that do not occur in any tool result.
+    """
+    base = {"queries_run": queries, "incidents_retrieved": incidents}
+    if not trace.calls:
+        return {**base, "answer": NO_LOOKUP, "grounded": False, "sources": []}
+    if trace.total_records == 0:
+        return {**base, "answer": NOT_FOUND, "grounded": False, "sources": []}
+    sources = trace.sources()
+    text = (answer or "").strip() or NOT_FOUND
+    unverified = _unverified_identifiers(text, trace)
+    if unverified:
+        text += ("\n\nNote: these identifiers in the answer were not found in the retrieved records: "
+                 + ", ".join(unverified) + ".")
+    if sources:
+        text += "\n\nSources: " + ", ".join(sources[:20])
+    return {**base, "answer": text, "grounded": True, "sources": sources}
 
 # ----------------- Safe Database Declarative Queries -----------------
 
@@ -116,14 +204,18 @@ async def _execute_entity_details(conn: Any, norad_id: int | None, name: str | N
     return [dict(r) for r in rows]
 
 async def _execute_recent_alerts(conn: Any, limit: int | None, status: str | None, rule: str | None) -> list[dict]:
+    """Default analyst view: unsuppressed; Critical/High unless a rule is requested; no catalog gaps."""
     limit_val = min(limit or 10, 50)
     rows = await conn.fetch(
         """
-        SELECT a.id, a.rule, a.trigger_value, a.threshold_value, a.status, a.created_at, e.name as entity_name, e.norad_id
+        SELECT a.id, a.rule, a.trigger_value, a.threshold_value, a.status, a.created_at,
+               a.severity, a.severity_reason, e.name as entity_name, e.norad_id
         FROM alerts a
         JOIN entities e ON e.id = a.entity_id
         WHERE ($1::text IS NULL OR a.status = $1)
           AND ($2::text IS NULL OR a.rule = $2)
+          AND a.suppressed_reason IS NULL
+          AND ($2::text IS NOT NULL OR (a.rule <> 'catalog_gap' AND a.severity IN ('critical', 'high')))
         ORDER BY a.created_at DESC
         LIMIT $3
         """,
@@ -189,74 +281,106 @@ async def _execute_tool(conn: Any, name: str, tool_input: dict) -> tuple[str, st
 
     return json.dumps({"error": f"unknown tool {name}"}), None
 
-# ----------------- Offline Mock Assistant Resolver -----------------
+# ----------------- Offline Assistant Resolver (no LLM key) -----------------
+#
+# Answers only from executed tool results. It never contains factual statements
+# of its own: every sentence is built from a returned record, or the answer is
+# NOT_FOUND. (The previous version hard-coded narratives about ASAT tests and
+# maneuvers, and asserted "stable low Earth orbit" without any orbital check.)
+
+_ISS_WORDS = {"iss", "zarya"}
+_ALERT_WORDS = {"alert", "alerts", "conjunction", "conjunctions", "decay"}
+_CASE_WORDS = {"case", "cases", "investigation", "investigations"}
+_MANEUVER_WORDS = {"maneuver", "maneuvers", "manoeuvre", "manoeuvres"}
+_INCIDENT_WORDS = {"debris", "asat", "maneuver", "maneuvers", "manoeuvre", "manoeuvres", "shadowing",
+                   "incident", "incidents", "rendezvous", "inspection", "docking", "towing", "collision"}
+
+OFFLINE_HELP = (
+    "Offline mode (no language model configured). I can look up: an object by NORAD id "
+    "(e.g. 'NORAD 25544') or the ISS, the current Critical/High alerts, open cases, and the "
+    "historical incident corpus (e.g. 'ASAT debris'). Answers come only from Ephemeris records."
+)
+
+
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", (text or "").lower()))
+
+
+def _first_sentence(text: str, limit: int = 220) -> str:
+    t = (text or "").strip()
+    cut = re.split(r"(?<=[.!?])\s", t, maxsplit=1)[0]
+    return cut if len(cut) <= limit else cut[:limit].rstrip() + "..."
+
 
 async def _ask_mock(conn: Any, question: str) -> dict:
-    q = question.lower()
-    executed_queries = []
-    retrieved_incidents = []
-    answer = ""
+    words = _words(question)
+    trace = ToolTrace()
+    queries: list[str] = []
+    incidents: list[dict] = []
 
-    if "iss" in q:
-        # Resolve using real get_entity_details tool
-        res_json, desc = await _execute_tool(conn, TOOL_ENTITY_NAME, {"norad_id": 25544})
+    async def run(name: str, args: dict) -> list:
+        res_json, desc = await _execute_tool(conn, name, args)
         if desc:
-            executed_queries.append(desc)
-        try:
-            records = json.loads(res_json)
-            if records:
-                r = records[0]
-                answer = f"The International Space Station (NORAD ID: 25544, Name: {r.get('name')}) is currently active. Launched on {r.get('launch_date')} and registered under {r.get('country')}. Telemetry ground paths show stable low Earth orbit propagation."
-            else:
-                answer = "ISS (NORAD ID: 25544) details were not found in the local telemetry database."
-        except Exception as e:
-            answer = f"Error querying ISS details: {e}"
+            queries.append(desc)
+        trace.record(name, args, res_json)
+        return trace.calls[-1]["records"]
 
-    elif "alert" in q:
-        # Resolve using real get_recent_alerts tool
-        res_json, desc = await _execute_tool(conn, TOOL_ALERTS_NAME, {"limit": 5})
-        if desc:
-            executed_queries.append(desc)
-        try:
-            records = json.loads(res_json)
-            if records:
-                alert_list = [f"#{r.get('id')} ({r.get('rule')}) for {r.get('entity_name') or 'Object'}" for r in records[:3]]
-                answer = f"There are {len(records)} active tracker alerts. Recent events: " + ", ".join(alert_list) + "."
-            else:
-                answer = "No telemetry alerts found in the database currently."
-        except Exception:
-            answer = "Active alerts retrieved but failed to extract metadata."
+    norad_match = re.search(r"\bnorad\s*(?:id\s*)?#?\s*(\d{1,6})\b", (question or "").lower())
 
-    elif "debris" in q:
-        # Resolve using search_incidents RAG tool
-        res_json, desc = await _execute_tool(conn, SEARCH_TOOL_NAME, {"query": "ASAT debris"})
-        if desc:
-            executed_queries.append(desc)
-        try:
-            retrieved_incidents = json.loads(res_json)
-            answer = "Retrieval matched historical ASAT events. Russia's 2021 Nudol test (defunct Kosmos 1408 destruction) generated trackable LEO debris, and China's 2007 Fengyun-1C test created similar debris clouds."
-        except Exception:
-            answer = "Debris query completed successfully."
+    if norad_match or words & _ISS_WORDS or "space station" in (question or "").lower():
+        norad = int(norad_match.group(1)) if norad_match else 25544
+        rows = await run(TOOL_ENTITY_NAME, {"norad_id": norad})
+        if not rows:
+            return finalize_answer("", queries, incidents, trace)
+        r = rows[0]
+        parts = [f"{r.get('name')} (NORAD {r.get('norad_id')})", f"object type: {r.get('object_type')}"]
+        if r.get("launch_date"):
+            parts.append(f"launch date: {r.get('launch_date')}")
+        if r.get("country"):
+            parts.append(f"country: {r.get('country')}")
+        answer = "Catalogue record: " + "; ".join(parts) + "."
+        return finalize_answer(answer, queries, incidents, trace)
 
-    elif "maneuver" in q:
-        # Resolve using search_incidents RAG tool
-        res_json, desc = await _execute_tool(conn, SEARCH_TOOL_NAME, {"query": "maneuver"})
-        if desc:
-            executed_queries.append(desc)
-        try:
-            retrieved_incidents = json.loads(res_json)
-            answer = "Retrieved historical files about maneuvering. Matches China's SJ-21 docking/towing demo (Geosynchronous orbit, 2022) and Russian inspect-shadow maneuvers (Kosmos-2542/2543)."
-        except Exception:
-            answer = "Maneuver query completed successfully."
+    if words & _MANEUVER_WORDS and words & {"detected", "detect", "detection", "alert", "alerts", "flagged"}:
+        rows = await run(TOOL_ALERTS_NAME, {"limit": 10, "rule": "maneuver_detected"})
+        if not rows:
+            return finalize_answer("", queries, incidents, trace)
+        listed = [f"alert #{r.get('id')} on {r.get('entity_name')} (NORAD {r.get('norad_id')}), "
+                  f"{r.get('trigger_value'):.3f} deg/day" if r.get("trigger_value") is not None else
+                  f"alert #{r.get('id')} on {r.get('entity_name')} (NORAD {r.get('norad_id')})" for r in rows[:5]]
+        answer = (f"{len(rows)} recent maneuver_detected alert(s) from the EXPERIMENTAL inclination-change "
+                  "heuristic (not a validated maneuver detector; not confirmed maneuvers): " + "; ".join(listed) + ".")
+        return finalize_answer(answer, queries, incidents, trace)
 
-    else:
-        answer = "Welcome to Ephemeris offline assistance node. You can query for 'ISS status', 'Any active alerts?', 'Debris fields in orbit', or 'Recent maneuvers'."
+    if words & _ALERT_WORDS:
+        rows = await run(TOOL_ALERTS_NAME, {"limit": 10})
+        if not rows:
+            return finalize_answer("", queries, incidents, trace)
+        listed = [f"alert #{r.get('id')} ({r.get('severity')}, {r.get('rule')}) on "
+                  f"{r.get('entity_name')} (NORAD {r.get('norad_id')})" for r in rows[:5]]
+        answer = (f"{len(rows)} alert(s) in the default view (Critical/High, unsuppressed), newest first: "
+                  + "; ".join(listed) + ".")
+        return finalize_answer(answer, queries, incidents, trace)
 
-    return {
-        "answer": answer,
-        "queries_run": executed_queries,
-        "incidents_retrieved": retrieved_incidents
-    }
+    if words & _CASE_WORDS:
+        rows = await run(TOOL_CASES_NAME, {"limit": 5})
+        if not rows:
+            return finalize_answer("", queries, incidents, trace)
+        listed = [f"case #{r.get('id')} '{r.get('title')}' ({r.get('status')})" for r in rows]
+        answer = f"{len(rows)} active case(s): " + "; ".join(listed) + "."
+        return finalize_answer(answer, queries, incidents, trace)
+
+    if words & _INCIDENT_WORDS:
+        hits = await run(SEARCH_TOOL_NAME, {"query": question})
+        incidents.extend(h for h in hits if isinstance(h, dict))
+        if not hits:
+            return finalize_answer("", queries, incidents, trace)
+        listed = [f"[{h.get('id')}] {_first_sentence(h.get('text', ''))}" for h in hits]
+        answer = "Matching records in the Ephemeris incident corpus: " + " ".join(listed)
+        return finalize_answer(answer, queries, incidents, trace)
+
+    return {"answer": OFFLINE_HELP, "queries_run": [], "incidents_retrieved": [],
+            "grounded": False, "sources": []}
 
 
 # ----------------- Assistant Execution Loop -----------------
@@ -337,6 +461,7 @@ async def _ask_gemini(conn: Any, question: str, api_key: str) -> dict:
 
     executed_queries: list[str] = []
     retrieved_incidents: list[dict] = []
+    trace = ToolTrace()
 
     print(f"[assistant/gemini] Starting query: {question!r}")
 
@@ -363,11 +488,7 @@ async def _ask_gemini(conn: Any, question: str, api_key: str) -> dict:
                     if part.text
                 )
             print(f"[assistant/gemini] Final answer after {iteration+1} round(s). Queries: {executed_queries}")
-            return {
-                "answer": answer,
-                "queries_run": executed_queries,
-                "incidents_retrieved": retrieved_incidents,
-            }
+            return finalize_answer(answer, executed_queries, retrieved_incidents, trace)
 
         # Append the model's response (with function_call parts) to history
         contents.append(response.candidates[0].content)
@@ -379,6 +500,7 @@ async def _ask_gemini(conn: Any, question: str, api_key: str) -> dict:
             args = dict(fc.args) if fc.args else {}
 
             result_content, query_desc = await _execute_tool(conn, fn_name, args)
+            trace.record(fn_name, args, result_content)
             print(f"[assistant/gemini] Tool called: {fn_name}({args}) -> {len(result_content)} bytes")
 
             if query_desc:
@@ -404,11 +526,8 @@ async def _ask_gemini(conn: Any, question: str, api_key: str) -> dict:
         # Append function responses as a user turn and continue the loop
         contents.append(types.Content(role="user", parts=function_response_parts))
 
-    return {
-        "answer": "I was unable to converge on an answer after exhausting all tool call rounds.",
-        "queries_run": executed_queries,
-        "incidents_retrieved": retrieved_incidents,
-    }
+    return finalize_answer("I was unable to converge on an answer after exhausting all tool call rounds.",
+                           executed_queries, retrieved_incidents, trace)
 
 
 async def _ask_groq(conn: Any, question: str, api_key: str) -> dict:
@@ -441,6 +560,7 @@ async def _ask_groq(conn: Any, question: str, api_key: str) -> dict:
     ]
     executed_queries: list[str] = []
     retrieved_incidents: list[dict] = []
+    trace = ToolTrace()
 
     print(f"[assistant/groq] Starting query: {question!r}")
 
@@ -458,11 +578,7 @@ async def _ask_groq(conn: Any, question: str, api_key: str) -> dict:
             # LLM decided it has enough context -- return final answer
             answer = choice.content or ""
             print(f"[assistant/groq] Final answer after {iteration+1} round(s). Queries: {executed_queries}")
-            return {
-                "answer": answer,
-                "queries_run": executed_queries,
-                "incidents_retrieved": retrieved_incidents,
-            }
+            return finalize_answer(answer, executed_queries, retrieved_incidents, trace)
 
         # Append assistant turn with tool calls
         messages.append({
@@ -487,6 +603,7 @@ async def _ask_groq(conn: Any, question: str, api_key: str) -> dict:
                 args = {}
 
             result_content, query_desc = await _execute_tool(conn, fn_name, args)
+            trace.record(fn_name, args, result_content)
             print(f"[assistant/groq] Tool called: {fn_name}({args}) -> {len(result_content)} bytes")
 
             if query_desc:
@@ -504,11 +621,8 @@ async def _ask_groq(conn: Any, question: str, api_key: str) -> dict:
                 "content": result_content,
             })
 
-    return {
-        "answer": "I was unable to converge on an answer after exhausting all tool call rounds.",
-        "queries_run": executed_queries,
-        "incidents_retrieved": retrieved_incidents,
-    }
+    return finalize_answer("I was unable to converge on an answer after exhausting all tool call rounds.",
+                           executed_queries, retrieved_incidents, trace)
 
 
 async def _ask_anthropic(conn: Any, question: str, api_key: str) -> dict:
@@ -525,6 +639,7 @@ async def _ask_anthropic(conn: Any, question: str, api_key: str) -> dict:
     messages = [{"role": "user", "content": question}]
     executed_queries = []
     retrieved_incidents = []
+    trace = ToolTrace()
 
     print(f"[assistant/anthropic] Starting query: {question!r}")
 
@@ -538,12 +653,13 @@ async def _ask_anthropic(conn: Any, question: str, api_key: str) -> dict:
         if not tool_uses:
             text = "".join(b.text for b in response.content if b.type == "text")
             print(f"[assistant/anthropic] Final answer after {iteration+1} round(s). Queries: {executed_queries}")
-            return {"answer": text, "queries_run": executed_queries, "incidents_retrieved": retrieved_incidents}
+            return finalize_answer(text, executed_queries, retrieved_incidents, trace)
 
         messages.append({"role": "assistant", "content": response.content})
         tool_results = []
         for tool_use in tool_uses:
             result_content, query_desc = await _execute_tool(conn, tool_use.name, tool_use.input)
+            trace.record(tool_use.name, tool_use.input, result_content)
             print(f"[assistant/anthropic] Tool called: {tool_use.name}({tool_use.input}) -> {len(result_content)} bytes")
             if query_desc:
                 executed_queries.append(query_desc)
@@ -555,4 +671,4 @@ async def _ask_anthropic(conn: Any, question: str, api_key: str) -> dict:
             tool_results.append({"type": "tool_result", "tool_use_id": tool_use.id, "content": result_content})
         messages.append({"role": "user", "content": tool_results})
 
-    return {"answer": "Assistant did not converge on an answer.", "queries_run": executed_queries, "incidents_retrieved": retrieved_incidents}
+    return finalize_answer("Assistant did not converge on an answer.", executed_queries, retrieved_incidents, trace)

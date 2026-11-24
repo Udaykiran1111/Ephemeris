@@ -319,6 +319,10 @@ export type AssistantResponse = {
   answer: string;
   queries_run: string[];
   incidents_retrieved: any[];
+  /** false when the answer is "Not found in Ephemeris records" or nothing was consulted */
+  grounded?: boolean;
+  /** record ids the answer is based on, e.g. "NORAD 25544", "alert #12", "incident:nudol-2021" */
+  sources?: string[];
 };
 
 export async function askAssistant(question: string): Promise<AssistantResponse> {

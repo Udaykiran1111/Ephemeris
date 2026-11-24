@@ -66,7 +66,12 @@ export default function AssistantPanel() {
       const response = await askAssistant(queryText);
       
       let prov: Message["provenance"] = "DATABASE";
-      if (response.answer.includes("Insufficient evidence") || response.answer.includes("cannot be established")) {
+      if (
+        response.grounded === false ||
+        response.answer.startsWith("Not found in Ephemeris records") ||
+        response.answer.includes("Insufficient evidence") ||
+        response.answer.includes("cannot be established")
+      ) {
         prov = "INSUFFICIENT EVIDENCE";
       } else if (response.incidents_retrieved && response.incidents_retrieved.length > 0) {
         prov = "RAG GROUNDED";

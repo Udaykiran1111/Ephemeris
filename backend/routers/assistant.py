@@ -16,6 +16,9 @@ class AskResponse(BaseModel):
     answer: str
     queries_run: list[str]
     incidents_retrieved: list[dict]
+    # Step 5: False when the answer is 'Not found' / no record was consulted
+    grounded: bool = False
+    sources: list[str] = []
 
 
 @router.post("/ask", response_model=AskResponse)
