@@ -206,3 +206,9 @@ html, body, #root { min-height: 100%; margin: 0; background: var(--bg-void) !imp
 .panel-scroll::-webkit-scrollbar { width: 6px; }
 .panel-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.22); border-radius: 3px; }
 .panel-scroll::-webkit-scrollbar-track { background: transparent; }
+
+/* Step 8c: time scrubber range input */
+.scrubber { -webkit-appearance: none; appearance: none; height: 4px; border-radius: 9999px; background: rgba(255,255,255,0.18); outline: none; }
+.scrubber::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 9999px; background: #3987e5; border: 2px solid #0c1018; cursor: pointer; }
+.scrubber::-moz-range-thumb { width: 14px; height: 14px; border-radius: 9999px; background: #3987e5; border: 2px solid #0c1018; cursor: pointer; }
+.scrubber:focus-visible { box-shadow: 0 0 0 2px rgba(57,135,229,0.6); }

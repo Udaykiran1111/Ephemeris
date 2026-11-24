@@ -280,3 +280,30 @@ async def export_plan_pdf(body: PlanPdfRequest) -> StreamingResponse:
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+# ─── Provided trajectory V1: single screen at the reference epoch (Step 8c) ────
+from pydantic import BaseModel, Field as _Field  # noqa: E402
+
+from backend.plan.models import ProvidedTrajectory  # noqa: E402
+from backend.plan.provided_screen import fetch_screening_catalog, screen_provided_trajectory  # noqa: E402
+from pipeline.status import get_ingestion_status  # noqa: E402
+
+
+class ProvidedScreenRequest(BaseModel):
+    name: str = _Field(default="provided-trajectory", max_length=120)
+    trajectory: ProvidedTrajectory
+
+
+@router.post("/provided-trajectory/screen")
+async def screen_provided(body: ProvidedScreenRequest) -> dict:
+    """Screen one Provided Trajectory V1 (TEME JSON) at its reference epoch.
+
+    Read-only: freshness check first, then a sampled screen at the supplied states.
+    Invalid trajectories are rejected with 422 by the ProvidedTrajectory contract.
+    """
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        ingestion = await get_ingestion_status(conn)
+        catalog = await fetch_screening_catalog(conn)   # also needed for the freshness figures
+    return await screen_provided_trajectory(body.trajectory, catalog, ingestion, name=body.name)

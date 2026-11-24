@@ -4,12 +4,12 @@ import Globe from "../components/Globe";
 import AlertsPanel from "../components/AlertsPanel";
 import CasesPanel from "../components/CasesPanel";
 import AiFullLayout from "../components/AiFullLayout";
-import LaunchPlanPanel from "../components/LaunchPlanPanel";
+import PlanTab from "../components/plan/PlanTab";
 import StatusFooter from "../components/StatusFooter";
 import ObjectsPanel from "../components/shell/ObjectsPanel";
 import IconRail, { RailView } from "../components/shell/IconRail";
 import SidePanel from "../components/shell/SidePanel";
-import TimeScrubberPlaceholder from "../components/shell/TimeScrubberPlaceholder";
+import TimeScrubber from "../components/shell/TimeScrubber";
 import { PANEL } from "../components/shell/glass";
 import {
   fetchBulkPositions,
@@ -61,6 +61,16 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
   const [activeTab, setActiveTab] = useState<"global" | "alerts" | "cases" | "data_ai" | "plan">("global");
   const [railView, setRailView] = useState<RailView>("object");
   const [railOpen, setRailOpen] = useState(false);
+
+  // Time scrubber (Step 8c): absolute UTC ms, or null for live.
+  const [scrubAt, setScrubAt] = useState<number | null>(null);
+  const [scrubPositions, setScrubPositions] = useState<LivePosition[] | null>(null);
+  const [scrubLoading, setScrubLoading] = useState(false);
+  const [scrubPropagatedAt, setScrubPropagatedAt] = useState<string | null>(null);
+  const [scrubError, setScrubError] = useState<string | null>(null);
+  const lastScrubFetchRef = useRef(0);
+  const scrubTimerRef = useRef<number | null>(null);
+  const scrubAbortRef = useRef<AbortController | null>(null);
   const [trajectoryPoints, setTrajectoryPoints] = useState<{ t_sec: number; pos_eci: [number, number, number]; alt_km: number }[] | null>(null);
 
   // Selected space entity
@@ -286,15 +296,58 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
     return Array.from(records.values()).slice(0, 100).map((entity) => ({ entity, position: positionById.get(entity.id) || null }));
   }, [catalogue, searchPositions, searchQuery]);
 
-  // Visual tier data never depends on search state. A selected object outside
-  // the tier is added as an overlay rather than changing the active filter.
-  const renderedPositions = useMemo(() => {
-    const selectedPosition = selectedObject?.position;
-    if (!selectedPosition || allPositions.some((position) => position.entity_id === selectedPosition.entity_id)) {
-      return allPositions;
+  // Time scrubber requests: trailing throttle, at most one request per second
+  // (the server snaps to 60-s buckets and caches per bucket). A newer request
+  // aborts an in-flight one so the globe never shows an older time last.
+  useEffect(() => {
+    if (scrubAt === null) {
+      if (scrubTimerRef.current) window.clearTimeout(scrubTimerRef.current);
+      scrubAbortRef.current?.abort();
+      setScrubPositions(null);
+      setScrubLoading(false);
+      setScrubError(null);
+      setScrubPropagatedAt(null);
+      return;
     }
-    return [...allPositions, selectedPosition];
-  }, [allPositions, selectedObject]);
+    const run = () => {
+      lastScrubFetchRef.current = Date.now();
+      scrubAbortRef.current?.abort();
+      const controller = new AbortController();
+      scrubAbortRef.current = controller;
+      setScrubLoading(true);
+      const at = new Date(scrubAt).toISOString();
+      fetchBulkPositions(undefined, 20000, undefined, catalogTier, controller.signal, at)
+        .then((p) => {
+          setScrubPositions(p);
+          setScrubPropagatedAt(p[0]?.computed_at ?? at);
+          setScrubError(null);
+        })
+        .catch((err) => {
+          if (err.name !== "AbortError") setScrubError("Could not propagate to that time.");
+        })
+        .finally(() => {
+          if (scrubAbortRef.current === controller) setScrubLoading(false);
+        });
+    };
+    const wait = Math.max(0, 1000 - (Date.now() - lastScrubFetchRef.current));
+    if (scrubTimerRef.current) window.clearTimeout(scrubTimerRef.current);
+    scrubTimerRef.current = window.setTimeout(run, wait);
+    return () => {
+      if (scrubTimerRef.current) window.clearTimeout(scrubTimerRef.current);
+    };
+  }, [scrubAt, catalogTier]);
+
+  // Visual tier data never depends on search state. A selected object outside
+  // the tier is added as an overlay rather than changing the active filter
+  // (live only: a live position must not be mixed into a scrubbed scene).
+  const renderedPositions = useMemo(() => {
+    const base = scrubAt !== null && scrubPositions ? scrubPositions : allPositions;
+    const selectedPosition = selectedObject?.position;
+    if (scrubAt !== null || !selectedPosition || base.some((position) => position.entity_id === selectedPosition.entity_id)) {
+      return base;
+    }
+    return [...base, selectedPosition];
+  }, [allPositions, scrubPositions, scrubAt, selectedObject]);
 
   const nameById = useMemo(() => {
     const m = new Map<number, string>();
@@ -303,12 +356,6 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
     return m;
   }, [catalogue, allPositions]);
   const nameFor = (id: number) => nameById.get(id) ?? null;
-
-  const latestComputedAt = useMemo(() => {
-    let best: string | null = null;
-    for (const p of allPositions) if (p.computed_at && (!best || p.computed_at > best)) best = p.computed_at;
-    return best;
-  }, [allPositions]);
 
   const handleLogout = () => {
     localStorage.removeItem("ephemeris_token");
@@ -338,6 +385,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
           orbitEllipse={selectedOrbitDetails?.orbit_ellipse}
           trajectoryPoints={trajectoryPoints || undefined}
           positions={renderedPositions}
+          displayTimeMs={scrubAt !== null && scrubPropagatedAt ? Date.parse(scrubPropagatedAt) : null}
         />
 
         {/* Top-left: own mark and data-scope label */}
@@ -413,7 +461,13 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
               onSelect={(entity, position) => selectCatalogObject(entity, position)}
               isGuest={isGuest}
             />
-            <TimeScrubberPlaceholder computedAt={latestComputedAt} />
+            <TimeScrubber
+              scrubAt={scrubAt}
+              onChange={setScrubAt}
+              loading={scrubLoading}
+              propagatedAt={scrubPropagatedAt}
+              error={scrubError}
+            />
           </>
         )}
 
@@ -476,7 +530,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
           style={{ display: activeTab === "plan" ? "flex" : "none" }}
         >
           <div className="flex-1 min-w-0 min-h-0">
-            <LaunchPlanPanel />
+            <PlanTab />
           </div>
         </section>
 

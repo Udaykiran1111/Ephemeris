@@ -195,13 +195,15 @@ export async function fetchBulkPositions(
   limit = 2000,
   q?: string,
   filter: CatalogFilterTier = "active",
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  at?: string,            // ISO UTC; time scrubber (server caps to ±48 h, 60-s buckets)
 ): Promise<LivePosition[]> {
   const params = new URLSearchParams();
   if (objectType) params.set("object_type", objectType);
   params.set("limit", String(limit));
   params.set("filter", filter);
   if (q) params.set("q", q);
+  if (at) params.set("at", at);
   const res = await fetch(`${API_BASE}/entities/positions/bulk?${params.toString()}`, { signal });
   if (!res.ok) throw new Error("Failed to fetch bulk positions");
   return res.json();
@@ -909,3 +911,73 @@ export type TrajectoryPoint = PlanTrajectoryPoint;
 export type ConjunctionMatch = PlanConjunctionMatch;
 export type LaunchSite = PlanLaunchSite;
 
+
+
+// ─── Provided Trajectory V1 screening (Step 8c) ────────────────────────────────
+export type ProvidedTrajectoryV1 = ProvidedTrajectory;
+export type ProvidedEncounter = {
+  norad_id: number;
+  entity_name: string | null;
+  t_sec: number;
+  miss_distance_km: number;
+  relative_velocity_km_s: number;
+  tle_age_days: number | null;
+  screening_radius_km: number | null;
+};
+export type ProvidedScreenResult = {
+  outcome: "CLEAR" | "CLOSE_APPROACH" | "CANNOT_SCREEN";
+  statement: string;
+  reasons: string[];
+  label: string;
+  launch_time_utc: string;
+  launch_time_locked: boolean;
+  launch_time_lock_reason: string;
+  reference_frame: string;
+  sampling: { points: number; duration_s: number; max_gap_s: number; interpolation: string };
+  freshness: {
+    ingestion_state: string | null;
+    ingestion_label: string | null;
+    ingestion_reasons: string[];
+    last_success_at: string | null;
+    catalogue_objects: number;
+    decayed_before_epoch_excluded: number;
+    objects_in_altitude_band: number;
+    current_le_3d: number;
+    aging_3_to_14d: number;
+    stale_over_14d: number;
+    epoch_after_screen_time: number;
+    unreadable_epoch: number;
+    max_age_days: number | null;
+  };
+  screening_radius_km_min: number;
+  max_trajectory_altitude_km: number;
+  objects_screened?: number;
+  encounters: ProvidedEncounter[];
+  encounters_total: number;
+  warnings: string[];
+};
+
+/** Server-side validation errors come back as FastAPI 422 detail entries. */
+export class ProvidedTrajectoryRejected extends Error {
+  constructor(public issues: string[]) {
+    super(issues.join("; "));
+  }
+}
+
+export async function screenProvidedTrajectory(trajectory: ProvidedTrajectoryV1, name = "provided-trajectory", signal?: AbortSignal): Promise<ProvidedScreenResult> {
+  const res = await fetch(`${API_BASE}/plan/provided-trajectory/screen`, {
+    method: "POST",
+    headers: authHeaders({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ name, trajectory }),
+    signal,
+  });
+  if (res.status === 422) {
+    const body = await res.json().catch(() => ({}));
+    const detail = Array.isArray(body.detail) ? body.detail : [{ msg: String(body.detail ?? "Rejected") }];
+    throw new ProvidedTrajectoryRejected(
+      detail.map((d: any) => `${(d.loc || []).filter((x: any) => x !== "body").join(".")}: ${String(d.msg || "").replace(/^Value error, /, "")}`),
+    );
+  }
+  if (!res.ok) throw new Error(await errorText(res, "Screening failed"));
+  return res.json();
+}

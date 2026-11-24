@@ -11,6 +11,7 @@ from backend.propagation import propagate_position, propagate_record, propagate_
 from backend.elements import international_designator, rev_at_epoch as elements_rev_at_epoch
 from backend.audit import log_action
 from backend.rag import get_client, incident_for_entity
+from backend.time_scrub import ScrubCache, ScrubTimeError, resolve_scrub_time
 
 router = APIRouter(prefix="/entities", tags=["entities"])
 
@@ -238,6 +239,8 @@ async def entity_stats_system_logs(actor: str = Query("anonymous")):
 
 _POSITIONS_CACHE: dict[tuple, dict] = {}
 _POSITIONS_CACHE_TTL_SEC: float = 120.0
+# Time-scrubber results (Step 8c): keyed by query + 60-s time bucket, bounded LRU.
+_SCRUB_CACHE = ScrubCache()
 
 
 @router.get("/positions/bulk", response_model=list[LivePositionOut])
@@ -246,11 +249,18 @@ async def get_bulk_positions(
     filter: str = Query("active", pattern="^(active|in_orbit|all)$"),
     limit: int = Query(2000, le=20000, description="Cap on how many objects to propagate at once"),
     q: str | None = Query(None, description="Optional search query"),
+    at: datetime | None = Query(
+        None,
+        description="Propagate to this UTC time instead of now (time scrubber). Must be within ±48 h of now; "
+                    "snapped to a 60-s bucket. Positions are propagated from each object's latest element set; "
+                    "accuracy falls with distance from that epoch.",
+    ),
     actor: str = Query("anonymous"),
 ):
     """
-    Computes live positions for up to `limit` active objects.
-    Serves from a 2-minute in-memory cache when available.
+    Computes positions for up to `limit` objects: live (now) by default, or at a
+    scrubbed time (`at`, ±48 h, 60-s buckets). Live results are cached 2 minutes;
+    scrubbed results are cached per time bucket.
     """
     import time
 
@@ -258,9 +268,20 @@ async def get_bulk_positions(
     pool = get_pool()
     q_clean = q.strip() if q else None
 
+    try:
+        scrub_at = resolve_scrub_time(at, datetime.now(timezone.utc))
+    except ScrubTimeError as exc:
+        raise HTTPException(422, str(exc))
+
     cache_key = (filter, object_type, limit, q_clean)
     now_ts = time.time()
-    if cache_key in _POSITIONS_CACHE:
+    if scrub_at is not None:
+        scrub_key = (*cache_key, scrub_at.isoformat())
+        hit = _SCRUB_CACHE.get(scrub_key, now_ts)
+        if hit is not None:
+            return Response(content=hit[0], media_type="application/json",
+                            headers={"X-Propagated-At": scrub_at.isoformat(), "X-Scrub-Cache": "hit"})
+    if scrub_at is None and cache_key in _POSITIONS_CACHE:
         entry = _POSITIONS_CACHE[cache_key]
         age = now_ts - entry["timestamp"]
         if age < _POSITIONS_CACHE_TTL_SEC:
@@ -342,7 +363,7 @@ async def get_bulk_positions(
     t1 = time.perf_counter()
     print(f"[BULK_POSITIONS TIMING] DB fetch: {(t1-t0)*1000:.0f}ms  rows={len(rows)}")
 
-    now = datetime.now(timezone.utc)
+    now = scrub_at or datetime.now(timezone.utc)
 
     tle_records = [dict(r) for r in rows]
     if q_clean:
@@ -382,6 +403,12 @@ async def get_bulk_positions(
         raise TypeError(f"Type {type(o)} not serializable")
 
     json_bytes = json.dumps(results, default=_dt_serializer).encode("utf-8")
+    if scrub_at is not None:
+        _SCRUB_CACHE.put(scrub_key, json_bytes, len(results), now_ts)
+        await log_action(actor, "view", "bulk_positions", None,
+                         {"filter": object_type, "count": len(results), "q": q, "cached": False, "at": scrub_at.isoformat()})
+        return Response(content=json_bytes, media_type="application/json",
+                        headers={"X-Propagated-At": scrub_at.isoformat(), "X-Scrub-Cache": "miss"})
     _POSITIONS_CACHE[cache_key] = {
         "timestamp": now_ts,
         "json_bytes": json_bytes,

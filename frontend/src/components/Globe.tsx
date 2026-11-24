@@ -126,9 +126,13 @@ interface GlobeProps {
   orbitEllipse?: { x: number; y: number; z: number }[];
   positions?: LivePosition[];
   trajectoryPoints?: { t_sec: number; pos_eci: [number, number, number]; alt_km: number }[];
+  /** Time the scene represents (ms UTC); null = now. Drives Earth rotation and the Sun (time scrubber). */
+  displayTimeMs?: number | null;
 }
 
-export default function Globe({ selectedEntity, selectedEntityId, onSelectEntity, onStatsLoaded, orbitEllipse, positions, trajectoryPoints }: GlobeProps) {
+export default function Globe({ selectedEntity, selectedEntityId, onSelectEntity, onStatsLoaded, orbitEllipse, positions, trajectoryPoints, displayTimeMs = null }: GlobeProps) {
+  const displayTimeRef = useRef<number | null>(displayTimeMs);
+  displayTimeRef.current = displayTimeMs;
   const containerRef = useRef<HTMLDivElement>(null);
 
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -252,8 +256,8 @@ export default function Globe({ selectedEntity, selectedEntityId, onSelectEntity
 
     // Earth (day/night shader)
     const sun = new THREE.Vector3();
-    const updateSun = () => {
-      const [sx, sy, sz] = sunDirectionEci(new Date());
+    const updateSun = (whenMs: number = Date.now()) => {
+      const [sx, sy, sz] = sunDirectionEci(new Date(whenMs));
       sun.copy(eciToScene(sx, sy, sz)).normalize();
     };
     updateSun();
@@ -409,6 +413,7 @@ export default function Globe({ selectedEntity, selectedEntityId, onSelectEntity
 
     let rafId = 0;
     let lastSunUpdate = 0;
+    let lastSunTime = -1;
     const ringPos = new THREE.Vector3();
     const ringMatrix = new THREE.Matrix4();
     function animate() {
@@ -426,11 +431,13 @@ export default function Globe({ selectedEntity, selectedEntityId, onSelectEntity
         updateCamera();
       }
       const now = Date.now();
-      if (now - lastSunUpdate > 10_000) {
-        updateSun();
+      const sceneTime = displayTimeRef.current ?? now;
+      if (sceneTime !== lastSunTime && (displayTimeRef.current !== null || now - lastSunUpdate > 10_000)) {
+        updateSun(sceneTime);
         lastSunUpdate = now;
+        lastSunTime = sceneTime;
       }
-      earthMesh.rotation.y = gmstRadians(new Date(now));
+      earthMesh.rotation.y = gmstRadians(new Date(sceneTime));
 
       const selId = selectedEntityIdRef.current;
       const idx = selId != null && instancedMesh ? instancedPositionsRef.current.findIndex((p) => p.entity_id === selId) : -1;
