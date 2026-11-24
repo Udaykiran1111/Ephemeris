@@ -20,3 +20,8 @@ ephemeris_backup*.sql
 project-tree.txt
 structure.txt
 frontend/
+# Database dumps and backups (Step 8b-2)
+backups/
+**/backups/
+*.dump
+design_ref/

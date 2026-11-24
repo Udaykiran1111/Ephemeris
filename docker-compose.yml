@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   db:
     image: postgis/postgis:16-3.4
@@ -10,7 +8,8 @@ services:
       POSTGRES_PASSWORD: ephemeris
       POSTGRES_DB: ephemeris
     ports:
-      - "5435:5432"
+      # Loopback only: the database is not reachable from other machines.
+      - "127.0.0.1:5435:5432"
     volumes:
       - ephemeris_pgdata:/var/lib/postgresql/data
       # Init scripts run in name order ONLY when the data volume is empty (fresh
@@ -22,6 +21,7 @@ services:
       - ./db/migrations/003b_element_set_quarantine.sql:/docker-entrypoint-initdb.d/03b_element_set_quarantine.sql:ro
       - ./db/migrations/004_alert_severity_and_lifecycle.sql:/docker-entrypoint-initdb.d/04_alert_severity_and_lifecycle.sql:ro
       - ./db/migrations/005_suppress_reason_synthetic.sql:/docker-entrypoint-initdb.d/05_suppress_reason_synthetic.sql:ro
+      - ./db/migrations/006_suppress_reason_invalid_elements.sql:/docker-entrypoint-initdb.d/06_suppress_reason_invalid_elements.sql:ro
 
 volumes:
   ephemeris_pgdata:
