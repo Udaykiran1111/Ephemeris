@@ -277,6 +277,8 @@ async def evaluate_launch_conjunctions(
 
     closest_by_norad: dict[int, ConjunctionMatch] = {}
     propagated_state_count = 0
+    culled_norads = {record["norad_id"] for record in culled_catalog}
+    unpropagated: set[int] = set()
 
     for point in sampled_points:
         dt_epoch = datetime.fromisoformat(point.timestamp)
@@ -285,6 +287,7 @@ async def evaluate_launch_conjunctions(
 
         propagated = propagate_positions_vectorized(culled_catalog, at_time=dt_epoch)
         propagated_state_count += len(propagated)
+        unpropagated |= culled_norads - {rec["norad_id"] for rec in propagated}
 
         for sat_rec in propagated:
             norad_id = sat_rec["norad_id"]
@@ -396,4 +399,8 @@ async def evaluate_launch_conjunctions(
         data_quality_warnings=warnings,
         catalog_objects_available=len(catalog),
         sampled_trajectory_points=len(sampled_points),
+        stale_norads=sorted(stale_norads),
+        future_epoch_norads=sorted(future_epoch_norads),
+        unreadable_epoch_norads=sorted(unreadable_epoch_norads),
+        unpropagated_norads=sorted(unpropagated),
     )

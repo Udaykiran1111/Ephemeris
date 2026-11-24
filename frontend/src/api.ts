@@ -941,6 +941,7 @@ export type ProvidedScreenResult = {
     last_success_at: string | null;
     catalogue_objects: number;
     decayed_before_epoch_excluded: number;
+    fetched_groups?: string[];
     objects_in_altitude_band: number;
     current_le_3d: number;
     aging_3_to_14d: number;
@@ -954,7 +955,23 @@ export type ProvidedScreenResult = {
   objects_screened?: number;
   encounters: ProvidedEncounter[];
   encounters_total: number;
+  /** Approaches by unresolved (e.g. > 14 d) objects: listed, never set the verdict. */
+  low_confidence_encounters: ProvidedEncounter[];
+  low_confidence_total: number;
+  unresolved_banner: string | null;
+  unresolved: ProvidedUnresolvedObject[];
+  unresolved_total: number;
   warnings: string[];
+};
+export type ProvidedUnresolvedObject = {
+  norad_id: number;
+  name: string | null;
+  object_type: string | null;
+  last_epoch: string | null;
+  age_days: number | null;
+  in_fetched_feed: boolean;
+  categories: string[];
+  reason: string;
 };
 
 /** Server-side validation errors come back as FastAPI 422 detail entries. */

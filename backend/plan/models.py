@@ -126,6 +126,12 @@ class ConjunctionReport(BaseModel):
     data_quality_warnings: list[str] = Field(default_factory=list)
     catalog_objects_available: int = 0
     sampled_trajectory_points: int = 0
+    # Per-object reasons a clear verdict is impossible (Step 8c-4). Additive; the
+    # screenable flag and warnings above are unchanged.
+    stale_norads: list[int] = Field(default_factory=list)
+    future_epoch_norads: list[int] = Field(default_factory=list)
+    unreadable_epoch_norads: list[int] = Field(default_factory=list)
+    unpropagated_norads: list[int] = Field(default_factory=list)
 
 
 # ==========================================

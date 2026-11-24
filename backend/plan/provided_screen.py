@@ -15,6 +15,17 @@ Order of work, so a verdict is never shown without its data context:
 CLEAR is worded as "no qualifying encounter in the available catalogue at this
 sampling resolution" — never "safe" or "cleared". No database writes: the
 screen passes conn=None, so no case escalation or precedent lookup happens.
+
+Verdict order (owner decision, Step 8c-4; the 14-day rule is unchanged and nothing
+is excluded):
+  1. CLOSE_APPROACH — an approach inside the screening radius by an object whose
+     element set is resolved (<= 14 d old, readable, epoch not after the screen,
+     propagates at every sample).
+  2. CANNOT_SCREEN — any in-band object is unresolved (stale > 14 d, epoch after the
+     screen, unreadable epoch, or fails to propagate), or the screen itself failed.
+  3. CLEAR — only when no in-band object is unresolved.
+Unresolved objects are still screened; their approaches are listed separately as
+"stale elements - low confidence" and never set the verdict on their own.
 """
 from __future__ import annotations
 
@@ -52,7 +63,7 @@ async def fetch_screening_catalog(conn: Any) -> list[dict]:
     rows = await conn.fetch(
         """
         SELECT DISTINCT ON (e.id) e.id AS entity_id, e.norad_id, e.name, e.object_type, e.decay_date,
-               th.line1, th.line2, th.element_format, th.omm
+               e.last_seen, th.line1, th.line2, th.element_format, th.omm
         FROM entities e
         JOIN tle_history_usable th ON th.entity_id = e.id
         WHERE (th.line1 IS NOT NULL AND th.line2 IS NOT NULL) OR th.omm IS NOT NULL
@@ -60,6 +71,27 @@ async def fetch_screening_catalog(conn: Any) -> list[dict]:
         """
     )
     return [dict(r) for r in rows]
+
+
+async def fetch_feed_context(conn: Any) -> dict:
+    """Which CelesTrak element-set feeds Ephemeris fetches, and since when (staged pipeline only).
+
+    Feed membership evidence: the pipeline upserts every valid feed record with
+    entities.last_seen = now() (duplicates included). The legacy loaders that also set
+    last_seen are disabled (Step 1), and the SATCAT stage never sets it. So
+    last_seen >= the first pipeline fetch means "was in a feed Ephemeris fetched".
+    """
+    rows = await conn.fetch(
+        """
+        SELECT feed_group, min(started_at) AS first_fetch, max(finished_at) AS last_success
+        FROM ingestion_runs
+        WHERE element_format IS NOT NULL AND feed_group IS NOT NULL
+          AND stage = 'normalize' AND status = 'success'
+        GROUP BY feed_group ORDER BY feed_group
+        """
+    )
+    return {"groups": [r["feed_group"] for r in rows],
+            "since": min((r["first_fetch"] for r in rows), default=None)}
 
 
 def sampling_summary(trajectory: ProvidedTrajectory) -> dict:
@@ -115,12 +147,78 @@ def element_age_summary(records: list[dict], at: datetime) -> dict:
     }
 
 
+UNRESOLVED_LIST_CAP = 500
+
+
+def _in_feed(rec: dict, feeds: dict) -> bool:
+    seen, since = rec.get("last_seen"), feeds.get("since")
+    return bool(seen and since and seen >= since)
+
+
+def unresolved_objects(report, band: list[dict], at: datetime, feeds: dict) -> list[dict]:
+    """One row per in-band object that blocks a CLEAR verdict, with the reason."""
+    by_norad = {r["norad_id"]: r for r in band}
+    groups = ", ".join(feeds.get("groups") or []) or "none"
+    categories = (
+        (report.stale_norads, "stale_over_14d"),
+        (report.future_epoch_norads, "epoch_after_screen"),
+        (report.unreadable_epoch_norads, "unreadable_epoch"),
+        (report.unpropagated_norads, "does_not_propagate"),
+    )
+    seen: dict[int, dict] = {}
+    for norads, category in categories:
+        for n in norads:
+            rec = by_norad.get(n, {"norad_id": n})
+            epoch = get_sat_epoch_dt_from_rec(rec) if "line1" in rec or "omm" in rec else None
+            in_feed = _in_feed(rec, feeds)
+            row = seen.setdefault(n, {
+                "norad_id": n, "name": rec.get("name"), "object_type": rec.get("object_type"),
+                "last_epoch": epoch.isoformat().replace("+00:00", "Z") if epoch else None,
+                "age_days": round((at - epoch).total_seconds() / 86400.0, 1) if epoch else None,
+                "in_fetched_feed": in_feed, "categories": [],
+            })
+            row["categories"].append(category)
+    for row in seen.values():
+        cats = row["categories"]
+        parts = []
+        if "stale_over_14d" in cats:
+            parts.append("newest element set is older than 14 days")
+        if "epoch_after_screen" in cats:
+            parts.append("element-set epoch is after the screen time")
+        if "unreadable_epoch" in cats:
+            parts.append("element-set epoch cannot be read")
+        if "does_not_propagate" in cats:
+            parts.append("element set does not propagate to every sample (SGP4 error)")
+        if row["in_fetched_feed"]:
+            parts.append("it is in a CelesTrak feed Ephemeris fetches, which publishes nothing newer")
+        else:
+            parts.append(f"it is not in any CelesTrak group Ephemeris fetches ({groups})")
+        text = "; ".join(parts)
+        row["reason"] = text[0].upper() + text[1:] + "."
+    return sorted(seen.values(), key=lambda r: (-(r["age_days"] or 0), r["norad_id"]))
+
+
+def cannot_be_clear_banner(unresolved: list[dict]) -> str | None:
+    if not unresolved:
+        return None
+    stale = [u for u in unresolved if "stale_over_14d" in u["categories"]]
+    nothing_newer = [u for u in stale if u["in_fetched_feed"]]
+    other = len(unresolved) - len(stale)
+    text = (f"Cannot be CLEAR: {len(stale)} object(s) have element sets older than 14 days; for "
+            f"{len(nothing_newer)} of them the CelesTrak feeds Ephemeris fetches publish nothing newer")
+    if other:
+        text += f"; {other} other object(s) are unresolved (epoch after the screen, unreadable, or not propagating)"
+    return text + "."
+
+
 async def screen_provided_trajectory(
     trajectory: ProvidedTrajectory,
     catalog: list[dict],
     ingestion: dict,
     name: str = "provided-trajectory",
+    feeds: dict | None = None,
 ) -> dict:
+    feeds = feeds or {"groups": [], "since": None}
     epoch = trajectory.reference_epoch_utc.astimezone(timezone.utc)
     timeline = build_trajectory(LaunchPlanRequest(
         name=name, launch_site_lat=0.0, launch_site_lon=0.0,
@@ -137,6 +235,7 @@ async def screen_provided_trajectory(
         "last_success_at": ingestion.get("last_success_at"),
         "catalogue_objects": len(catalog),
         "decayed_before_epoch_excluded": decayed_excluded,
+        "fetched_groups": list(feeds.get("groups") or []),
         **element_age_summary(band, epoch),
     }
     result: dict = {
@@ -151,6 +250,11 @@ async def screen_provided_trajectory(
         "max_trajectory_altitude_km": round(max_alt, 1),
         "encounters": [],
         "encounters_total": 0,
+        "low_confidence_encounters": [],
+        "low_confidence_total": 0,
+        "unresolved_banner": None,
+        "unresolved": [],
+        "unresolved_total": 0,
         "warnings": [w for w in timeline.data_quality_warnings if not w.startswith(_SWEEP_NOTE_PREFIX)],
         "screened_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
     }
@@ -165,30 +269,50 @@ async def screen_provided_trajectory(
         )
         return result
 
-    # 2. Sampled screen at the supplied states (no DB side effects: conn=None).
+    # 2. Sampled screen over ALL in-band objects (no DB side effects: conn=None).
     report = await evaluate_launch_conjunctions(conn=None, timeline=timeline, catalog=in_orbit,
                                                 threshold_km=BASE_RADIUS_KM)
-    # When the screen is not possible, its reasons are shown with the verdict (not repeated as notes).
-    if report.screenable:
-        result["warnings"] = list(dict.fromkeys([*result["warnings"], *report.data_quality_warnings]))
-    result["encounters_total"] = len(report.matches)
-    result["encounters"] = [m.model_dump() for m in report.matches[:ENCOUNTER_LIST_CAP]]
-    result["objects_screened"] = report.total_objects_scanned
+    unresolved = unresolved_objects(report, band, epoch, feeds)
+    unresolved_ids = {u["norad_id"] for u in unresolved}
+    resolved_matches = [m for m in report.matches if m.norad_id not in unresolved_ids]
+    stale_matches = [m for m in report.matches if m.norad_id in unresolved_ids]
+    freshness["stale_over_14d"] = len(report.stale_norads)   # same reference time as the verdict
+    result.update(
+        objects_screened=report.total_objects_scanned,
+        encounters_total=len(resolved_matches),
+        encounters=[m.model_dump() for m in resolved_matches[:ENCOUNTER_LIST_CAP]],
+        low_confidence_total=len(stale_matches),
+        low_confidence_encounters=[m.model_dump() for m in stale_matches[:ENCOUNTER_LIST_CAP]],
+        unresolved_total=len(unresolved),
+        unresolved=unresolved[:UNRESOLVED_LIST_CAP],
+        unresolved_banner=cannot_be_clear_banner(unresolved),
+    )
+    # Notes keep context that is not already stated by the banner / unresolved list.
+    covered = ("freshness boundary", "did not propagate", "epochs are later", "could not be parsed")
+    result["warnings"] = list(dict.fromkeys(
+        [*result["warnings"], *(w for w in report.data_quality_warnings if not any(c in w for c in covered))]))
 
-    # 3. Verdict.
-    if not report.screenable:
-        result.update(outcome="CANNOT_SCREEN",
-                      statement="Cannot screen: the available catalogue does not support a verdict for this trajectory.",
-                      reasons=list(report.data_quality_warnings) or ["The catalogue could not be screened."])
-    elif report.matches:
-        m = report.matches[0]
+    resolved_count = report.total_objects_scanned - len(unresolved)
+    # 3. Verdict, in the approved order.
+    if resolved_matches:
+        m = resolved_matches[0]
         who = m.entity_name or f"NORAD {m.norad_id}"
         result.update(outcome="CLOSE_APPROACH",
                       statement=(f"Closest sampled approach {m.miss_distance_km:.2f} km to {who} (NORAD {m.norad_id}) "
                                  f"at t+{m.t_sec:g} s, inside the screening radius "
                                  f"(≥ {result['screening_radius_km_min']:.0f} km, wider for older element sets). "
-                                 f"{len(report.matches)} object(s) inside the radius in total."),
+                                 f"{len(resolved_matches)} object(s) with element sets ≤ 14 days old inside the radius."),
                       reasons=[])
+    elif unresolved:
+        result.update(outcome="CANNOT_SCREEN",
+                      statement=(f"Screened {report.total_objects_scanned:,} in-band objects. No approach inside the "
+                                 f"screening radius by the {resolved_count:,} objects with element sets ≤ 14 days old, "
+                                 f"but {len(unresolved):,} object(s) are unresolved, so the result cannot be CLEAR."),
+                      reasons=[])
+    elif not report.screenable:
+        result.update(outcome="CANNOT_SCREEN",
+                      statement="Cannot screen: the available catalogue does not support a verdict for this trajectory.",
+                      reasons=list(report.data_quality_warnings) or ["The catalogue could not be screened."])
     else:
         result.update(outcome="CLEAR",
                       statement=(f"{CLEAR_STATEMENT} (supplied states at most {sampling['max_gap_s']:g} s apart; "

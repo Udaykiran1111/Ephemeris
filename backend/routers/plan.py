@@ -286,7 +286,7 @@ async def export_plan_pdf(body: PlanPdfRequest) -> StreamingResponse:
 from pydantic import BaseModel, Field as _Field  # noqa: E402
 
 from backend.plan.models import ProvidedTrajectory  # noqa: E402
-from backend.plan.provided_screen import fetch_screening_catalog, screen_provided_trajectory  # noqa: E402
+from backend.plan.provided_screen import fetch_feed_context, fetch_screening_catalog, screen_provided_trajectory  # noqa: E402
 from pipeline.status import get_ingestion_status  # noqa: E402
 
 
@@ -306,4 +306,5 @@ async def screen_provided(body: ProvidedScreenRequest) -> dict:
     async with pool.acquire() as conn:
         ingestion = await get_ingestion_status(conn)
         catalog = await fetch_screening_catalog(conn)   # also needed for the freshness figures
-    return await screen_provided_trajectory(body.trajectory, catalog, ingestion, name=body.name)
+        feeds = await fetch_feed_context(conn)
+    return await screen_provided_trajectory(body.trajectory, catalog, ingestion, name=body.name, feeds=feeds)

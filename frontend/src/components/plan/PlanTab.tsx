@@ -17,6 +17,13 @@ import { exampleTrajectory, validateProvidedText } from "./providedValidation";
  */
 const LEGACY_ENABLED = import.meta.env.VITE_ENABLE_LEGACY_TRAJECTORY_TIERS === "true";
 
+const CATEGORY_TEXT: Record<string, string> = {
+  stale_over_14d: "element set > 14 d old",
+  epoch_after_screen: "epoch after screen time",
+  unreadable_epoch: "epoch unreadable",
+  does_not_propagate: "does not propagate",
+};
+
 const STATE_DOT: Record<string, string> = { OK: "bg-emerald-500", DEGRADED: "bg-amber-400", STALE: "bg-red-500" };
 
 const OUTCOME_STYLE: Record<ProvidedScreenResult["outcome"], { box: string; word: string; title: string }> = {
@@ -54,6 +61,7 @@ export default function PlanTab() {
   const [running, setRunning] = useState(false);
   const [debounced, setDebounced] = useState(text);
   const [showLegacy, setShowLegacy] = useState(false);
+  const [showUnresolved, setShowUnresolved] = useState(false);
 
   useEffect(() => {
     const id = setTimeout(() => setDebounced(text), 250);
@@ -68,6 +76,7 @@ export default function PlanTab() {
     setServerIssues([]);
     setResult(null);
     try {
+      setShowUnresolved(false);
       setResult(await screenProvidedTrajectory(validation.trajectory));
     } catch (e: any) {
       if (e instanceof ProvidedTrajectoryRejected) setServerIssues(e.issues);
@@ -216,7 +225,7 @@ export default function PlanTab() {
                   <Row k="Objects that reach this altitude band" v={result.freshness.objects_in_altitude_band.toLocaleString()} title="Perigee at or below the trajectory's maximum altitude + 100 km" />
                   <Row k="Element sets ≤ 3 d old at launch time" v={result.freshness.current_le_3d.toLocaleString()} />
                   <Row k="3–14 d old" v={result.freshness.aging_3_to_14d.toLocaleString()} />
-                  <Row k="Older than 14 d (blocks a verdict)" v={result.freshness.stale_over_14d.toLocaleString()} />
+                  <Row k="Older than 14 d (blocks CLEAR)" v={result.freshness.stale_over_14d.toLocaleString()} />
                   <Row k="Epoch after launch time" v={result.freshness.epoch_after_screen_time.toLocaleString()} />
                   <Row k="Decayed before launch (excluded)" v={result.freshness.decayed_before_epoch_excluded.toLocaleString()} />
                 </div>
@@ -234,6 +243,62 @@ export default function PlanTab() {
                     </ul>
                   )}
                 </div>
+
+                {result.unresolved_banner && (
+                  <div className="mt-3 rounded-lg border border-amber-400/40 bg-amber-400/[0.07] px-4 py-2.5" role="note">
+                    <p className="text-[12px] text-amber-100 leading-snug">
+                      <span aria-hidden="true">▲ </span>
+                      {result.unresolved_banner}
+                    </p>
+                    <button
+                      onClick={() => setShowUnresolved((s) => !s)}
+                      aria-expanded={showUnresolved}
+                      aria-controls="unresolved-list"
+                      className="mt-1.5 text-[11px] text-amber-200 underline underline-offset-2 hover:text-white"
+                    >
+                      {showUnresolved ? "Hide" : "Show"} unresolved objects ({result.unresolved_total.toLocaleString()})
+                    </button>
+                    {showUnresolved && (
+                      <div id="unresolved-list" className="mt-2 max-h-72 overflow-y-auto panel-scroll">
+                        <p className="text-[10px] text-gray-400 mb-1">
+                          CelesTrak groups Ephemeris fetches: {(result.freshness.fetched_groups ?? []).join(", ") || "none"}.
+                          Full reason text on hover.
+                        </p>
+                        <table className="w-full text-[10.5px]">
+                          <thead className="text-gray-400 text-left sticky top-0 bg-[#16130c]">
+                            <tr>
+                              <th className="font-normal py-1 pr-2">NORAD</th>
+                              <th className="font-normal pr-2">Name</th>
+                              <th className="font-normal pr-2">Type</th>
+                              <th className="font-normal pr-2">Last epoch (UTC)</th>
+                              <th className="font-normal pr-2 text-right">Age d</th>
+                              <th className="font-normal pr-2">Reason</th>
+                              <th className="font-normal">CelesTrak feed</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {result.unresolved.map((u) => (
+                              <tr key={u.norad_id} className="border-t border-white/5 align-top">
+                                <td className="py-1 pr-2 font-mono text-gray-200">{u.norad_id}</td>
+                                <td className="pr-2 text-gray-200">{u.name ?? "—"}</td>
+                                <td className="pr-2 text-gray-400">{(u.object_type ?? "—").replace("_", " ")}</td>
+                                <td className="pr-2 font-mono text-gray-300 whitespace-nowrap">{u.last_epoch ? u.last_epoch.slice(0, 16).replace("T", " ") : "—"}</td>
+                                <td className="pr-2 font-mono text-gray-300 text-right">{u.age_days ?? "—"}</td>
+                                <td className="pr-2 text-gray-300" title={u.reason}>{u.categories.map((c) => CATEGORY_TEXT[c] ?? c).join("; ")}</td>
+                                <td className={u.in_fetched_feed ? "text-gray-300" : "text-amber-200/90"} title={u.reason}>
+                                  {u.in_fetched_feed ? "in a fetched feed; nothing newer published" : "not in any fetched group"}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                        {result.unresolved_total > result.unresolved.length && (
+                          <p className="text-[10px] text-gray-500 mt-1">+{(result.unresolved_total - result.unresolved.length).toLocaleString()} more not listed.</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-x-6 mt-3">
                   <Row k="Launch time (locked)" v={result.launch_time_utc.replace("T", " ").replace("Z", " UTC")} />
                   <Row k="Frame" v={result.reference_frame} />
@@ -245,7 +310,7 @@ export default function PlanTab() {
               </Card>
 
               {result.encounters.length > 0 && (
-                <Card title={`Objects inside the screening radius (${result.encounters_total.toLocaleString()})`} step="3">
+                <Card title={`Objects inside the screening radius — element sets ≤ 14 d (${result.encounters_total.toLocaleString()})`} step="3">
                   <table className="w-full text-[11px]">
                     <thead className="text-gray-500 text-left">
                       <tr>
@@ -271,6 +336,35 @@ export default function PlanTab() {
                   {result.encounters_total > result.encounters.length && (
                     <p className="text-[10.5px] text-gray-500 mt-1.5">+{(result.encounters_total - result.encounters.length).toLocaleString()} more not listed.</p>
                   )}
+                </Card>
+              )}
+
+              {result.low_confidence_encounters.length > 0 && (
+                <Card title={`Stale elements — low confidence (${result.low_confidence_total.toLocaleString()})`} step="4">
+                  <p className="text-[10.5px] text-gray-400 mb-2">
+                    Approaches by unresolved objects (element sets older than 14 days or not propagating). Listed for
+                    information only; they never set the verdict on their own.
+                  </p>
+                  <table className="w-full text-[11px]">
+                    <thead className="text-gray-500 text-left">
+                      <tr>
+                        <th className="font-normal py-1">Object</th>
+                        <th className="font-normal text-right">Closest sampled km</th>
+                        <th className="font-normal text-right">t+ s</th>
+                        <th className="font-normal text-right">Element age d</th>
+                      </tr>
+                    </thead>
+                    <tbody className="font-mono">
+                      {result.low_confidence_encounters.map((m) => (
+                        <tr key={m.norad_id} className="border-t border-white/5 text-gray-400">
+                          <td className="py-1 font-sans">{m.entity_name ?? "—"} <span className="text-gray-500">#{m.norad_id}</span></td>
+                          <td className="text-right">{m.miss_distance_km.toFixed(2)}</td>
+                          <td className="text-right">{m.t_sec}</td>
+                          <td className="text-right">{m.tle_age_days ?? "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </Card>
               )}
 
