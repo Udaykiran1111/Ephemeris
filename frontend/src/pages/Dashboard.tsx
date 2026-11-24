@@ -7,7 +7,10 @@ import CasesPanel from "../components/CasesPanel";
 import AiFullLayout from "../components/AiFullLayout";
 import LaunchPlanPanel from "../components/LaunchPlanPanel";
 import StatusFooter from "../components/StatusFooter";
-import { useCatalogCounts } from "../lib/useCatalogCounts";
+import ObjectsPanel from "../components/shell/ObjectsPanel";
+import IconRail, { RailView } from "../components/shell/IconRail";
+import SidePanel from "../components/shell/SidePanel";
+import TimeScrubberPlaceholder from "../components/shell/TimeScrubberPlaceholder";
 import {
   fetchBulkPositions,
   LivePosition,
@@ -56,7 +59,8 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
   // Active navigation tab (left sidebar)
   // Options: 'global', 'alerts', 'cases', 'data_ai', 'plan'
   const [activeTab, setActiveTab] = useState<"global" | "alerts" | "cases" | "data_ai" | "plan">("global");
-  const { counts: catalogCounts } = useCatalogCounts();
+  const [railView, setRailView] = useState<RailView>("object");
+  const [railOpen, setRailOpen] = useState(false);
   const [trajectoryPoints, setTrajectoryPoints] = useState<{ t_sec: number; pos_eci: [number, number, number]; alt_km: number }[] | null>(null);
 
   // Selected space entity
@@ -103,6 +107,8 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
 
   const selectCatalogObject = (entity: CatalogEntity, position: LivePosition | null = null) => {
     setSelectedObject({ entity, position });
+    setRailView("object");
+    setRailOpen(true);
   };
 
   const selectPosition = (position: LivePosition | null) => {
@@ -290,345 +296,187 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
     return [...allPositions, selectedPosition];
   }, [allPositions, selectedObject]);
 
+  const nameById = useMemo(() => {
+    const m = new Map<number, string>();
+    catalogue.forEach((e) => m.set(e.id, e.name));
+    allPositions.forEach((p) => m.set(p.entity_id, p.name));
+    return m;
+  }, [catalogue, allPositions]);
+  const nameFor = (id: number) => nameById.get(id) ?? null;
+
+  const latestComputedAt = useMemo(() => {
+    let best: string | null = null;
+    for (const p of allPositions) if (p.computed_at && (!best || p.computed_at > best)) best = p.computed_at;
+    return best;
+  }, [allPositions]);
+
   const handleLogout = () => {
     localStorage.removeItem("ephemeris_token");
     localStorage.removeItem("ephemeris_role");
     window.location.href = "/";
   };
 
+  const TABS: { id: typeof activeTab; label: string }[] = [
+    { id: "global", label: "Global" },
+    { id: "alerts", label: "Alerts" },
+    { id: "cases", label: "Cases" },
+    { id: "data_ai", label: "Data & AI" },
+    { id: "plan", label: "Plan" },
+  ];
+
   return (
-    <div className="h-screen text-gray-300 flex flex-col overflow-hidden" style={{ background: "var(--bg-void)", fontFamily: "var(--font-body)" }}>
+    <div className="h-screen w-screen bg-black p-2.5 text-gray-300 overflow-hidden" style={{ fontFamily: "var(--font-body)" }}>
+      {/* Rounded outer frame; the globe fills it edge to edge. */}
+      <div
+        className="relative h-full w-full rounded-[28px] border border-white/10 overflow-hidden"
+        style={{ background: "radial-gradient(ellipse at 50% 45%, #0a1220 0%, #04060b 55%, #010204 100%)" }}
+      >
+        <Globe
+          selectedEntity={selectedObject?.position}
+          selectedEntityId={selectedObject?.entity.id}
+          onSelectEntity={selectPosition}
+          orbitEllipse={selectedOrbitDetails?.orbit_ellipse}
+          trajectoryPoints={trajectoryPoints || undefined}
+          positions={renderedPositions}
+        />
 
-      {/* 1. TOP BANNER */}
-      <div className="bg-black text-emerald-400 text-[11px] font-mono font-bold tracking-[0.25em] text-center py-1.5 uppercase z-20 select-none">
-        PUBLIC ORBITAL DATA ONLY
-      </div>
-
-      {/* 2. MAIN HEADER BAR */}
-      <header className="flex justify-between items-center px-6 py-3 border-b border-white/10 bg-black/75 backdrop-blur-md z-10 shrink-0 font-mono">
-        <div className="flex items-center gap-6">
-          <Link to="/" className="block hover:opacity-85" aria-label="Ephemeris home">
-            <span className="flex items-center gap-2">
-              <img src="/logo2-mark.png" alt="" className="h-5 w-auto object-contain" />
-              <img src="/name1.png" alt="Ephemeris" className="h-5 w-auto max-w-[180px] object-contain" />
-            </span>
+        {/* Top-left: own mark and data-scope label */}
+        <div className="absolute left-6 top-5 z-30 flex items-center gap-3 select-none">
+          <Link to="/" className="flex items-center gap-2 hover:opacity-85" aria-label="Ephemeris home">
+            <img src="/logo2-mark.png" alt="" className="h-4 w-auto object-contain" />
+            <img src="/name1.png" alt="Ephemeris" className="h-4 w-auto max-w-[130px] object-contain" />
           </Link>
+          <span className="text-[9.5px] uppercase tracking-[0.18em] text-emerald-400/80">Public orbital data only</span>
         </div>
 
-        {/* Tab switch buttons (Only visible to analysts) */}
+        {/* Top-centre tab bar */}
         {!isGuest && (
-          <div className="flex gap-2 text-xs font-bold uppercase tracking-wider">
-            <button
-              onClick={() => setActiveTab("global")}
-              className={`px-3 py-1.5 border transition-all rounded-sm ${activeTab === "global"
-                ? "bg-white/10 border-white/40 text-white"
-                : "border-transparent text-gray-400 hover:text-white hover:bg-white/5"
+          <nav
+            aria-label="Workspace"
+            className="absolute left-1/2 -translate-x-1/2 top-0 z-30 flex items-center gap-1 px-2 pt-1.5 pb-1.5 rounded-b-2xl bg-[#0c1018]/80 backdrop-blur-xl border border-t-0 border-white/[0.09] shadow-[0_10px_40px_rgba(0,0,0,0.5)]"
+          >
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setActiveTab(t.id)}
+                aria-current={activeTab === t.id ? "page" : undefined}
+                className={`px-4 py-1.5 rounded-xl text-[12.5px] transition-colors ${
+                  activeTab === t.id ? "bg-white/12 text-white font-semibold" : "text-gray-400 hover:text-white hover:bg-white/[0.06]"
                 }`}
-            >
-              GLOBAL WORKSPACE
-            </button>
-            <button
-              onClick={() => setActiveTab("alerts")}
-              className={`px-3 py-1.5 border transition-all rounded-sm ${activeTab === "alerts"
-                ? "bg-white/10 border-white/40 text-white"
-                : "border-transparent text-gray-400 hover:text-white hover:bg-white/5"
-                }`}
-            >
-              OPS ALERTS
-            </button>
-            <button
-              onClick={() => setActiveTab("cases")}
-              className={`px-3 py-1.5 border transition-all rounded-sm ${activeTab === "cases"
-                ? "bg-white/10 border-white/40 text-white"
-                : "border-transparent text-gray-400 hover:text-white hover:bg-white/5"
-                }`}
-            >
-              SITUATIONS // CASES
-            </button>
-            <button
-              onClick={() => setActiveTab("data_ai")}
-              className={`px-3 py-1.5 border transition-all rounded-sm ${activeTab === "data_ai"
-                ? "bg-white/10 border-white/40 text-white"
-                : "border-transparent text-gray-400 hover:text-white hover:bg-white/5"
-                }`}
-            >
-              DATA & AI TOOLING
-            </button>
-            <button
-              onClick={() => setActiveTab("plan")}
-              className={`px-3 py-1.5 border transition-all rounded-sm ${activeTab === "plan"
-                ? "bg-white/10 border-white/40 text-white font-bold"
-                : "border-transparent text-gray-400 hover:text-white hover:bg-white/5"
-                }`}
-            >
-              LAUNCH // PLAN
-            </button>
-          </div>
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
         )}
 
-        {/* Auth status buttons */}
-        <div className="flex items-center gap-4">
+        {/* Top-right: session */}
+        <div className="absolute right-6 top-5 z-30">
           {isGuest ? (
-            <Link
-              to="/login"
-              className="bg-[#c23b3b] text-white text-[11px] font-bold tracking-widest px-4 py-2 uppercase hover:bg-[#a61c28] transition-colors"
-            >
-              Analyst Authenticate
+            <Link to="/login" className="text-[11px] font-semibold tracking-wider px-3 py-1.5 rounded-lg bg-[#c23b3b] text-white hover:bg-[#a61c28]">
+              Analyst sign-in
             </Link>
           ) : (
-            <button
-              onClick={handleLogout}
-              className="text-[11px] uppercase font-bold tracking-widest text-gray-400 hover:text-red-400 transition-colors"
-            >
+            <button onClick={handleLogout} className="text-[11px] uppercase tracking-widest text-gray-400 hover:text-red-300">
               Disconnect
             </button>
           )}
         </div>
-      </header>
 
-      {/* 3. WORKING WORKSPACE */}
-      <main className="flex-grow flex relative overflow-hidden">
-
-        {/* ── DATA & AI TAB: Always-mounted for state persistence ── */}
-        <div style={{ display: activeTab === "data_ai" ? "flex" : "none", flex: 1, overflow: "hidden" }}>
-          <AiFullLayout />
-        </div>
-
-        {/* ── PLAN TAB: Full-width self-contained layout ── */}
-        <div style={{ display: activeTab === "plan" ? "flex" : "none", flex: 1, overflow: "hidden" }}>
-          <LaunchPlanPanel />
-        </div>
-
-        {/* ── NON-AI / NON-PLAN TABS: Standard sidebar + globe + right panel ── */}
-        {activeTab !== "data_ai" && activeTab !== "plan" && (
+        {/* GLOBAL: floating panels over the full-bleed globe */}
+        {activeTab === "global" && (
           <>
-            {/* LEFT COMPONENT PANEL (Palantir Navigation Sidebar) */}
-            <aside className="w-[340px] border-r border-white/10 bg-[#080808]/80 backdrop-blur-md p-6 flex flex-col gap-6 z-10 shadow-2xl overflow-y-auto no-scrollbar shrink-0">
+            <ObjectsPanel
+              tier={catalogTier}
+              onTierChange={handleTierChange}
+              stats={stats}
+              plotted={renderedPositions.length}
+              query={searchQuery}
+              onQueryChange={setSearchQuery}
+              results={searchResults}
+              searching={loadingList}
+              selectedId={selectedObject?.entity.id ?? null}
+              onSelect={(entity, position) => selectCatalogObject(entity, position)}
+              isGuest={isGuest}
+            />
+            <IconRail
+              view={railView}
+              open={railOpen}
+              disabled={isGuest ? ["alerts", "assistant", "plan"] : ["plan"]}
+              onSelect={(v) => {
+                if (railOpen && v === railView) setRailOpen(false);
+                else {
+                  setRailView(v);
+                  setRailOpen(true);
+                }
+              }}
+            />
+            {railOpen && (
+              <SidePanel
+                view={railView}
+                onClose={() => setRailOpen(false)}
+                selected={selectedObject}
+                onClearSelection={() => setSelectedObject(null)}
+                nameFor={nameFor}
+                onOpenEntity={(id) => {
+                  selectEntityById(id);
+                  setRailView("object");
+                }}
+                isGuest={isGuest}
+              />
+            )}
+            <TimeScrubberPlaceholder computedAt={latestComputedAt} />
+          </>
+        )}
 
-              {/* Renders content conditionally based on activeTab */}
-              {activeTab === "global" && (
-                <div className="flex flex-col h-full space-y-6 font-mono">
-
-                  {/* TOGGLE VIEW SWITCH */}
-                  <div className="bg-black/50 border border-white/10 p-3 rounded-sm space-y-2.5">
-                    <div className="flex justify-between items-center text-[10px] font-bold tracking-widest uppercase">
-                      <span className="text-gray-400">ORBITAL VIEW</span>
-                      <span className="text-emerald-400 font-mono">
-                        {catalogTier === "active" ? "ACTIVE PAYLOADS" : "IN-ORBIT OBJECTS"}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-1 bg-black p-1 border border-white/10 rounded-sm text-[10px] font-mono">
-                      <button
-                        onClick={() => handleTierChange("active")}
-                        className={`py-1.5 px-2 font-bold uppercase transition-all rounded-sm text-center ${catalogTier === "active"
-                          ? "bg-emerald-950/80 border border-emerald-500/60 text-emerald-300 shadow-sm"
-                          : "text-gray-400 hover:text-white hover:bg-white/5 border border-transparent"
-                          }`}
-                        title="Active operational payloads with usable current orbital state"
-                      >
-                        Active
-                      </button>
-                      <button
-                        onClick={() => handleTierChange("in_orbit")}
-                        className={`py-1.5 px-2 font-bold uppercase transition-all rounded-sm text-center ${catalogTier === "in_orbit"
-                          ? "bg-sky-950/80 border border-sky-500/60 text-sky-300 shadow-sm"
-                          : "text-gray-400 hover:text-white hover:bg-white/5 border border-transparent"
-                          }`}
-                        title="Tracked in-orbit objects with usable current orbital state"
-                      >
-                        In-Orbit
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* STAT CARDS */}
-                  <div>
-                    <div className="flex justify-between items-center mb-3">
-                      <h3 className="text-sm uppercase tracking-[0.15em] text-gray-400 font-bold">
-                        {catalogTier === "active" ? "ACTIVE PAYLOADS" : "IN-ORBIT OBJECTS"}
-                      </h3>
-                      <span className="text-[10px] text-gray-500 font-mono">
-                        {/* {catalogTier === "active" ? "16,089 Live Tracks" : "18,766 Live Tracks"} */}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-2 text-[11px]">
-                      <div className="bg-white/5 p-3 border border-white/5">
-                        <div className="text-gray-400 font-bold uppercase tracking-wider text-[9.5px]">PAYLOADS</div>
-                        <div className="text-[22px] font-bold font-mono text-white mt-1">{stats.payloads.toLocaleString()}</div>
-                      </div>
-                      <div className="bg-white/5 p-3 border border-white/5">
-                        <div className="text-gray-400 font-bold uppercase tracking-wider text-[9.5px]">DEBRIS</div>
-                        <div className="text-[22px] font-bold font-mono text-red-400 mt-1">{stats.debris.toLocaleString()}</div>
-                      </div>
-                      <div className="bg-white/5 p-3 border border-white/5">
-                        <div className="text-gray-400 font-bold uppercase tracking-wider text-[9.5px]">ROCKETS</div>
-                        <div className="text-[22px] font-bold font-mono text-gray-400 mt-1">{stats.rockets.toLocaleString()}</div>
-                      </div>
-                      <div className="bg-white/5 p-3 border border-white/5 col-span-3 space-y-1.5">
-                        <div className="flex justify-between items-center text-xs">
-                          <span className="text-gray-400 font-semibold tracking-wider uppercase">
-                            {catalogTier === "active" ? "TOTAL ACTIVE COUNT" : "TOTAL IN-ORBIT OBJECTS"}
-                          </span>
-                          <span className="text-xl font-bold font-mono text-white">
-                            {(catalogTier === "active" ? stats.active : stats.in_orbit).toLocaleString()}
-                          </span>
-                        </div>
-
-                        {/* TLE breakdown under Active mode — live from API */}
-                        {catalogTier === "active" && (
-                          <div className="text-[10px] text-emerald-400/90 font-mono pt-1.5 border-t border-white/10 flex justify-between items-center">
-                            <span title="Newest usable element set at most 3 days old">{stats.with_current.toLocaleString()} with current elements (≤3 d)</span>
-                            <span className="text-gray-600">{"\u00b7"}</span>
-                            <span className="text-gray-400" title="Element set older than 3 days, or none">{stats.without_current.toLocaleString()} stale or none</span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Rocket bodies small info box under Active mode */}
-                    {catalogTier === "active" && (
-                      <div className="mt-2.5 bg-black/40 border border-white/10 px-3 py-2 rounded-sm text-[10px] font-mono text-gray-400 flex justify-between items-center">
-                        <span className="uppercase tracking-wider" title="In-orbit rocket bodies in the catalogue (the Active tier contains payloads only)">Rocket bodies in orbit (catalogue):</span>
-                        <span className="text-gray-200 font-bold">
-                          {catalogCounts ? catalogCounts.tiers.in_orbit.by_type.rocket_body.toLocaleString() : "…"}
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Folded Historical figure info line under In-Orbit mode */}
-                    {catalogTier === "in_orbit" && (
-                      <div className="mt-2.5 text-[9.5px] font-mono text-gray-500 text-center tracking-wide">
-                        Counts from the catalogue-count service (GET /catalog/counts); &quot;current&quot; = element set ≤3 days old.
-                      </div>
-                    )}
-                  </div>
-
-                  {/* SEARCH ENGINE LIST */}
-                  <div className="flex-grow flex flex-col min-h-[30vh]">
-                    <h3 className="text-base uppercase tracking-[0.2em] text-gray-400 mb-3.5 font-bold">Search Orbital Catalog</h3>
-                    <input
-                      type="text"
-                      placeholder="NORAD ID or name (e.g. ISS)..."
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                      className="bg-black border border-white/10 rounded px-3.5 py-3 text-base text-white placeholder-gray-600 focus:outline-none focus:border-white/30"
-                    />
-
-                    {/* Match list */}
-                    <div className="flex-grow overflow-y-auto mt-3 space-y-1.5 max-h-[32vh] pr-1 no-scrollbar">
-                      {loadingList && searchQuery.length > 0 ? (
-                        <div className="text-gray-500 text-center py-4 text-xs font-mono uppercase tracking-widest animate-pulse">searching...</div>
-                      ) : searchQuery.length > 0 && searchResults.length === 0 ? (
-                        <div className="text-gray-600 text-center py-4 text-xs">No matching objects.</div>
-                      ) : (
-                        searchResults.map(({ entity, position }) => (
-                          <div
-                            key={entity.id}
-                            onClick={() => selectCatalogObject(entity, position)}
-                            className={`p-2.5 border rounded-sm cursor-pointer transition-colors text-[12px] ${selectedObject?.entity.id === entity.id
-                              ? "bg-white/5 border-white/30 text-white"
-                              : "bg-black/30 border-white/5 text-gray-400 hover:border-white/10"
-                              }`}
-                          >
-                            <div className="font-bold truncate text-[11.5px]">{entity.name}</div>
-                            {position?.description && (
-                              <div className="text-[10px] text-teal-400 font-mono font-semibold mt-0.5 truncate uppercase">
-                                {position.description}
-                              </div>
-                            )}
-                            <div className="text-[10px] text-gray-500 mt-1.5 flex justify-between">
-                              <span>NORAD: #{entity.norad_id}</span>
-                              <span className="capitalize">{entity.object_type}</span>
-                            </div>
-                            {!position && <div className="mt-1 text-[9px] uppercase tracking-wide text-amber-300/80">No current plottable state</div>}
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-
-                  {isGuest && (
-                    <div className="bg-[#121008] border border-yellow-950 p-4 rounded-sm">
-                      <h4 className="text-[#f2ab3b] font-bold text-[11px] uppercase mb-1">Analyst Suite Locked</h4>
-                      <p className="text-[10px] text-gray-400 leading-relaxed font-light font-sans">
-                        Login is required to analyze orbit decays, track conjunction hazards, run database AI assistant queries, or compile situation reports.
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Secure Tabs */}
-              {activeTab === "alerts" && (
-                <AlertsPanel
-                  onAlertClick={selectEntityById}
-                />
-              )}
+        {/* ALERTS / CASES: previous layout (the shell is applied after review of the Global tab) */}
+        {(activeTab === "alerts" || activeTab === "cases") && (
+          <>
+            <aside className="absolute left-0 top-[52px] bottom-9 w-[360px] z-20 border-r border-white/10 bg-[#080808]/95 p-6 overflow-y-auto no-scrollbar">
+              {activeTab === "alerts" && <AlertsPanel onAlertClick={selectEntityById} />}
               {activeTab === "cases" && <CasesPanel onEntitySelect={selectEntityById} />}
             </aside>
-
-            <div className="flex-grow relative h-full">
-              <Globe
-                selectedEntity={selectedObject?.position}
-                selectedEntityId={selectedObject?.entity.id}
-                onSelectEntity={selectPosition}
-                orbitEllipse={selectedOrbitDetails?.orbit_ellipse}
-                trajectoryPoints={trajectoryPoints || undefined}
-                positions={renderedPositions}
-              />
-            </div>
-
-            {/* RIGHT ANALYTICAL TRAY */}
-            <aside className="w-[340px] border-l border-white/10 bg-[#080808]/80 backdrop-blur-md p-6 flex flex-col gap-5 z-10 shadow-2xl overflow-y-auto no-scrollbar shrink-0 font-mono">
+            <aside className="absolute right-0 top-[52px] bottom-9 w-[360px] z-20 border-l border-white/10 bg-[#080808]/95 p-6 overflow-y-auto no-scrollbar font-mono">
               {selectedObject ? (
                 <div className="space-y-4">
-                  {/* Target Details Header */}
                   <div className="border-b border-white/10 pb-2">
-                    <div className="text-[10px] text-[#f2ab3b] font-bold tracking-widest uppercase">Target Details</div>
-                    <h3 className="text-white text-base font-bold leading-tight mt-1">{selectedObject.entity.name}</h3>
+                    <h3 className="text-white text-base font-bold leading-tight">{selectedObject.entity.name}</h3>
                     <p className="text-[10px] text-gray-500 mt-1 uppercase">
                       NORAD #{selectedObject.entity.norad_id} {"\u00b7"} {selectedObject.entity.object_type}
                     </p>
                   </div>
-
                   {selectedObject.position ? (
-                    <div className="pt-2">
-                      <JourneyPanel entityId={selectedObject.entity.id} />
-                    </div>
+                    <JourneyPanel entityId={selectedObject.entity.id} />
                   ) : (
-                    <div className="border border-amber-500/30 bg-amber-950/20 p-3 text-[10px] leading-relaxed text-amber-100/80">
-                      This catalogue object is retained as the current selection, but no valid current orbital state is available to plot or frame.
-                    </div>
+                    <div className="text-[10px] text-amber-100/80">No valid current orbital state is available to plot.</div>
                   )}
-
                   <button
                     onClick={() => setSelectedObject(null)}
-                    className="w-full text-center hover:bg-white/5 border border-white/20 text-gray-400 hover:text-white py-2 uppercase text-[10px] mt-2 transition-colors font-bold"
+                    className="w-full border border-white/20 text-gray-400 hover:text-white py-2 uppercase text-[10px]"
                   >
-                    Clear Target Selection
+                    Clear selection
                   </button>
                 </div>
               ) : (
-                <div className="h-full flex flex-col justify-center items-center text-center text-gray-600 px-4 py-8">
-                  <svg className="w-8 h-8 text-gray-700 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                  </svg>
-                  <h4 className="text-[11px] text-gray-500 font-bold uppercase tracking-widest">No target selected</h4>
-                  <p className="text-[10px] text-gray-700 leading-normal mt-2">
-                    Select a catalogue record, alert, case-linked object, or orbital vector to inspect it.
-                  </p>
-                </div>
+                <p className="text-[11px] text-gray-500 text-center mt-10">Select an alert or case-linked object to inspect it.</p>
               )}
             </aside>
           </>
         )}
-        {/* End non-AI / non-plan tabs */}
 
-      </main>
+        {/* DATA & AI / PLAN: previous full-width layouts (always mounted for state) */}
+        <div className="absolute inset-x-0 top-[52px] bottom-9 z-20 bg-[#050505]" style={{ display: activeTab === "data_ai" ? "flex" : "none" }}>
+          <AiFullLayout />
+        </div>
+        <div className="absolute inset-x-0 top-[52px] bottom-9 z-20 bg-[#050505]" style={{ display: activeTab === "plan" ? "flex" : "none" }}>
+          <LaunchPlanPanel />
+        </div>
 
-      {/* 4. STATUS FOOTER: ingestion status, newest alert, data scope */}
-      <StatusFooter />
-
+        {/* Status line: ingestion status, newest alert, data scope */}
+        <div className="absolute inset-x-0 bottom-0 z-30">
+          <StatusFooter variant="overlay" />
+        </div>
+      </div>
     </div>
   );
 }

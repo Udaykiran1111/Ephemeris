@@ -22,7 +22,7 @@ function ago(iso: string | null): string {
   return `${(h / 24).toFixed(1)} days ago`;
 }
 
-export default function StatusFooter() {
+export default function StatusFooter({ variant = "bar" }: { variant?: "bar" | "overlay" } = {}) {
   const [ingestion, setIngestion] = useState<IngestionStatus | null>(null);
   const [ingestionError, setIngestionError] = useState(false);
   const [latest, setLatest] = useState<Alert | null>(null);
@@ -50,7 +50,9 @@ export default function StatusFooter() {
 
   return (
     <footer
-      className="h-10 shrink-0 border-t border-white/5 bg-black flex items-center gap-6 font-mono text-[10px] text-gray-400 px-6 select-none"
+      className={`${
+        variant === "overlay" ? "h-9 bg-gradient-to-t from-black/80 to-transparent" : "h-10 shrink-0 border-t border-white/5 bg-black"
+      } flex items-center gap-6 font-mono text-[10px] text-gray-400 px-6 select-none`}
       aria-label="System status"
     >
       <div className="flex items-center gap-2 shrink-0" role="status">

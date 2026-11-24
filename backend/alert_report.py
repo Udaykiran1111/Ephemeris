@@ -187,7 +187,7 @@ def render(data: dict, hours: int, now: datetime | None = None) -> bytes:
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
-    from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import CondPageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
     now = now or datetime.now(timezone.utc)
     C = {k: colors.HexColor(v) for k, v in HEX.items()}
@@ -291,9 +291,11 @@ def render(data: dict, hours: int, now: datetime | None = None) -> bytes:
     labels, crit, high, bucket = per_day(alerts, hours, now)
     every = max(1, -(-len(labels) // 10))          # at most ~10 x labels
     shown_labels = [l if i % every == 0 else "" for i, l in enumerate(labels)]
-    d1 = Drawing(150 * mm, 62 * mm)
+    # Layout (bottom up): x labels, plot 12-48 mm, column totals in the headroom, legend row 54 mm,
+    # title 60 mm. The value axis keeps >= 15 % headroom so a total never touches the legend/title.
+    d1 = Drawing(150 * mm, 66 * mm)
     c1 = VerticalBarChart()
-    c1.x, c1.y, c1.width, c1.height = 16 * mm, 12 * mm, 128 * mm, 40 * mm
+    c1.x, c1.y, c1.width, c1.height = 16 * mm, 12 * mm, 128 * mm, 36 * mm
     c1.data = [crit, high]
     c1.categoryAxis.style = "stacked"
     c1.categoryAxis.categoryNames = shown_labels
@@ -304,7 +306,7 @@ def render(data: dict, hours: int, now: datetime | None = None) -> bytes:
     top = max([a + b for a, b in zip(crit, high)] + [1])
     step = nice_step(top)
     c1.valueAxis.valueMin, c1.valueAxis.valueStep = 0, step
-    c1.valueAxis.valueMax = step * (-(-top // step))
+    c1.valueAxis.valueMax = step * int(-(-(top * 1.15) // step))      # >= 15 % headroom, whole steps
     c1.valueAxis.labels.fontSize = 7.5
     c1.valueAxis.labels.fontName = "Helvetica"
     c1.valueAxis.labels.fillColor = C["ink2"]
@@ -327,26 +329,38 @@ def render(data: dict, hours: int, now: datetime | None = None) -> bytes:
             d1.add(String(c1.x + (i + 0.5) * col_w, y, str(tot), fontName="Helvetica", fontSize=7,
                           fillColor=C["ink"], textAnchor="middle"))
     unit = "day" if bucket == 1 else "week"
-    d1.add(String(16 * mm, 55 * mm, f"Critical and High alerts per {unit} (UTC)", fontName="Helvetica-Bold",
+    d1.add(String(16 * mm, 60 * mm, f"Critical and High alerts per {unit} (UTC)", fontName="Helvetica-Bold",
                   fontSize=9, fillColor=C["ink"]))
     d1.add(String(c1.x + c1.width, 5 * mm, f"{unit} starting", fontName="Helvetica", fontSize=7,
                   fillColor=C["ink2"], textAnchor="end"))
     d1.add(String(2 * mm, 30 * mm, "alerts", fontName="Helvetica", fontSize=7.5, fillColor=C["ink2"]))
+    # Legend lists only series present in the window; an absent series is stated in words, not as an
+    # empty swatch.
+    present = [(C["critical"], "Critical"), (C["high"], "High")]
+    present = [p for p, vals in zip(present, (crit, high)) if sum(vals)]
     lg = Legend()
-    lg.x, lg.y = 100 * mm, 58 * mm
+    lg.x, lg.y = 16 * mm, 55.5 * mm
     lg.fontName, lg.fontSize = "Helvetica", 7.5
     lg.alignment = "right"
     lg.columnMaximum = 1
     lg.deltax = 22 * mm
-    lg.colorNamePairs = [(C["critical"], "Critical"), (C["high"], "High")]
+    lg.dx = lg.dy = 7
+    lg.colorNamePairs = present
     d1.add(lg)
+    missing = [name for name, vals in (("Critical", crit), ("High", high)) if not sum(vals)]
+    if missing:
+        d1.add(String(16 * mm + 24 * mm * len(present), 53.5 * mm,
+                      " and ".join(missing) + ": none in this window", fontName="Helvetica", fontSize=7.5,
+                      fillColor=C["ink2"]))
 
     # ── Chart 2: by rule, single colour, direct labels ──
     counts = [(RULE_LABELS.get(r, r), sum(1 for a in alerts if a["rule"] == r)) for r in RULE_ORDER]
     counts = [c for c in counts if c[1] > 0] or [("No alerts in view", 0)]
-    d2 = Drawing(110 * mm, 62 * mm)
+    d2 = Drawing(110 * mm, 66 * mm)
     c2 = HorizontalBarChart()
-    c2.x, c2.y, c2.width, c2.height = 36 * mm, 8 * mm, 62 * mm, 10 * mm * len(counts)
+    # Bars hang from the top under the title (no floating block in the middle of the drawing).
+    c2.width, c2.height = 62 * mm, 10 * mm * len(counts)
+    c2.x, c2.y = 36 * mm, 54 * mm - c2.height
     c2.data = [[c[1] for c in counts]]
     c2.categoryAxis.categoryNames = [c[0] for c in counts]
     c2.categoryAxis.labels.fontSize = 7.5
@@ -365,7 +379,7 @@ def render(data: dict, hours: int, now: datetime | None = None) -> bytes:
     c2.barLabels.boxAnchor = "w"
     c2.barLabels.dx = 3
     d2.add(c2)
-    d2.add(String(36 * mm, 55 * mm, "Alerts in view by rule", fontName="Helvetica-Bold", fontSize=9, fillColor=C["ink"]))
+    d2.add(String(36 * mm, 60 * mm, "Alerts in view by rule", fontName="Helvetica-Bold", fontSize=9, fillColor=C["ink"]))
 
     if alerts:
         charts = Table([[d1, d2]], colWidths=[155 * mm, content_w - 155 * mm])
@@ -398,7 +412,8 @@ def render(data: dict, hours: int, now: datetime | None = None) -> bytes:
                 a["created_at"].astimezone(timezone.utc).strftime("%m-%d %H:%M"),
             ])
         widths = [14, 44, 38, 46, 20, 56, 15, 30, 20]
-        t = Table(body, colWidths=[w * mm for w in widths], repeatRows=1, hAlign="LEFT")
+        scale = min(1.0, (content_w - 12) / (sum(widths) * mm))    # frame padding 6 pt each side
+        t = Table(body, colWidths=[w * mm * scale for w in widths], repeatRows=1, hAlign="LEFT")
         ts = TableStyle([
             ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"), ("FONTSIZE", (0, 0), (-1, -1), 7.5),
             ("TEXTCOLOR", (0, 0), (-1, 0), C["ink2"]), ("TEXTCOLOR", (0, 1), (-1, -1), C["ink"]),
@@ -412,8 +427,8 @@ def render(data: dict, hours: int, now: datetime | None = None) -> bytes:
         t.setStyle(ts)
         return t
 
-    if alerts:
-        story.append(PageBreak())
+    # No forced page break: tables flow on directly under the charts (headings keep with their table).
+    story.append(Spacer(1, 2 * mm))
     for rule in RULE_ORDER:
         rows = [a for a in alerts if a["rule"] == rule]
         if not rows:
@@ -428,8 +443,10 @@ def render(data: dict, hours: int, now: datetime | None = None) -> bytes:
         if len(rows) > len(shown):
             block.append(Paragraph(f"+{len(rows) - len(shown):,} more {RULE_LABELS[rule].lower()} alerts not listed "
                                    f"(GET /alerts?rule={rule}).", SMALL))
-        story.append(KeepTogether(block[:3]))
-        story.extend(block[3:])
+        # Break only when < 35 mm remain (heading + a few rows); otherwise the table starts here and
+        # splits across pages with its header row repeated.
+        story.append(CondPageBreak(35 * mm))
+        story.extend(block)
         story.append(Spacer(1, 3 * mm))
 
     # ── Appendix: experimental maneuver alerts ──

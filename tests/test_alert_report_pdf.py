@@ -62,12 +62,29 @@ class Layout(unittest.TestCase):
         for s in ("Ingestion current (OK)", "Critical alerts", "High alerts",
                   "Critical and High alerts per day (UTC)", "Alerts in view by rule"):
             self.assertIn(s, p1)
-        self.assertNotIn("OBJ-1 (40001)", p1)                       # tables start after the summary page
-        body = "\n".join(pages[1:])
+        # Summary and charts come first; tables follow on the same page (no forced break leaving it half empty).
+        self.assertLess(p1.index("Alerts in view by rule"), p1.index("alert(s)"))
+        body = "\n".join(pages)
         self.assertIn(f"showing {TABLE_CAP}", body)
         self.assertIn("+7 more orbit decay alerts not listed", body)
         self.assertIn("TLE-based screening, not operational", body)
         self.assertIn("0.7 d", body)                                 # data age for conjunctions
+
+    def test_legend_lists_only_present_series(self):
+        p1 = text_of(render(data([alert(i) for i in range(5)]), 336, NOW))[0]   # High only
+        self.assertIn("Critical: none in this window", p1)
+        rows = [alert(1), alert(2, rule="conjunction_risk", severity="critical", trigger_value=0.5)]
+        p1 = text_of(render(data(rows), 336, NOW))[0]
+        self.assertNotIn("none in this window", p1)
+
+    def test_column_totals_sit_below_the_legend_row(self):
+        page = pymupdf.open(stream=render(data([alert(i, days_ago=0) for i in range(6)]), 336, NOW), filetype="pdf")[0]
+        title = page.search_for("alerts per day (UTC)")[0]
+        legend = [r for r in page.search_for("High") if title.y1 < r.y0 < title.y1 + 30]
+        self.assertTrue(legend, "legend row missing")
+        totals = [r for r in page.search_for("6") if r.y0 > title.y1 and abs(r.height - legend[0].height) < 1]
+        self.assertTrue(totals, "column total label missing")
+        self.assertGreater(min(r.y0 for r in totals), max(r.y1 for r in legend))   # not clipped into the title area
 
     def test_banner_shows_stale_with_reasons(self):
         p1 = text_of(render(data([alert(1)], state="STALE",

@@ -251,3 +251,42 @@ def retrieve_similar(client: Any, query: str, top_k: int = 3, max_distance: floa
         return []
     results = collection.query(query_texts=[query], n_results=top_k)
     return filter_relevant(results, rag_max_distance() if max_distance is None else max_distance)
+
+
+# ─── Object-page incident matching (Step 8b) ─────────────────────────────────
+# Semantic nearness alone attached unrelated records to objects (e.g. the SJ-21
+# record on other satellites, under a hard-coded "WARNING" banner). An incident is
+# shown on an object page only when the retrieved record names that object: its
+# NORAD id, or its catalogue name (base name before any parenthesis, hyphens and
+# spaces treated alike, at least 4 characters, whole-word match).
+import re as _re
+
+
+def _norm(text: str) -> str:
+    out = " " + _re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip() + " "
+    return out.replace(" kosmos ", " cosmos ")          # SATCAT spells it COSMOS
+
+
+def incident_mentions_entity(text: str, name: str | None, norad_id: int | None) -> bool:
+    body = _norm(text)
+    if norad_id and f" {int(norad_id)} " in body:
+        return True
+    names = set()
+    for candidate in (name or "", (name or "").split("(")[0]):
+        n = _norm(candidate).strip()
+        if len(n.replace(" ", "")) >= 4:
+            names.add(n)
+    inner = _re.findall(r"\(([^)]+)\)", name or "")
+    for candidate in inner:
+        n = _norm(candidate).strip()
+        if len(n.replace(" ", "")) >= 4:
+            names.add(n)
+    return any(f" {n} " in body for n in names)
+
+
+def incident_for_entity(client: Any, name: str | None, norad_id: int | None) -> dict | None:
+    """The closest retrieved incident that names this object, or None."""
+    for hit in retrieve_similar(client, name or "", top_k=3):
+        if incident_mentions_entity(hit.get("text", ""), name, norad_id):
+            return hit
+    return None

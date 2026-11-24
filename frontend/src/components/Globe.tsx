@@ -1,93 +1,122 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { fetchBulkPositions, LivePosition } from "../api";
-import { gmstRadians, eciToSceneUnits } from "../lib/gmst";
-import { VOID_COLOR } from "../lib/constants";
+import { gmstRadians } from "../lib/gmst";
+
+/**
+ * Full-bleed globe (Step 8b).
+ *
+ * Earth: NASA Blue Marble: Next Generation (day, Dec 2004) and NASA Black Marble
+ * 2016 (night lights), blended across the day/night terminator computed from a
+ * low-precision solar position; thin atmosphere glow; white dashed orbit ring for
+ * the selected object. Texture source and credit: docs/earth_textures.md.
+ *
+ * Frame: ECI (x, y, z) maps to scene (x, z, -y). This is a proper rotation, so the
+ * textured Earth (rotated by GMST about scene +y) and the plotted ECI positions
+ * share one handedness. The previous mapping (x, z, y) was a reflection, which
+ * mirrored every object east-west relative to the map.
+ *
+ * Point colours: categorical slots 1-3 (dark steps), validated all-pairs on the
+ * space background: payload blue, rocket body orange, debris aqua.
+ */
 
 const EARTH_RADIUS_KM = 6378.137;
 const KM_PER_SCENE_UNIT = EARTH_RADIUS_KM / 2;
 const EARTH_RADIUS_SCENE = 2;
-const POSITION_REFRESH_MS = 8000;
+const DEFAULT_CAMERA_RADIUS = 8.6;
+const FOCUS_CAMERA_RADIUS = 7.2;
 
-// SpaceX / Palantir Terminal Color Scheme (Amber, Magenta, Crimson, Grey, Silver)
-function getObjectColor(pos: LivePosition): number {
-  if (pos.norad_id === 25544) return 0xff00ff; // ISS: Magenta (High-alert tracking)
-  if (pos.name.toLowerCase().includes("starlink")) return 0xd3a123; // Starlink: Amber Gold
-  if (pos.object_type === "payload") return 0xdddddd; // Payloads: Platinum Silver
-  if (pos.object_type === "rocket_body") return 0x777777; // Rocket Bodies: Charcoal
-  if (pos.object_type === "debris") return 0xa61c28; // Debris: Deep Crimson
-  return 0x555555; // Unknown: neutral grey
+export const OBJECT_COLORS = {
+  payload: "#3987e5",
+  rocket_body: "#d95926",
+  debris: "#199e70",
+  unknown: "#8a8f98",
+} as const;
+
+const DAY_TEXTURE = "/textures/earth_day_bmng_200412_4096.jpg";
+const NIGHT_TEXTURE = "/textures/earth_night_blackmarble_2016_2048.jpg";
+
+function colorFor(pos: LivePosition): string {
+  return OBJECT_COLORS[pos.object_type] ?? OBJECT_COLORS.unknown;
 }
 
-const EARTH_TEXTURE_URL =
-  "https://cdn.jsdelivr.net/gh/mrdoob/three.js@r150/examples/textures/planets/earth_atmos_2048.jpg";
-
-// Stylized tactical Sci-Fi vector continent coordinates
-const STYLIZED_CONTINENTS = [
-  // North America
-  [[-160, 70], [-100, 75], [-60, 60], [-50, 45], [-80, 25], [-99, 15], [-115, 30], [-125, 48], [-160, 70]],
-  // South America
-  [[-80, 10], [-40, -5], [-35, -10], [-60, -50], [-73, -53], [-70, -40], [-80, -20], [-80, 10]],
-  // Africa
-  [[-17, 32], [10, 35], [30, 31], [50, 10], [40, -30], [20, -34], [10, -5], [-17, 5], [-17, 32]],
-  // Eurasia
-  [[0, 50], [30, 70], [60, 75], [100, 75], [170, 65], [140, 35], [120, 10], [100, 10], [80, 5], [40, 15], [30, 35], [0, 50]],
-  // Australia
-  [[113, -20], [150, -20], [150, -35], [115, -35], [113, -20]],
-  // Antarctica
-  [[-180, -75], [180, -75], [180, -85], [-180, -85], [-180, -75]]
-];
-
-function buildProceduralEarthTexture(): THREE.Texture {
-  const canvas = document.createElement("canvas");
-  canvas.width = 1024;
-  canvas.height = 512;
-  const ctx = canvas.getContext("2d")!;
-
-  // Deep space pure-black ocean base
-  ctx.fillStyle = "#030307";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-  // Neon teal grid coordinate matrix lines
-  ctx.strokeStyle = "rgba(20, 184, 166, 0.15)";
-  ctx.lineWidth = 0.5;
-  const gridStep = 32;
-  for (let x = 0; x < canvas.width; x += gridStep) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, canvas.height);
-    ctx.stroke();
-  }
-  for (let y = 0; y < canvas.height; y += gridStep) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(canvas.width, y);
-    ctx.stroke();
-  }
-
-  // Draw outline/glow for stylized shoreline vectors
-  ctx.fillStyle = "#0c172e"; // Dark slate blue neon core continents
-  ctx.strokeStyle = "#14b8a6"; // Bright neon teal borders
-  ctx.lineWidth = 1.5;
-
-  for (const c of STYLIZED_CONTINENTS) {
-    ctx.beginPath();
-    c.forEach(([lon, lat], i) => {
-      // Map spherical degrees to 2D projection
-      const x = ((lon + 180) / 360) * canvas.width;
-      const y = ((90 - lat) / 180) * canvas.height;
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.needsUpdate = true;
-  return texture;
+/** ECI km -> scene units, as a proper rotation (see header). */
+export function eciToScene(x: number, y: number, z: number): THREE.Vector3 {
+  return new THREE.Vector3(x / KM_PER_SCENE_UNIT, z / KM_PER_SCENE_UNIT, -y / KM_PER_SCENE_UNIT);
 }
+
+function scenePos(p: LivePosition): THREE.Vector3 {
+  return eciToScene(p.eci_x_km, p.eci_y_km, p.eci_z_km);
+}
+
+/** Unit vector to the Sun in ECI (Astronomical Almanac low-precision formula, ~0.01 deg). */
+export function sunDirectionEci(date: Date): [number, number, number] {
+  const n = date.getTime() / 86400000 + 2440587.5 - 2451545.0;
+  const rad = Math.PI / 180;
+  const L = 280.46 + 0.9856474 * n;
+  const g = (357.528 + 0.9856003 * n) * rad;
+  const lambda = (L + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad;
+  const eps = (23.439 - 0.0000004 * n) * rad;
+  return [Math.cos(lambda), Math.cos(eps) * Math.sin(lambda), Math.sin(eps) * Math.sin(lambda)];
+}
+
+const EARTH_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vNormalW;
+  varying vec3 vPosW;
+  void main() {
+    vUv = uv;
+    vNormalW = normalize(mat3(modelMatrix) * normal);
+    vec4 w = modelMatrix * vec4(position, 1.0);
+    vPosW = w.xyz;
+    gl_Position = projectionMatrix * viewMatrix * w;
+  }
+`;
+
+const EARTH_FRAGMENT = /* glsl */ `
+  uniform sampler2D dayMap;
+  uniform sampler2D nightMap;
+  uniform vec3 sunDir;
+  uniform float hasTextures;
+  varying vec2 vUv;
+  varying vec3 vNormalW;
+  varying vec3 vPosW;
+  void main() {
+    vec3 n = normalize(vNormalW);
+    float d = dot(n, normalize(sunDir));
+    float dayMix = smoothstep(-0.10, 0.14, d);
+    vec3 day = mix(vec3(0.05, 0.09, 0.16), texture2D(dayMap, vUv).rgb, hasTextures);
+    vec3 night = texture2D(nightMap, vUv).rgb * hasTextures;
+    vec3 lit = day * (0.22 + 0.95 * max(d, 0.0));
+    vec3 dark = day * 0.11 + night * vec3(1.25, 1.1, 0.85);
+    vec3 color = mix(dark, lit, dayMix);
+    vec3 viewDir = normalize(cameraPosition - vPosW);
+    float rim = pow(1.0 - max(dot(n, viewDir), 0.0), 3.0);
+    color += vec3(0.32, 0.56, 1.0) * rim * (0.12 + 0.45 * dayMix);
+    gl_FragColor = vec4(color, 1.0);
+  }
+`;
+
+const ATMOSPHERE_VERTEX = /* glsl */ `
+  varying vec3 vNormalV;
+  varying vec3 vNormalW;
+  void main() {
+    vNormalV = normalize(normalMatrix * normal);
+    vNormalW = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const ATMOSPHERE_FRAGMENT = /* glsl */ `
+  uniform vec3 sunDir;
+  varying vec3 vNormalV;
+  varying vec3 vNormalW;
+  void main() {
+    float i = pow(max(0.62 - dot(vNormalV, vec3(0.0, 0.0, 1.0)), 0.0), 3.0);
+    float day = smoothstep(-0.35, 0.4, dot(-normalize(vNormalW), normalize(sunDir)));
+    gl_FragColor = vec4(vec3(0.35, 0.62, 1.0), 1.0) * i * (0.35 + 0.95 * day);
+  }
+`;
 
 interface GlobeProps {
   selectedEntity?: LivePosition | null;
@@ -101,517 +130,262 @@ interface GlobeProps {
 
 export default function Globe({ selectedEntity, selectedEntityId, onSelectEntity, onStatsLoaded, orbitEllipse, positions, trajectoryPoints }: GlobeProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [objectCount, setObjectCount] = useState(0);
-  const [loading, setLoading] = useState(true);
 
-  // Keep references to access inside dynamic effects
   const sceneRef = useRef<THREE.Scene | null>(null);
   const instancedMeshRef = useRef<THREE.InstancedMesh | null>(null);
   const instancedPositionsRef = useRef<LivePosition[]>([]);
-  const markerDataRef = useRef<Map<number, LivePosition>>(new Map());
-  
-  // Custom overlays (orbit line, ground track line, ascent trajectory)
   const orbitLineRef = useRef<THREE.LineLoop | null>(null);
-  const groundTrackLineRef = useRef<THREE.LineLoop | null>(null);
   const ascentGroupRef = useRef<THREE.Group | null>(null);
-
-  // Camera state triggers
   const setCameraSphericalRef = useRef<((theta: number, phi: number, radius?: number) => void) | null>(null);
-  const altitudePointerRef = useRef<HTMLDivElement>(null);
+  const rebuildMarkersRef = useRef<((positions: LivePosition[]) => void) | null>(null);
+  const selectedEntityIdRef = useRef(selectedEntityId);
+  const paintMarkersRef = useRef<((mesh: THREE.InstancedMesh, list: LivePosition[], id: number | null | undefined) => void) | null>(null);
 
-  // Keep refs for callback functions to avoid re-triggering the main useEffect
   const onSelectEntityRef = useRef(onSelectEntity);
   const onStatsLoadedRef = useRef(onStatsLoaded);
-  
-  useEffect(() => {
-    onSelectEntityRef.current = onSelectEntity;
-  }, [onSelectEntity]);
+  useEffect(() => { onSelectEntityRef.current = onSelectEntity; }, [onSelectEntity]);
+  useEffect(() => { onStatsLoadedRef.current = onStatsLoaded; }, [onStatsLoaded]);
 
   useEffect(() => {
-    onStatsLoadedRef.current = onStatsLoaded;
-  }, [onStatsLoaded]);
-
-  const rebuildMarkersRef = useRef<((positions: LivePosition[]) => void) | null>(null);
-
-  useEffect(() => {
-    if (rebuildMarkersRef.current && positions !== undefined) {
-      rebuildMarkersRef.current(positions);
-      setLoading(false);
-    }
+    if (rebuildMarkersRef.current && positions !== undefined) rebuildMarkersRef.current(positions);
   }, [positions]);
 
-  // Sync statistics back to parent dashboard on stats loading
-  const triggerStatsCallback = (positions: LivePosition[]) => {
+  const triggerStatsCallback = (list: LivePosition[]) => {
     if (!onStatsLoadedRef.current) return;
-    const total = positions.length;
-    let payloads = 0;
-    let debris = 0;
-    let rockets = 0;
-    positions.forEach(p => {
+    let payloads = 0, debris = 0, rockets = 0;
+    list.forEach((p) => {
       if (p.object_type === "payload") payloads++;
       else if (p.object_type === "debris") debris++;
       else if (p.object_type === "rocket_body") rockets++;
     });
-    onStatsLoadedRef.current({ total, payloads, debris, rockets });
+    onStatsLoadedRef.current({ total: list.length, payloads, debris, rockets });
   };
 
-  // Camera target fly-to controller
-  useEffect(() => {
-    if (!selectedEntityId || !setCameraSphericalRef.current) return;
-    const match = instancedPositionsRef.current.find(p => p.entity_id === selectedEntityId);
-    if (!match) return;
-
-    // Retrieve scene position coordinates
-    const sx = eciToSceneUnits(match.eci_x_km, KM_PER_SCENE_UNIT);
-    const sy = eciToSceneUnits(match.eci_z_km, KM_PER_SCENE_UNIT);
-    const sz = eciToSceneUnits(match.eci_y_km, KM_PER_SCENE_UNIT);
-    const posRadius = Math.sqrt(sx * sx + sy * sy + sz * sz);
-
-    if (posRadius > 0) {
-      // Convert to spherical coords
-      const phi = Math.acos(sy / posRadius);
-      const theta = Math.atan2(sz, sx);
-      
-      // Move camera slightly outward to look at it
-      setCameraSphericalRef.current(theta, phi, 5.0);
+  const focusOn = (v: THREE.Vector3) => {
+    const r = v.length();
+    if (r > 0 && setCameraSphericalRef.current) {
+      // Stay outside the object's own shell (GEO is ~13 scene units), so it is never behind the camera.
+      setCameraSphericalRef.current(Math.atan2(v.z, v.x), Math.acos(v.y / r), Math.min(24, Math.max(FOCUS_CAMERA_RADIUS, r * 1.7)));
     }
-  }, [selectedEntityId]);
+  };
 
-  // Dynamic Orbit & Ground-track Line Renderer
+  // Selected object's orbit: one white dashed ring (no projected "ground track":
+  // an inertial orbit projected onto the sphere is not a ground track).
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
-
-    // 1. Clear previous drawings
     if (orbitLineRef.current) {
       scene.remove(orbitLineRef.current);
       orbitLineRef.current.geometry.dispose();
       (orbitLineRef.current.material as THREE.Material).dispose();
       orbitLineRef.current = null;
     }
-    if (groundTrackLineRef.current) {
-      scene.remove(groundTrackLineRef.current);
-      groundTrackLineRef.current.geometry.dispose();
-      (groundTrackLineRef.current.material as THREE.Material).dispose();
-      groundTrackLineRef.current = null;
-    }
-
     if (!orbitEllipse || orbitEllipse.length === 0) return;
-
-    // 2. Draw Orbit Ellipse Line
-    const orbitPoints = orbitEllipse.map(p => new THREE.Vector3(
-      eciToSceneUnits(p.x, KM_PER_SCENE_UNIT),
-      eciToSceneUnits(p.z, KM_PER_SCENE_UNIT), // z-axis mapping
-      eciToSceneUnits(p.y, KM_PER_SCENE_UNIT)
-    ));
-    const orbitGeom = new THREE.BufferGeometry().setFromPoints(orbitPoints);
-    const orbitMat = new THREE.LineBasicMaterial({
-      color: 0xf59e0b, // Amber yellow
-      transparent: true,
-      opacity: 0.85,
-    });
-    const orbitLoop = new THREE.LineLoop(orbitGeom, orbitMat);
-    scene.add(orbitLoop);
-    orbitLineRef.current = orbitLoop;
-
-    // 3. Draw Projected Ground Track Line (Projected to radius ~1.008 mapped above Earth surface)
-    const trackPoints = orbitPoints.map(p => {
-      const norm = p.clone().normalize();
-      return norm.multiplyScalar(EARTH_RADIUS_SCENE * 1.008);
-    });
-    const trackGeom = new THREE.BufferGeometry().setFromPoints(trackPoints);
-    const trackMat = new THREE.LineBasicMaterial({
-      color: 0xef4444, // Tactical Red
-      transparent: true,
-      opacity: 0.6,
-    });
-    const trackLoop = new THREE.LineLoop(trackGeom, trackMat);
-    scene.add(trackLoop);
-    groundTrackLineRef.current = trackLoop;
-
+    const geom = new THREE.BufferGeometry().setFromPoints(orbitEllipse.map((p) => eciToScene(p.x, p.y, p.z)));
+    const mat = new THREE.LineDashedMaterial({ color: 0xffffff, transparent: true, opacity: 0.8, dashSize: 0.06, gapSize: 0.04 });
+    const loop = new THREE.LineLoop(geom, mat);
+    loop.computeLineDistances();
+    scene.add(loop);
+    orbitLineRef.current = loop;
   }, [orbitEllipse]);
 
-  // Dynamic Ascent Trajectory & Stage Markers Renderer
+  // Ascent trajectory overlay (used by the Plan tab in later steps).
   useEffect(() => {
     const scene = sceneRef.current;
     if (!scene) return;
-
     if (ascentGroupRef.current) {
       scene.remove(ascentGroupRef.current);
-      ascentGroupRef.current.children.forEach(child => {
-        if ("geometry" in child && child.geometry) (child as any).geometry.dispose();
-        if ("material" in child && child.material) (child as any).material.dispose();
+      ascentGroupRef.current.children.forEach((child: any) => {
+        child.geometry?.dispose();
+        child.material?.dispose();
       });
       ascentGroupRef.current = null;
     }
-
     if (!trajectoryPoints || trajectoryPoints.length === 0) return;
-
     const group = new THREE.Group();
-
-    // 1. Ascent Arc Line
-    const pts = trajectoryPoints.map(p => new THREE.Vector3(
-      eciToSceneUnits(p.pos_eci[0], KM_PER_SCENE_UNIT),
-      eciToSceneUnits(p.pos_eci[2], KM_PER_SCENE_UNIT),
-      eciToSceneUnits(p.pos_eci[1], KM_PER_SCENE_UNIT)
+    const pts = trajectoryPoints.map((p) => eciToScene(p.pos_eci[0], p.pos_eci[1], p.pos_eci[2]));
+    group.add(new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }),
     ));
-    const geom = new THREE.BufferGeometry().setFromPoints(pts);
-    const mat = new THREE.LineBasicMaterial({
-      color: 0x38bdf8, // Sky blue glowing trajectory arc
-      linewidth: 2,
-      transparent: true,
-      opacity: 0.95,
+    [pts[0], pts[pts.length - 1]].forEach((pt) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 12), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+      m.position.copy(pt);
+      group.add(m);
     });
-    const line = new THREE.Line(geom, mat);
-    group.add(line);
-
-    // Helper for stage markers
-    const addStageMarker = (pos: THREE.Vector3, colorHex: number, scale: number) => {
-      const markerGeom = new THREE.SphereGeometry(scale, 12, 12);
-      const markerMat = new THREE.MeshBasicMaterial({ color: colorHex });
-      const markerMesh = new THREE.Mesh(markerGeom, markerMat);
-      markerMesh.position.copy(pos);
-      group.add(markerMesh);
-    };
-
-    // 2. Launch Origin (t=0) - Green
-    if (pts.length > 0) addStageMarker(pts[0], 0x10b981, 0.04);
-
-    // 3. MECO Marker (approx t=154) - Amber
-    const mecoIdx = trajectoryPoints.findIndex(p => p.t_sec >= 150);
-    if (mecoIdx !== -1 && mecoIdx < pts.length) {
-      addStageMarker(pts[mecoIdx], 0xf59e0b, 0.045);
-    }
-
-    // 4. SECO Marker (approx t=494) - Crimson
-    const secoIdx = trajectoryPoints.findIndex(p => p.t_sec >= 480);
-    if (secoIdx !== -1 && secoIdx < pts.length) {
-      addStageMarker(pts[secoIdx], 0xef4444, 0.045);
-    }
-
-    // 5. Final Orbital Insertion Point - Bright White Ring
-    if (pts.length > 1) {
-      const endPt = pts[pts.length - 1];
-      addStageMarker(endPt, 0xffffff, 0.05);
-    }
-
     scene.add(group);
     ascentGroupRef.current = group;
-
-    // Move camera to look at launch trajectory origin
-    if (pts.length > 0 && setCameraSphericalRef.current) {
-      const p0 = pts[0];
-      const radius = p0.length();
-      if (radius > 0) {
-        const phi = Math.acos(p0.y / radius);
-        const theta = Math.atan2(p0.z, p0.x);
-        setCameraSphericalRef.current(theta, phi, 5.0);
-      }
-    }
+    if (pts.length > 0) focusOn(pts[0]);
   }, [trajectoryPoints]);
 
-  // Main canvas initialization
+  // Scene set-up
   useEffect(() => {
     if (!containerRef.current) return;
     const container = containerRef.current;
 
     const scene = new THREE.Scene();
     sceneRef.current = scene;
-    scene.fog = new THREE.FogExp2(new THREE.Color(VOID_COLOR), 0.05); // space-fog blending far objects into deep space background
 
-    const camera = new THREE.PerspectiveCamera(
-      50,
-      container.clientWidth / container.clientHeight,
-      0.1,
-      1000
-    );
-
+    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 1000);
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(container.clientWidth, container.clientHeight);
-    renderer.setPixelRatio(window.devicePixelRatio);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     container.appendChild(renderer.domElement);
 
-    // Starfield outer orbits
-    const starGeometry = new THREE.BufferGeometry();
-    const starCount = 3000;
+    // Star field (procedural points; no image assets)
+    const starCount = 2600;
     const starPositions = new Float32Array(starCount * 3);
+    const starColors = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
-      const r = 180 + Math.random() * 155;
+      const r = 300 + Math.random() * 200;
       const theta = Math.random() * Math.PI * 2;
       const phi = Math.acos(2 * Math.random() - 1);
-      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      starPositions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
-      starPositions[i * 3 + 2] = r * Math.cos(phi);
+      starPositions.set([r * Math.sin(phi) * Math.cos(theta), r * Math.cos(phi), r * Math.sin(phi) * Math.sin(theta)], i * 3);
+      const b = 0.35 + Math.random() * 0.55;
+      starColors.set([b, b, b * (0.95 + Math.random() * 0.1)], i * 3);
     }
+    const starGeometry = new THREE.BufferGeometry();
     starGeometry.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
-    scene.add(new THREE.Points(starGeometry, new THREE.PointsMaterial({ color: 0x64748b, size: 0.05 })));
+    starGeometry.setAttribute("color", new THREE.BufferAttribute(starColors, 3));
+    const starMaterial = new THREE.PointsMaterial({ size: 1.1, sizeAttenuation: false, vertexColors: true });
+    scene.add(new THREE.Points(starGeometry, starMaterial));
 
-    // Earth Sphere
-    const earthGeometry = new THREE.SphereGeometry(EARTH_RADIUS_SCENE, 64, 64);
-    const fallbackTexture = buildProceduralEarthTexture();
-    const earthMaterial = new THREE.MeshLambertMaterial({
-      map: fallbackTexture,
-    });
+    // Earth (day/night shader)
+    const sun = new THREE.Vector3();
+    const updateSun = () => {
+      const [sx, sy, sz] = sunDirectionEci(new Date());
+      sun.copy(eciToScene(sx, sy, sz)).normalize();
+    };
+    updateSun();
+    const placeholder = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+    placeholder.needsUpdate = true;
+    const earthUniforms = {
+      dayMap: { value: placeholder as THREE.Texture },
+      nightMap: { value: placeholder as THREE.Texture },
+      sunDir: { value: sun },
+      hasTextures: { value: 0 },
+    };
+    const earthGeometry = new THREE.SphereGeometry(EARTH_RADIUS_SCENE, 96, 96);
+    const earthMaterial = new THREE.ShaderMaterial({ uniforms: earthUniforms, vertexShader: EARTH_VERTEX, fragmentShader: EARTH_FRAGMENT });
     const earthMesh = new THREE.Mesh(earthGeometry, earthMaterial);
     scene.add(earthMesh);
 
-    // Gorgeous holographic wireframe grid overlay
-    const gridGeometry = new THREE.SphereGeometry(EARTH_RADIUS_SCENE * 1.002, 36, 18);
-    const gridMaterial = new THREE.MeshBasicMaterial({
-      color: 0x14b8a6, // teal grid wireframe
-      wireframe: true,
+    const loader = new THREE.TextureLoader();
+    const loaded: THREE.Texture[] = [];
+    let pending = 2;
+    const onTexture = (key: "dayMap" | "nightMap") => (tex: THREE.Texture) => {
+      tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      earthUniforms[key].value = tex;
+      loaded.push(tex);
+      if (--pending === 0) earthUniforms.hasTextures.value = 1;
+    };
+    loader.load(DAY_TEXTURE, onTexture("dayMap"));
+    loader.load(NIGHT_TEXTURE, onTexture("nightMap"));
+
+    // Atmosphere glow
+    const atmosphereGeometry = new THREE.SphereGeometry(EARTH_RADIUS_SCENE * 1.06, 64, 64);
+    const atmosphereMaterial = new THREE.ShaderMaterial({
+      uniforms: { sunDir: { value: sun } },
+      vertexShader: ATMOSPHERE_VERTEX,
+      fragmentShader: ATMOSPHERE_FRAGMENT,
+      side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
       transparent: true,
-      opacity: 0.12
-    });
-    const gridMesh = new THREE.Mesh(gridGeometry, gridMaterial);
-    scene.add(gridMesh);
-
-    // Load the original full-color Earth texture, retaining the procedural map as a fallback.
-    new THREE.TextureLoader().load(
-      EARTH_TEXTURE_URL,
-      (tex) => {
-        earthMaterial.map = tex;
-        earthMaterial.needsUpdate = true;
-      },
-      undefined,
-      () => { /* Procedural texture remains as a no-network fallback. */ }
-    );
-
-    // Realistic atmosphere glow (thin teal rim)
-    const atmosphereGeometry = new THREE.SphereGeometry(EARTH_RADIUS_SCENE * 1.015, 64, 64);
-    const atmosphereMaterial = new THREE.MeshBasicMaterial({
-      color: 0x14b8a6, transparent: true, opacity: 0.1, side: THREE.BackSide,
+      depthWrite: false,
     });
     scene.add(new THREE.Mesh(atmosphereGeometry, atmosphereMaterial));
 
-    // Glowing selected target spark ring
-    const selectionRingGeometry = new THREE.RingGeometry(0.06, 0.09, 16);
-    const selectionRingMaterial = new THREE.MeshBasicMaterial({
-      color: 0xf59e0b, // glowing amber selected ping
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.85
-    });
+    // Selection ring (camera-facing)
+    const selectionRingGeometry = new THREE.RingGeometry(0.07, 0.095, 32);
+    const selectionRingMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
     const selectionRing = new THREE.Mesh(selectionRingGeometry, selectionRingMaterial);
     selectionRing.visible = false;
     scene.add(selectionRing);
 
-    // Uniform, bright SSA space intelligence lighting scheme
-    scene.add(new THREE.AmbientLight(0xffffff, 1.2)); // bright uniform ambient light so Earth is visible all side
-    const sunLight = new THREE.DirectionalLight(0xffffff, 1.6); // strong primary daylight key
-    sunLight.position.set(8, 2, 8);
-    scene.add(sunLight);
-    const backSunLight = new THREE.DirectionalLight(0xffffff, 1.2); // fill light for opposite side to eliminate black shadows
-    backSunLight.position.set(-8, -2, -8);
-    scene.add(backSunLight);
-
-    // 3D Visual Orbital Shell Overlays (LEO, MEO, GEO boundaries)
-    const shellsGroup = new THREE.Group();
-    scene.add(shellsGroup);
-
-    const createBoundaryRing = (radius: number, colorHex: number, opacity: number, dashed: boolean) => {
-      const points = [];
-      const steps = 120;
-      for (let i = 0; i <= steps; i++) {
-        const theta = (i / steps) * Math.PI * 2;
-        points.push(new THREE.Vector3(Math.cos(theta) * radius, 0, Math.sin(theta) * radius));
-      }
-      const geometry = new THREE.BufferGeometry().setFromPoints(points);
-      let material;
-      if (dashed) {
-        material = new THREE.LineDashedMaterial({
-          color: colorHex,
-          transparent: true,
-          opacity,
-          dashSize: 0.15,
-          gapSize: 0.10,
-          scale: 1
-        });
-      } else {
-        material = new THREE.LineBasicMaterial({
-          color: colorHex,
-          transparent: true,
-          opacity
-        });
-      }
-      const line = new THREE.Line(geometry, material);
-      if (dashed) line.computeLineDistances();
-      return line;
-    };
-
-    shellsGroup.add(createBoundaryRing(2.62, 0x14b8a6, 0.40, false)); // LEO boundary equatorial ring
-    shellsGroup.add(createBoundaryRing(8.33, 0xf59e0b, 0.30, true));  // MEO boundary equatorial ring
-    shellsGroup.add(createBoundaryRing(13.22, 0xa21caf, 0.30, true)); // GEO boundary equatorial ring
-
     let instancedMesh: THREE.InstancedMesh | null = null;
+    const markerGeometry = new THREE.SphereGeometry(0.0072, 6, 6);
 
-    function rebuildMarkers(positions: LivePosition[]) {
+    function paintMarkers(mesh: THREE.InstancedMesh, list: LivePosition[], selectedId: number | null | undefined) {
+      const m = new THREE.Matrix4();
+      const c = new THREE.Color();
+      const q = new THREE.Quaternion();
+      const s = new THREE.Vector3();
+      const hasSelection = selectedId != null && list.some((p) => p.entity_id === selectedId);
+      list.forEach((pos, idx) => {
+        const isSelected = pos.entity_id === selectedId;
+        const k = hasSelection ? (isSelected ? 3.2 : 0.85) : 1;
+        s.set(k, k, k);
+        m.compose(scenePos(pos), q, s);
+        mesh.setMatrixAt(idx, m);
+        c.set(isSelected ? "#ffffff" : colorFor(pos));
+        if (hasSelection && !isSelected) c.multiplyScalar(0.45);
+        mesh.setColorAt(idx, c);
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+
+    function rebuildMarkers(list: LivePosition[]) {
       if (instancedMesh) {
         scene.remove(instancedMesh);
-        instancedMesh.geometry.dispose();
         (instancedMesh.material as THREE.Material).dispose();
+        instancedMesh.dispose();
         instancedMesh = null;
       }
-
-      const count = positions.length;
-      if (count === 0) {
+      instancedPositionsRef.current = list;
+      triggerStatsCallback(list);
+      if (list.length === 0) {
         instancedMeshRef.current = null;
-        instancedPositionsRef.current = [];
-        setObjectCount(0);
-        triggerStatsCallback([]);
         return;
       }
-
-      const geometry = new THREE.SphereGeometry(0.012, 6, 6);
-      const material = new THREE.MeshBasicMaterial({
-        transparent: true,
-        opacity: 0.95
-      });
-      
-      instancedMesh = new THREE.InstancedMesh(geometry, material, count);
+      instancedMesh = new THREE.InstancedMesh(markerGeometry, new THREE.MeshBasicMaterial(), list.length);
       instancedMeshRef.current = instancedMesh;
-      
-      const tempMatrix = new THREE.Matrix4();
-      const tempColor = new THREE.Color();
-      const tempPosition = new THREE.Vector3();
-      const tempScale = new THREE.Vector3();
-      const tempRotation = new THREE.Quaternion();
-
-      const currentSelectedId = selectedEntityIdRef.current;
-      // A catalogue selection can survive even when its current position is
-      // unavailable. Do not dim the complete scene in that case.
-      const hasSelection = currentSelectedId !== undefined
-        && currentSelectedId !== null
-        && positions.some((position) => position.entity_id === currentSelectedId);
-
-      positions.forEach((pos, idx) => {
-        const sx = eciToSceneUnits(pos.eci_x_km, KM_PER_SCENE_UNIT);
-        const sy = eciToSceneUnits(pos.eci_z_km, KM_PER_SCENE_UNIT);
-        const sz = eciToSceneUnits(pos.eci_y_km, KM_PER_SCENE_UNIT);
-        tempPosition.set(sx, sy, sz);
-
-        const isSelected = pos.entity_id === currentSelectedId;
-        
-        if (hasSelection) {
-          if (isSelected) {
-            tempScale.set(2.5, 2.5, 2.5);
-          } else {
-            tempScale.set(0.6, 0.6, 0.6);
-          }
-        } else {
-          tempScale.set(1.0, 1.0, 1.0);
-        }
-
-        tempMatrix.compose(tempPosition, tempRotation, tempScale);
-        instancedMesh!.setMatrixAt(idx, tempMatrix);
-
-        const colorHex = getObjectColor(pos);
-        tempColor.setHex(colorHex);
-
-        if (hasSelection && !isSelected) {
-          tempColor.multiplyScalar(0.18);
-        }
-
-        instancedMesh!.setColorAt(idx, tempColor);
-      });
-
-      instancedMesh.instanceMatrix.needsUpdate = true;
-      if (instancedMesh.instanceColor) {
-        instancedMesh.instanceColor.needsUpdate = true;
-      }
-
+      paintMarkers(instancedMesh, list, selectedEntityIdRef.current);
       scene.add(instancedMesh);
-      instancedPositionsRef.current = positions;
-
-      setObjectCount(count);
-      triggerStatsCallback(positions);
-
-      // Perform camera fly-to on rebuild if selected entity is present
-      if (currentSelectedId && setCameraSphericalRef.current) {
-        const match = positions.find(p => p.entity_id === currentSelectedId);
-        if (match) {
-          const sx = eciToSceneUnits(match.eci_x_km, KM_PER_SCENE_UNIT);
-          const sy = eciToSceneUnits(match.eci_z_km, KM_PER_SCENE_UNIT);
-          const sz = eciToSceneUnits(match.eci_y_km, KM_PER_SCENE_UNIT);
-          const posRadius = Math.sqrt(sx * sx + sy * sy + sz * sz);
-          if (posRadius > 0) {
-            const phi = Math.acos(sy / posRadius);
-            const theta = Math.atan2(sz, sx);
-            setCameraSphericalRef.current(theta, phi, 5.0);
-          }
-        }
-      }
     }
-
     rebuildMarkersRef.current = rebuildMarkers;
+    paintMarkersRef.current = paintMarkers;
 
-    if (positions !== undefined) {
-      rebuildMarkers(positions);
-      setLoading(false);
-    } else {
-      fetchBulkPositions(undefined, 20000)
-        .then((p) => {
-          rebuildMarkers(p);
-          setLoading(false);
-        })
-        .catch((err) => console.error("Initial orbit load failed", err));
-    }
+    if (positions !== undefined) rebuildMarkers(positions);
+    else fetchBulkPositions(undefined, 20000).then(rebuildMarkers).catch((err) => console.error("Initial orbit load failed", err));
 
-    // Raycast hit handler
+    // Picking
     const raycaster = new THREE.Raycaster();
     const mouse = new THREE.Vector2();
-
-    function pickAt(clientX: number, clientY: number): LivePosition | null {
-      if (!instancedMesh) return null;
-      const rect = renderer.domElement.getBoundingClientRect();
-      mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-      mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
-      raycaster.setFromCamera(mouse, camera);
-      const intersects = raycaster.intersectObject(instancedMesh);
-      if (intersects.length === 0) return null;
-      const instanceId = intersects[0].instanceId;
-      if (instanceId === undefined) return null;
-      return instancedPositionsRef.current[instanceId] ?? null;
-    }
-
+    let downX = 0, downY = 0;
     function onClick(event: MouseEvent) {
-      const hit = pickAt(event.clientX, event.clientY);
-      if (hit && onSelectEntityRef.current) {
-        onSelectEntityRef.current(hit);
-      }
+      if (!instancedMesh || Math.hypot(event.clientX - downX, event.clientY - downY) > 4) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      mouse.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(mouse, camera);
+      const hit = raycaster.intersectObject(instancedMesh)[0];
+      const p = hit?.instanceId !== undefined ? instancedPositionsRef.current[hit.instanceId] : null;
+      if (p && onSelectEntityRef.current) onSelectEntityRef.current(p);
     }
     renderer.domElement.addEventListener("click", onClick);
 
-    // Camera variables
+    // Camera (orbit around origin)
     let isDragging = false;
     let lastX = 0, lastY = 0;
-    let cameraTheta = Math.PI / 2, cameraPhi = 1.2, cameraRadius = 5.1;
+    let cameraTheta = Math.PI / 2, cameraPhi = 1.25, cameraRadius = DEFAULT_CAMERA_RADIUS;
     let targetTheta = cameraTheta, targetPhi = cameraPhi, targetRadius = cameraRadius;
     let isInterpolating = false;
-
-    function updateCameraFromSpherical() {
+    function updateCamera() {
       camera.position.set(
         cameraRadius * Math.sin(cameraPhi) * Math.cos(cameraTheta),
         cameraRadius * Math.cos(cameraPhi),
-        cameraRadius * Math.sin(cameraPhi) * Math.sin(cameraTheta)
+        cameraRadius * Math.sin(cameraPhi) * Math.sin(cameraTheta),
       );
       camera.lookAt(0, 0, 0);
     }
-    updateCameraFromSpherical();
-
-    // Camera spherical updater
-    setCameraSphericalRef.current = (theta: number, phi: number, radius = 5.0) => {
+    updateCamera();
+    setCameraSphericalRef.current = (theta, phi, radius = FOCUS_CAMERA_RADIUS) => {
       targetTheta = theta;
-      targetPhi = phi;
+      targetPhi = Math.max(0.2, Math.min(Math.PI - 0.2, phi));
       targetRadius = radius;
       isInterpolating = true;
     };
-
-    const onMouseDown = (e: MouseEvent) => {
-      isDragging = true;
-      lastX = e.clientX;
-      lastY = e.clientY;
-    };
+    const onMouseDown = (e: MouseEvent) => { isDragging = true; lastX = downX = e.clientX; lastY = downY = e.clientY; };
     const onMouseUp = () => { isDragging = false; };
     const onMouseMove = (e: MouseEvent) => {
       if (!isDragging) return;
@@ -619,260 +393,107 @@ export default function Globe({ selectedEntity, selectedEntityId, onSelectEntity
       cameraPhi = Math.max(0.2, Math.min(Math.PI - 0.2, cameraPhi - (e.clientY - lastY) * 0.005));
       lastX = e.clientX;
       lastY = e.clientY;
-      
-      targetTheta = cameraTheta;
-      targetPhi = cameraPhi;
       isInterpolating = false;
-      
-      updateCameraFromSpherical();
+      updateCamera();
     };
     const onWheel = (e: WheelEvent) => {
-      cameraRadius = Math.max(2.5, Math.min(15.0, cameraRadius + e.deltaY * 0.005));
-      
-      targetRadius = cameraRadius;
+      e.preventDefault();
+      cameraRadius = Math.max(2.6, Math.min(24, cameraRadius + e.deltaY * 0.006));
       isInterpolating = false;
-      
-      updateCameraFromSpherical();
+      updateCamera();
     };
-
     renderer.domElement.addEventListener("mousedown", onMouseDown);
     window.addEventListener("mouseup", onMouseUp);
     window.addEventListener("mousemove", onMouseMove);
     renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
 
-    // Dynamic rotation & sparking animation loop
-    let rafId: number;
+    let rafId = 0;
+    let lastSunUpdate = 0;
+    const ringPos = new THREE.Vector3();
+    const ringMatrix = new THREE.Matrix4();
     function animate() {
       rafId = requestAnimationFrame(animate);
-      
       if (isInterpolating) {
-        let thetaDiff = targetTheta - cameraTheta;
-        while (thetaDiff < -Math.PI) thetaDiff += Math.PI * 2;
-        while (thetaDiff > Math.PI) thetaDiff -= Math.PI * 2;
-
-        cameraTheta += thetaDiff * 0.08;
+        let dTheta = targetTheta - cameraTheta;
+        while (dTheta < -Math.PI) dTheta += Math.PI * 2;
+        while (dTheta > Math.PI) dTheta -= Math.PI * 2;
+        cameraTheta += dTheta * 0.08;
         cameraPhi += (targetPhi - cameraPhi) * 0.08;
         cameraRadius += (targetRadius - cameraRadius) * 0.08;
-
-        if (Math.abs(thetaDiff) < 0.001 && Math.abs(targetPhi - cameraPhi) < 0.001 && Math.abs(targetRadius - cameraRadius) < 0.001) {
-          cameraTheta = targetTheta;
-          cameraPhi = targetPhi;
-          cameraRadius = targetRadius;
+        if (Math.abs(dTheta) < 0.001 && Math.abs(targetPhi - cameraPhi) < 0.001 && Math.abs(targetRadius - cameraRadius) < 0.001) {
           isInterpolating = false;
         }
-        updateCameraFromSpherical();
+        updateCamera();
       }
-
-      // Update altitude HUD overlay cursor position and label dynamically
-      if (altitudePointerRef.current) {
-        const maxR = 15.0;
-        const minR = 2.5;
-        const pct = Math.max(0, Math.min(100, ((maxR - cameraRadius) / (maxR - minR)) * 100));
-        altitudePointerRef.current.style.top = `${15 + pct * 0.7}%`;
-        
-        const altKm = Math.round((cameraRadius * (6378.137 / 2)) - 6378.137);
-        const pVal = altitudePointerRef.current.querySelector("span");
-        if (pVal) {
-          pVal.textContent = `${altKm.toLocaleString()} KM`;
-        }
+      const now = Date.now();
+      if (now - lastSunUpdate > 10_000) {
+        updateSun();
+        lastSunUpdate = now;
       }
+      earthMesh.rotation.y = gmstRadians(new Date(now));
 
-      const angle = gmstRadians(new Date());
-      earthMesh.rotation.y = angle;
-      gridMesh.rotation.y = angle;
-
-      // Pulse and orient selected target ring
-      const currentSelectedId = selectedEntityIdRef.current;
-      if (currentSelectedId && instancedMesh) {
-        const idx = instancedPositionsRef.current.findIndex(p => p.entity_id === currentSelectedId);
-        if (idx !== -1) {
-          const tempMatrix = new THREE.Matrix4();
-          instancedMesh.getMatrixAt(idx, tempMatrix);
-          const position = new THREE.Vector3();
-          position.setFromMatrixPosition(tempMatrix);
-          
-          selectionRing.position.copy(position);
-          selectionRing.lookAt(camera.position);
-          
-          const pulse = 1.0 + 0.45 * Math.sin(Date.now() * 0.009);
-          selectionRing.scale.set(pulse, pulse, pulse);
-          selectionRing.visible = true;
-        } else {
-          selectionRing.visible = false;
-        }
+      const selId = selectedEntityIdRef.current;
+      const idx = selId != null && instancedMesh ? instancedPositionsRef.current.findIndex((p) => p.entity_id === selId) : -1;
+      if (idx !== -1 && instancedMesh) {
+        instancedMesh.getMatrixAt(idx, ringMatrix);
+        ringPos.setFromMatrixPosition(ringMatrix);
+        selectionRing.position.copy(ringPos);
+        selectionRing.lookAt(camera.position);
+        const pulse = 1 + 0.25 * Math.sin(now * 0.004);
+        selectionRing.scale.set(pulse, pulse, pulse);
+        selectionRing.visible = true;
       } else {
         selectionRing.visible = false;
       }
-
       renderer.render(scene, camera);
     }
     animate();
 
-    function onResize() {
+    const resizeObserver = new ResizeObserver(() => {
+      if (!container.clientWidth || !container.clientHeight) return;
       camera.aspect = container.clientWidth / container.clientHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(container.clientWidth, container.clientHeight);
-    }
-    window.addEventListener("resize", onResize);
+    });
+    resizeObserver.observe(container);
 
     return () => {
       cancelAnimationFrame(rafId);
-      window.removeEventListener("resize", onResize);
+      resizeObserver.disconnect();
       window.removeEventListener("mouseup", onMouseUp);
       window.removeEventListener("mousemove", onMouseMove);
       renderer.domElement.removeEventListener("mousedown", onMouseDown);
       renderer.domElement.removeEventListener("wheel", onWheel);
       renderer.domElement.removeEventListener("click", onClick);
       container.removeChild(renderer.domElement);
-      
-      // Dispose materials & geometries to prevent GPU memory leak on double mount
       earthGeometry.dispose();
       earthMaterial.dispose();
-      fallbackTexture.dispose();
-      gridGeometry.dispose();
-      gridMaterial.dispose();
+      placeholder.dispose();
+      loaded.forEach((t) => t.dispose());
       atmosphereGeometry.dispose();
       atmosphereMaterial.dispose();
       selectionRingGeometry.dispose();
       selectionRingMaterial.dispose();
       starGeometry.dispose();
+      starMaterial.dispose();
+      markerGeometry.dispose();
       if (instancedMesh) {
-        instancedMesh.geometry.dispose();
         (instancedMesh.material as THREE.Material).dispose();
+        instancedMesh.dispose();
       }
-      
       renderer.dispose();
     };
   }, []);
 
-  const selectedEntityIdRef = useRef(selectedEntityId);
 
-  // In-place Selected Entity mesh matrix and zoom controller to prevent canvas re-mounts
+  // Selection: repaint in place and fly to the object.
   useEffect(() => {
     selectedEntityIdRef.current = selectedEntityId;
-
-    const instancedMesh = instancedMeshRef.current;
-    if (!instancedMesh) return;
-
-    const positions = instancedPositionsRef.current;
-    const count = positions.length;
-    if (count === 0) return;
-
-    const tempMatrix = new THREE.Matrix4();
-    const tempColor = new THREE.Color();
-    const tempPosition = new THREE.Vector3();
-    const tempScale = new THREE.Vector3();
-    const tempRotation = new THREE.Quaternion();
-
-    const hasSelection = selectedEntityId !== undefined
-      && selectedEntityId !== null
-      && positions.some((position) => position.entity_id === selectedEntityId);
-
-    positions.forEach((pos, idx) => {
-      const sx = eciToSceneUnits(pos.eci_x_km, KM_PER_SCENE_UNIT);
-      const sy = eciToSceneUnits(pos.eci_z_km, KM_PER_SCENE_UNIT);
-      const sz = eciToSceneUnits(pos.eci_y_km, KM_PER_SCENE_UNIT);
-      tempPosition.set(sx, sy, sz);
-
-      const isSelected = pos.entity_id === selectedEntityId;
-      if (hasSelection) {
-        if (isSelected) {
-          tempScale.set(2.5, 2.5, 2.5);
-        } else {
-          tempScale.set(0.6, 0.6, 0.6);
-        }
-      } else {
-        tempScale.set(1.0, 1.0, 1.0);
-      }
-
-      tempMatrix.compose(tempPosition, tempRotation, tempScale);
-      instancedMesh.setMatrixAt(idx, tempMatrix);
-
-      const colorHex = getObjectColor(pos);
-      tempColor.setHex(colorHex);
-      if (hasSelection && !isSelected) {
-        tempColor.multiplyScalar(0.18);
-      }
-      instancedMesh.setColorAt(idx, tempColor);
-    });
-
-    instancedMesh.instanceMatrix.needsUpdate = true;
-    if (instancedMesh.instanceColor) {
-      instancedMesh.instanceColor.needsUpdate = true;
-    }
-
-    // Camera zoom fly-to
-    const targetEntity = selectedEntity || positions.find(p => p.entity_id === selectedEntityId);
-    if (targetEntity && setCameraSphericalRef.current) {
-      const sx = eciToSceneUnits(targetEntity.eci_x_km, KM_PER_SCENE_UNIT);
-      const sy = eciToSceneUnits(targetEntity.eci_z_km, KM_PER_SCENE_UNIT);
-      const sz = eciToSceneUnits(targetEntity.eci_y_km, KM_PER_SCENE_UNIT);
-      const posRadius = Math.sqrt(sx * sx + sy * sy + sz * sz);
-      if (posRadius > 0) {
-        const phi = Math.acos(sy / posRadius);
-        const theta = Math.atan2(sz, sx);
-        setCameraSphericalRef.current(theta, phi, 5.0);
-      }
-    }
+    const mesh = instancedMeshRef.current;
+    if (mesh && paintMarkersRef.current) paintMarkersRef.current(mesh, instancedPositionsRef.current, selectedEntityId);
+    const target = selectedEntity || instancedPositionsRef.current.find((p) => p.entity_id === selectedEntityId);
+    if (target) focusOn(scenePos(target));
   }, [selectedEntity, selectedEntityId]);
 
-  return (
-    <div className="relative w-full h-full bg-black">
-      <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
-      
-      <div className="absolute top-4 left-4 bg-black/60 border border-white/10 rounded px-3 py-1 font-mono text-[10px] text-gray-400 select-none">
-        {loading ? "PARSING INGESTION REGISTRIES..." : `PLOTTED: ${objectCount.toLocaleString()} OBJECTS IN THIS VIEW`}
-      </div>
-
-      {/* ALTITUDE HUDS MEASURE OVERLAY */}
-      <div className="absolute left-6 top-1/4 bottom-1/4 w-12 border-l border-white/10 flex flex-col justify-between font-mono text-[8px] text-gray-500 pl-2.5 pointer-events-none select-none">
-        <div className="flex flex-col">
-          <span className="text-teal-400 font-bold uppercase tracking-wider text-[7.5px]">ALT SCALE</span>
-          <span className="h-px bg-white/20 my-1 w-6" />
-        </div>
-        <div className="text-left flex flex-col">
-          <span className="text-white font-semibold">GEO</span>
-          <span>35k km</span>
-        </div>
-        <div className="text-left flex flex-col">
-          <span className="text-white font-semibold">MEO</span>
-          <span>20k km</span>
-        </div>
-        <div className="text-left flex flex-col pt-4">
-          <span className="text-white font-semibold">LEO</span>
-          <span>2k km</span>
-        </div>
-        <div ref={altitudePointerRef} className="absolute left-0 w-3 h-px bg-teal-400 shadow-[0_0_8px_#14b8a6]" style={{ left: 0 }}>
-          <span className="absolute left-4 -top-1.5 bg-teal-950/80 border border-teal-500/30 px-1 py-0.5 rounded text-[8px] text-teal-300 font-bold whitespace-nowrap">
-            0 KM
-          </span>
-        </div>
-      </div>
-
-      {/* FLOATING TEXTURE & DESIGNATION COLOR LEGEND */}
-      <div className="absolute bottom-4 right-4 bg-black/75 border border-white/10 rounded-sm p-3 font-mono text-[9px] text-gray-400 space-y-1.5 min-w-[125px] select-none pointer-events-none">
-        <div className="text-white font-bold mb-1 border-b border-white/10 pb-1 text-[8px] tracking-wider">TRACKING LEGEND</div>
-        <div className="flex items-center gap-2">
-          <div className="w-2.5 h-2.5 rounded-full bg-[#ff00ff]" />
-          <span>ISS CORE VECTORS</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="w-2.5 h-2.5 rounded-full bg-[#d3a123]" />
-          <span>STARLINK CONSTELL</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="w-2.5 h-2.5 rounded-full bg-[#dddddd]" />
-          <span>ACTIVE PAYLOADS</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="w-2.5 h-2.5 rounded-full bg-[#777777]" />
-          <span>ROCKET BODIES</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="w-2.5 h-2.5 rounded-full bg-[#a61c28]" />
-          <span>DEBRIS FIELDS</span>
-        </div>
-      </div>
-    </div>
-  );
+  return <div ref={containerRef} className="absolute inset-0 cursor-grab active:cursor-grabbing" aria-label="Globe" />;
 }

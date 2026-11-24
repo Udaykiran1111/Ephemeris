@@ -26,7 +26,11 @@ const SUGGESTED_QUERIES = [
   "Recent maneuvers",
 ];
 
-export default function AssistantPanel() {
+export default function AssistantPanel({
+  suggestions = SUGGESTED_QUERIES,
+  heightClass = "h-[58vh]",
+  bare = false,
+}: { suggestions?: string[]; heightClass?: string; bare?: boolean } = {}) {
   const [messages, setMessages] = useState<Message[]>(() => {
     try {
       const saved = sessionStorage.getItem(STORAGE_KEY);
@@ -117,10 +121,10 @@ export default function AssistantPanel() {
   };
 
   return (
-    <div className="flex flex-col h-[58vh] text-[11px] font-mono bg-[#050505] border border-white/10 rounded-sm p-4 select-none">
+    <div className={`flex flex-col ${heightClass} text-[11px] font-mono select-none ${bare ? "" : "bg-[#050505] border border-white/10 rounded-sm p-4"}`}>
       
       {/* Monochrome Console Header */}
-      <div className="flex justify-between items-center mb-3 pb-2 border-b border-white/10 text-gray-300">
+      <div className={`${bare ? "hidden" : "flex"} justify-between items-center mb-3 pb-2 border-b border-white/10 text-gray-300`}>
         <div className="flex items-center gap-2">
           <span className="font-bold tracking-wider text-white">EPH // INTELLIGENCE TERMINAL</span>
         </div>
@@ -256,7 +260,7 @@ export default function AssistantPanel() {
 
       {/* Query Suggestions */}
       <div className="flex flex-wrap gap-1.5 mb-2 select-none">
-        {SUGGESTED_QUERIES.map((q) => (
+        {suggestions.map((q) => (
           <button
             key={q}
             type="button"

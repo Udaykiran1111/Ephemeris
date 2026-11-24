@@ -244,7 +244,7 @@ export default function JourneyPanel({ entityId }: { entityId: number }) {
 
         {activeSubTab === "intel" && (
           <div className="space-y-3">
-            <div className="text-[#f2ab3b] text-[10px] font-bold tracking-widest uppercase mb-1">Historical Trends & Incidents</div>
+            <div className="text-[#f2ab3b] text-[10px] font-bold tracking-widest uppercase mb-1">Element trends & incident index</div>
             
             {/* Trends sub-table */}
             <div className="grid grid-cols-2 gap-2 text-[10px] bg-white/5 p-2 border border-white/5 mb-2.5">
@@ -262,15 +262,19 @@ export default function JourneyPanel({ entityId }: { entityId: number }) {
               </div>
             </div>
 
-            {/* RAG content */}
+            {/* Incident index: only a retrieved record that names this object; no generated text. */}
             {details.rag_incident ? (
-              <div className="bg-red-950/40 border border-red-900/60 p-2.5 text-red-300 leading-normal text-[10.5px]">
-                <div className="text-red-500 font-bold uppercase text-[9px] mb-1 tracking-wider font-sans">WARNING - INTELLIGENCE RECORD CONJUNCTION:</div>
+              <div className="bg-white/5 border border-white/15 p-2.5 text-gray-300 leading-normal text-[10.5px]">
+                <div className="text-gray-400 uppercase text-[9px] mb-1 tracking-wider font-sans">
+                  Record in the Ephemeris incident index that names this object
+                  {details.rag_incident_id && <span className="text-gray-500 normal-case"> · id {details.rag_incident_id}</span>}
+                </div>
                 <p className="font-sans font-light leading-relaxed">{details.rag_incident}</p>
+                <p className="text-[9px] text-gray-500 mt-1.5 font-sans">Summary of public reporting stored in the index; not an assessment of this object.</p>
               </div>
             ) : (
               <div className="bg-white/5 border border-white/10 p-2.5 text-gray-500 leading-normal text-[10px]">
-                No historical incidents or weapon tests cataloged for this entity in the RAG intelligence index.
+                Not found in Ephemeris records: no record in the incident index names this object.
               </div>
             )}
           </div>

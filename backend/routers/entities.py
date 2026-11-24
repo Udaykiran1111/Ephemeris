@@ -10,7 +10,7 @@ from backend.schemas import EntityOut, LivePositionOut, TleHistoryPointOut
 from backend.propagation import propagate_position, propagate_record, propagate_positions_vectorized, eci_to_geodetic, _gmst_from_jd, EARTH_RADIUS_KM_VAL, MU_EARTH, elements_from_tle, elements_from_record
 from backend.elements import international_designator, rev_at_epoch as elements_rev_at_epoch
 from backend.audit import log_action
-from backend.rag import retrieve_similar, get_client
+from backend.rag import get_client, incident_for_entity
 
 router = APIRouter(prefix="/entities", tags=["entities"])
 
@@ -806,15 +806,14 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
     nearby_entities.sort(key=lambda x: x["distance_km"])
     nearby_entities = nearby_entities[:5]
 
-    # 6. RAG Incident match
+    # 6. Incident record: only a retrieved record that names this object (NORAD id or
+    #    catalogue name); semantic similarity alone is not a match. No text is generated here.
     rag_incident = None
+    rag_incident_id = None
     try:
-        hits = retrieve_similar(get_client(), entity["name"], top_k=1)
-        if hits and len(hits) > 0:
-            hit = hits[0]
-            # Since Chroma returns similar document, check if distance is good or name matches
-            if hit.get("distance") is None or hit["distance"] < 1.3:
-                rag_incident = hit["text"]
+        hit = incident_for_entity(get_client(), entity["name"], entity["norad_id"])
+        if hit:
+            rag_incident, rag_incident_id = hit["text"], hit["id"]
     except Exception as e:
         print(f"RAG query failed: {e}")
 
@@ -853,6 +852,7 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
         "nearby_entities": nearby_entities,
         "open_alert_count": open_alert_count,
         "rag_incident": rag_incident,
+        "rag_incident_id": rag_incident_id,
         "provenance_data_source": "CelesTrak (TLE/SATCAT)"
     }
 

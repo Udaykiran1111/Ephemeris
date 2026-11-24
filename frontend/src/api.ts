@@ -453,6 +453,7 @@ export type EntityOrbitDetails = {
   }[];
   open_alert_count: number;
   rag_incident: string | null;
+  rag_incident_id?: string | null;
   provenance_data_source: string;
 };
 
