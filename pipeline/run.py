@@ -87,9 +87,11 @@ async def _main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--group", choices=celestrak_omm.KNOWN_GROUPS)
     ap.add_argument("--status", action="store_true", help="print ingestion status and exit")
+    ap.add_argument("--satcat", action="store_true",
+                    help="one SATCAT request; updates entities.decay_date only (owner-approved runs only)")
     args = ap.parse_args(argv)
-    if not args.group and not args.status:
-        ap.error("give --group or --status")
+    if sum(bool(x) for x in (args.group, args.status, args.satcat)) != 1:
+        ap.error("give exactly one of --group, --satcat or --status")
 
     import asyncpg
     from backend.config import load_settings
@@ -102,6 +104,12 @@ async def _main(argv: list[str]) -> int:
                 print(f"  - {r}")
             return 0
         import httpx
+        if args.satcat:
+            from pipeline import celestrak_satcat
+            async with httpx.AsyncClient() as http_client:
+                res = await celestrak_satcat.run_satcat(conn, http_client)
+            print({k: v for k, v in res.items() if k != "newly_decayed_norads"})
+            return 0 if res["status"] in ("success", "skipped") else 2
         async with httpx.AsyncClient() as http_client:
             out = await run_group(conn, http_client, args.group)
         print(out)

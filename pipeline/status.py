@@ -78,6 +78,7 @@ async def get_ingestion_status(conn: Any, now: datetime | None = None) -> dict:
         FROM ingestion_runs
         WHERE stage = 'normalize' AND status = 'success' AND coalesce(records_valid, 0) > 0
           AND feed_group IS NOT NULL
+          AND element_format IS NOT NULL   -- element-set feeds only (SATCAT runs carry NULL)
         ORDER BY feed_group, finished_at DESC NULLS LAST
         """
     )
@@ -86,6 +87,7 @@ async def get_ingestion_status(conn: Any, now: datetime | None = None) -> dict:
         SELECT DISTINCT ON (feed_group) feed_group, status, started_at
         FROM ingestion_runs
         WHERE stage = 'fetch' AND feed_group IS NOT NULL
+          AND element_format IS NOT NULL
         ORDER BY feed_group, started_at DESC
         """
     )

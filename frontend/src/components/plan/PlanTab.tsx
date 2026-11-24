@@ -27,8 +27,8 @@ const OUTCOME_STYLE: Record<ProvidedScreenResult["outcome"], { box: string; word
 
 function Card({ title, step, children }: { title: string; step?: string; children: React.ReactNode }) {
   return (
-    <section className="rounded-xl border border-white/10 bg-black/25 p-4">
-      <h3 className="text-[11px] uppercase tracking-[0.14em] text-gray-400 mb-2.5">
+    <section className="rounded-xl border border-white/10 bg-black/25 px-4 py-3">
+      <h3 className="text-[11px] uppercase tracking-[0.14em] text-gray-400 mb-2">
         {step && <span className="text-gray-500 mr-1.5">{step}</span>}
         {title}
       </h3>
@@ -95,12 +95,12 @@ export default function PlanTab() {
 
       <div className="flex-1 min-h-0 grid grid-cols-[440px_1fr] gap-5 pt-4">
         {/* ── Input column ── */}
-        <div className="min-h-0 overflow-y-auto panel-scroll pr-1 space-y-4">
+        <div className="min-h-0 overflow-y-auto panel-scroll pr-1 pt-0.5 pb-2 space-y-3">
           <Card title="CCSDS OEM upload" step="A">
             <div
               aria-disabled="true"
               title="CCSDS OEM upload arrives in Step 7"
-              className="rounded-lg border border-dashed border-white/15 px-3 py-3 flex items-center gap-3 opacity-50 cursor-not-allowed select-none"
+              className="rounded-lg border border-dashed border-white/15 px-3 py-2 flex items-center gap-3 opacity-50 cursor-not-allowed select-none"
             >
               <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="text-gray-400 shrink-0">
                 <path d="M10 13V4M6.5 7.5 10 4l3.5 3.5M4 13v2.5h12V13" strokeLinecap="round" strokeLinejoin="round" />
@@ -132,7 +132,7 @@ export default function PlanTab() {
               aria-label="Provided trajectory JSON"
               aria-invalid={!validation.ok && !!debounced.trim()}
               placeholder='{"reference_frame": "TEME", "reference_epoch_utc": "…Z", "time_convention": "seconds_since_reference_epoch", "position_units": "km", "velocity_units": "km/s", "points": [{"t_sec": 0, "pos_eci_km": [x, y, z], "vel_eci_kms": [vx, vy, vz]}, …]}'
-              className="w-full h-44 resize-y rounded-lg bg-black/50 border border-white/10 focus:border-white/30 outline-none p-2.5 font-mono text-[10.5px] text-gray-200 placeholder-gray-600"
+              className="w-full h-32 resize-y rounded-lg bg-black/50 border border-white/10 focus:border-white/30 outline-none p-2.5 font-mono text-[10.5px] text-gray-200 placeholder-gray-600"
             />
             <p className="text-[10px] text-gray-500 mt-1">Examples are synthetic two-body arcs (epoch = current minute), not real vehicles.</p>
 
@@ -183,13 +183,13 @@ export default function PlanTab() {
             {running ? "Screening… (freshness check, then sampled screen)" : "Screen against catalogue"}
           </button>
 
-          <div className="text-[10.5px] text-gray-500 border-t border-white/10 pt-3">
+          <div className="text-[10.5px] text-gray-500 border-t border-white/10 pt-2">
             {LEGACY_ENABLED ? (
               <button onClick={() => setShowLegacy((s) => !s)} className="underline underline-offset-2 hover:text-gray-300">
                 {showLegacy ? "Hide" : "Show"} legacy vehicle simulator (parked)
               </button>
             ) : (
-              <span>Vehicle simulator parked (enable with VITE_ENABLE_LEGACY_TRAJECTORY_TIERS=true).</span>
+              <span title="Enable with VITE_ENABLE_LEGACY_TRAJECTORY_TIERS=true">Vehicle simulator parked (legacy-tiers flag off).</span>
             )}
           </div>
         </div>

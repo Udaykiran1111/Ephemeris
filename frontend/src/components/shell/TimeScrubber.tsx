@@ -92,7 +92,7 @@ export default function TimeScrubber({
         ))}
       </div>
 
-      <p className="mt-1.5 text-[10px] text-gray-500 text-center leading-snug">
+      <p className="mt-1.5 text-[10px] text-gray-500 text-center leading-[14px] h-[28px] overflow-hidden">
         {error ? (
           <span className="text-amber-300">{error}</span>
         ) : (
