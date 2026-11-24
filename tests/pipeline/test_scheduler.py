@@ -18,8 +18,9 @@ def ago(hours):
 
 class Plan(unittest.TestCase):
     def last(self, **kw):
-        base = {j.name: ago(1) for j in sch.JOBS}
-        base.update(kw)
+        base = {j.name: {"at": ago(1), "ok": True} for j in sch.JOBS}
+        for k, v in kw.items():
+            base[k] = None if v is None else {"at": v, "ok": True}
         return base
 
     def test_both_switches_required_and_default_off(self):
@@ -55,6 +56,7 @@ class SchedConn(FakeLedgerConn):
     """Ledger fake + scheduler row; fails the test if any SQL mentions alerts."""
     def __init__(self, enabled=True, **kw):
         super().__init__(**kw)
+        self.recovery_updates = []
         self.state = {"enabled": enabled, "halted_at": None, "halted_reason": None,
                       "last_tick_at": None, "last_tick_result": {}}
 
@@ -78,12 +80,29 @@ class SchedConn(FakeLedgerConn):
 
     async def fetch(self, sql, *a):
         self._guard(sql)
-        if "GROUP BY feed_group" in sql:
-            out = {}
+        if "DISTINCT ON (f.feed_group)" in sql:
+            latest = {}
             for r in self.runs:
-                if r["stage"] == "fetch":
-                    out[r["feed_group"]] = max(out.get(r["feed_group"], r["started_at"]), r["started_at"])
-            return [{"feed_group": g, "last": t} for g, t in out.items()]
+                if r["stage"] == "fetch" and (r["feed_group"] not in latest
+                                              or r["started_at"] >= latest[r["feed_group"]]["started_at"]):
+                    latest[r["feed_group"]] = r
+            return [{"feed_group": g, "at": f["started_at"], "fetch_status": f["status"],
+                     "normalized": any(n["run_id"] == f["run_id"] and n["stage"] == "normalize"
+                                       and n["status"] == "success" for n in self.runs)}
+                    for g, f in latest.items()]
+        if "WHERE status = 'running' AND started_at <" in sql:
+            cutoff = a[0]
+            return [{k: r.get(k) for k in ("id", "run_id", "stage", "feed_group", "status", "started_at")}
+                    for r in self.runs if r["status"] == "running" and r["started_at"] < cutoff]
+        if sql.lstrip().startswith("UPDATE ingestion_runs") and "RETURNING id" in sql:
+            ids, now, message, cutoff = a
+            done = []
+            for r in self.runs:
+                if r["id"] in ids and r["status"] == "running" and r["started_at"] < cutoff:   # same guard as SQL
+                    r.update(status="failed", finished_at=now, message=message)
+                    done.append({"id": r["id"]})
+            self.recovery_updates.append(done)
+            return done
         return await super().fetch(sql, *a)
 
     async def execute(self, sql, *a):
@@ -144,6 +163,102 @@ class Tick(unittest.TestCase):
         src = pathlib.Path(sch.__file__).read_text(encoding="utf-8")
         for legacy in ("ingestion.satcat_bulk", "ingestion.main", "celestrak_client", "refresh_satcat_database"):
             self.assertNotIn(legacy, src)
+
+
+def stuck_run(conn, group="active", minutes_ago=40, status="running", stage="normalize", run_id="r-stuck",
+              with_fetch=True):
+    """Append a killed run: fetch + validate succeeded, normalize left 'running' (the 2026-11-24 case)."""
+    started = datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)
+    rows = []
+    if with_fetch:
+        rows += [("fetch", "success"), ("validate", "success")]
+    rows.append((stage, status))
+    for st, s in rows:
+        conn.runs.append({"id": len(conn.runs) + 1, "run_id": run_id, "stage": st, "source": "celestrak",
+                          "feed_group": group, "element_format": "OMM", "request_url": None, "status": s,
+                          "started_at": started, "finished_at": None if s == "running" else started,
+                          "http_status": 200 if st == "fetch" else None, "records_valid": None})
+    return started
+
+
+class StuckRunRecovery(unittest.TestCase):
+    def test_dry_run_lists_but_changes_nothing(self):
+        conn = SchedConn()
+        stuck_run(conn)
+        res = asyncio.run(sch.recover_stuck_runs(conn, datetime.now(timezone.utc), apply=False))
+        self.assertEqual([r["stage"] for r in res["rows"]], ["normalize"])
+        self.assertFalse(res["applied"])
+        self.assertEqual(conn.runs[-1]["status"], "running")
+        self.assertEqual(conn.recovery_updates, [])
+
+    def test_only_old_running_rows_are_marked_failed(self):
+        conn = SchedConn()
+        stuck_run(conn, minutes_ago=40, run_id="old")
+        stuck_run(conn, group="planet", minutes_ago=10, run_id="young")        # possibly still in progress
+        res = asyncio.run(sch.recover_stuck_runs(conn, datetime.now(timezone.utc), apply=True))
+        by_run = {(r["run_id"], r["stage"]): r for r in conn.runs}
+        self.assertEqual(by_run[("old", "normalize")]["status"], "failed")
+        self.assertIn("interrupted", by_run[("old", "normalize")]["message"])
+        self.assertEqual(by_run[("young", "normalize")]["status"], "running")   # under 30 min: untouched
+        self.assertEqual(by_run[("old", "fetch")]["status"], "success")         # completed stages untouched
+        self.assertEqual(res["updated_ids"], [by_run[("old", "normalize")]["id"]])
+
+    def test_guard_skips_a_row_that_finished_meanwhile(self):
+        conn = SchedConn()
+        stuck_run(conn)
+        listed = asyncio.run(sch.find_stuck_runs(conn, datetime.now(timezone.utc)))
+        conn.runs[-1]["status"] = "success"                                     # finished between list and update
+        orig = sch.find_stuck_runs
+
+        async def stale_listing(c, now):
+            return listed
+        sch.find_stuck_runs = stale_listing
+        try:
+            res = asyncio.run(sch.recover_stuck_runs(conn, datetime.now(timezone.utc), apply=True))
+        finally:
+            sch.find_stuck_runs = orig
+        self.assertEqual(res["updated_ids"], [])
+        self.assertEqual(conn.runs[-1]["status"], "success")
+
+    def test_failed_run_is_never_a_success_and_retries_after_2h_not_3h(self):
+        conn = SchedConn()
+        started = stuck_run(conn, minutes_ago=40)
+        asyncio.run(sch.recover_stuck_runs(conn, datetime.now(timezone.utc), apply=True))
+        last = asyncio.run(sch.last_attempts(conn))["active"]
+        self.assertFalse(last["ok"])
+        self.assertEqual(sch.next_due(sch.JOBS[0], last), started + sch.MIN_GAP)        # 2 h, not 3 h
+        ok = {"at": started, "ok": True}
+        self.assertEqual(sch.next_due(sch.JOBS[0], ok), started + timedelta(hours=3))  # completed: 3 h
+        from pipeline.status import evaluate_status
+        failed_only = {}                                         # status reads only successful normalize stages
+        self.assertEqual(evaluate_status(failed_only, [], datetime.now(timezone.utc))["state"], "STALE")
+
+    def test_enabled_tick_recovers_then_runs_after_the_min_gap(self):
+        conn = SchedConn()
+        stuck_run(conn, minutes_ago=125)                         # killed 2 h 5 min ago
+        http = FakeHttp(403, "GP data has not updated since your last successful download")
+        res = tick(conn, http)
+        self.assertEqual(res["recovered_stuck_runs"]["updated_ids"], [3])
+        self.assertEqual((res["action"], res["job"]), ("run", "active"))  # not held back until 3 h
+        self.assertEqual(len(http.calls), 1)
+        self.assertEqual(conn.state["last_tick_result"]["recovered_stuck_run_ids"], [3])
+
+    def test_recent_killed_run_does_not_block_but_respects_min_gap(self):
+        conn = SchedConn()
+        stuck_run(conn, minutes_ago=45)
+        http = FakeHttp(200, "[]")
+        res = tick(conn, http)
+        self.assertEqual(res["recovered_stuck_runs"]["updated_ids"], [3])   # recovered…
+        self.assertNotEqual(res.get("job"), "active")                       # …but < 2 h since the attempt
+        self.assertTrue(all("GROUP=active" not in c["url"] for c in http.calls))
+
+    def test_paused_scheduler_does_not_recover_or_request(self):
+        conn = SchedConn(enabled=False)
+        stuck_run(conn)
+        http = FakeHttp(200, "[]")
+        self.assertEqual(tick(conn, http)["action"], "disabled")
+        self.assertEqual(conn.runs[-1]["status"], "running")
+        self.assertEqual((http.calls, conn.recovery_updates), ([], []))
 
 
 if __name__ == "__main__":

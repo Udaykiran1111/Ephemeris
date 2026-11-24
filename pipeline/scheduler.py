@@ -15,6 +15,14 @@ Rules
   ingestion_runs by the pipeline). 403/429 also HALT the scheduler (halted_at/halted_reason) until the
   owner clears it; 5xx does not halt, the next due time applies. CelesTrak's "has not updated" 403 is
   'not_modified' (normal) and does not stop anything.
+* Interrupted runs (added after the 2026-11-24 22:32 IST tick was killed mid-write): a stage still
+  'running' STUCK_AFTER (30 min) after it started is marked 'failed' by a guarded update (only rows that
+  are still 'running' and older than the cut-off; the exact rows are listed first). Recovery runs at the
+  start of an enabled tick, or by hand: `--recover-stuck` (dry run) / `--recover-stuck --apply`.
+  A failed row never counts as a success (status only reads successful normalize stages).
+* Next due: a run counts as complete only if its normalize stage succeeded or CelesTrak answered "not
+  updated". An incomplete / failed / interrupted run is retried after MIN_GAP (2 h), never the longer
+  job interval.
 """
 from __future__ import annotations
 
@@ -29,6 +37,9 @@ from typing import Any
 
 ENV_SWITCH = "EPHEMERIS_SCHEDULER_ENABLED"
 MIN_GAP = timedelta(hours=2)
+STUCK_AFTER = timedelta(minutes=30)
+INTERRUPTED_MESSAGE = ("interrupted: stage still 'running' {minutes} min after it started (process ended "
+                       "before completion); marked failed by the scheduler's stuck-run recovery")
 
 
 @dataclass(frozen=True)
@@ -53,14 +64,18 @@ def env_enabled(environ: dict | None = None) -> bool:
     return (environ if environ is not None else os.environ).get(ENV_SWITCH, "").strip().lower() == "true"
 
 
-def next_due(job: Job, last_attempt: datetime | None) -> datetime | None:
-    """None = never attempted (due now)."""
+def next_due(job: Job, last_attempt: dict | datetime | None) -> datetime | None:
+    """None = never attempted (due now). `last_attempt` is {'at': datetime, 'ok': bool}; a bare datetime
+    is treated as a completed attempt. Incomplete/failed attempts retry after MIN_GAP only."""
     if last_attempt is None:
         return None
-    return last_attempt + max(job.every, MIN_GAP)
+    if isinstance(last_attempt, datetime):
+        last_attempt = {"at": last_attempt, "ok": True}
+    gap = max(job.every, MIN_GAP) if last_attempt.get("ok") else MIN_GAP
+    return last_attempt["at"] + gap
 
 
-def plan_tick(now: datetime, last_attempts: dict[str, datetime | None], *, env_on: bool,
+def plan_tick(now: datetime, last_attempts: dict[str, dict | datetime | None], *, env_on: bool,
               db_row: dict | None) -> dict:
     """Pure decision for one tick: which (single) job to run, or why nothing runs."""
     due = {j.name: next_due(j, last_attempts.get(j.name)) for j in JOBS}
@@ -92,11 +107,48 @@ async def read_state(conn: Any) -> dict | None:
     return dict(row) if row else None
 
 
-async def last_attempts(conn: Any) -> dict[str, datetime | None]:
-    rows = await conn.fetch("SELECT feed_group, max(started_at) AS last FROM ingestion_runs "
-                            "WHERE stage = 'fetch' AND source = 'celestrak' GROUP BY feed_group")
-    found = {r["feed_group"]: r["last"] for r in rows}
+async def last_attempts(conn: Any) -> dict[str, dict | None]:
+    """Latest fetch attempt per feed and whether that run completed (normalize success, or 'not_modified')."""
+    rows = await conn.fetch(
+        """
+        SELECT DISTINCT ON (f.feed_group) f.feed_group, f.started_at AS at, f.status AS fetch_status,
+               EXISTS (SELECT 1 FROM ingestion_runs n
+                       WHERE n.run_id = f.run_id AND n.stage = 'normalize' AND n.status = 'success') AS normalized
+        FROM ingestion_runs f
+        WHERE f.stage = 'fetch' AND f.source = 'celestrak'
+        ORDER BY f.feed_group, f.started_at DESC
+        """
+    )
+    found = {r["feed_group"]: {"at": r["at"], "ok": bool(r["normalized"]) or r["fetch_status"] == "not_modified",
+                               "fetch_status": r["fetch_status"]} for r in rows}
     return {j.name: found.get(j.name) for j in JOBS}
+
+
+async def find_stuck_runs(conn: Any, now: datetime) -> list[dict]:
+    rows = await conn.fetch(
+        """SELECT id, run_id, stage, feed_group, status, started_at FROM ingestion_runs
+           WHERE status = 'running' AND started_at < $1 ORDER BY id""", now - STUCK_AFTER)
+    return [dict(r) for r in rows]
+
+
+async def recover_stuck_runs(conn: Any, now: datetime, *, apply: bool) -> dict:
+    """List stages stuck in 'running' for > STUCK_AFTER; with apply=True mark exactly those rows failed.
+    Guarded: the UPDATE re-checks status = 'running' and the cut-off, so a stage that finished meanwhile
+    is never overwritten."""
+    stuck = await find_stuck_runs(conn, now)
+    result = {"cutoff": (now - STUCK_AFTER).isoformat(), "rows": stuck, "applied": False, "updated_ids": []}
+    if not apply or not stuck:
+        return result
+    updated = await conn.fetch(
+        """UPDATE ingestion_runs
+           SET status = 'failed', finished_at = $2,
+               message = $3 || ' (started ' || to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') || ' UTC)'
+           WHERE id = ANY($1::bigint[]) AND status = 'running' AND started_at < $4
+           RETURNING id""",
+        [r["id"] for r in stuck], now, INTERRUPTED_MESSAGE.format(minutes=int(STUCK_AFTER.total_seconds() // 60)),
+        now - STUCK_AFTER)
+    result.update(applied=True, updated_ids=[r["id"] for r in updated])
+    return result
 
 
 async def _record_tick(conn: Any, now: datetime, result: dict, halt_reason: str | None = None) -> None:
@@ -112,8 +164,18 @@ async def run_tick(conn: Any, http_client: Any, *, now: datetime | None = None,
                    environ: dict | None = None) -> dict:
     """One tick. Returns the decision plus the job outcome (if a job ran)."""
     now = now or datetime.now(timezone.utc)
-    decision = plan_tick(now, await last_attempts(conn), env_on=env_enabled(environ), db_row=await read_state(conn))
+    env_on, db_row = env_enabled(environ), await read_state(conn)
+    gate = plan_tick(now, {j.name: None for j in JOBS}, env_on=env_on, db_row=db_row)
+    if gate["action"] in ("disabled", "halted"):
+        return gate                                  # paused: no request and no ledger writes
+    # Recover interrupted stages first (listed in the tick output before/with the update), so a killed run
+    # can neither look in progress forever nor hold back the next attempt.
+    recovery = await recover_stuck_runs(conn, now, apply=True)
+    decision = plan_tick(now, await last_attempts(conn), env_on=env_on, db_row=db_row)
+    decision["recovered_stuck_runs"] = recovery
     if decision["action"] != "run":
+        if recovery["updated_ids"]:
+            await _record_tick(conn, now, {"job": None, "recovered_stuck_run_ids": recovery["updated_ids"]})
         return decision
 
     from pipeline import celestrak_satcat
@@ -142,7 +204,8 @@ async def run_tick(conn: Any, http_client: Any, *, now: datetime | None = None,
             stopped = True
     result = {**decision, "outcome": outcome, "http_status": http_status, "stopped": stopped, "halted": bool(halt)}
     await _record_tick(conn, now, {"job": job, "status": status, "http_status": http_status,
-                                   "stopped": stopped, "halted": bool(halt)}, halt)
+                                   "stopped": stopped, "halted": bool(halt),
+                                   "recovered_stuck_run_ids": recovery["updated_ids"]}, halt)
     return result
 
 
@@ -151,16 +214,31 @@ async def _main(argv: list[str]) -> int:
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--once", action="store_true", help="run one tick (at most one request)")
     g.add_argument("--status", action="store_true", help="print scheduler state; no request")
+    g.add_argument("--recover-stuck", action="store_true",
+                   help="list stages stuck in 'running' > 30 min (dry run); add --apply to mark them failed")
+    ap.add_argument("--apply", action="store_true", help="with --recover-stuck: perform the guarded update")
     args = ap.parse_args(argv)
+    if args.apply and not args.recover_stuck:
+        ap.error("--apply is only valid with --recover-stuck")
 
     import asyncpg
     from backend.config import load_settings
     conn = await asyncpg.connect(load_settings().database_url)
     try:
+        now = datetime.now(timezone.utc)
         if args.status:
-            d = plan_tick(datetime.now(timezone.utc), await last_attempts(conn), env_on=env_enabled(),
-                          db_row=await read_state(conn))
+            d = plan_tick(now, await last_attempts(conn), env_on=env_enabled(), db_row=await read_state(conn))
+            d["stuck_runs"] = await find_stuck_runs(conn, now)
             print(json.dumps(d, indent=1, default=str))
+            return 0
+        if args.recover_stuck:
+            res = await recover_stuck_runs(conn, now, apply=args.apply)
+            print(("APPLIED" if args.apply else "DRY RUN (nothing changed; add --apply)") +
+                  f": {len(res['rows'])} stage(s) still 'running' and started before {res['cutoff']}")
+            for r in res["rows"]:
+                print(f"  id {r['id']}  {r['stage']:<9} {r['feed_group']:<20} started {r['started_at']}  run {r['run_id']}")
+            if args.apply:
+                print(f"  marked failed: {res['updated_ids']}")
             return 0
         import httpx
         async with httpx.AsyncClient() as http_client:

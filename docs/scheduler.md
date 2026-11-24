@@ -52,6 +52,31 @@ MSYS_NO_PATHCONV=1 schtasks /Change /TN "Ephemeris\IngestionTick" /DISABLE
 ```
 To clear a halt: `UPDATE ingestion_scheduler SET halted_at = NULL, halted_reason = NULL, updated_by = 'owner' WHERE id = 1;`
 
+## Interrupted runs (added 2026-11-24 after the 22:32 IST tick was killed)
+The first live tick fetched and validated `active`, then the process was terminated during the
+database write (Task Scheduler result 0xC000013A: console closed / Ctrl+C / logoff). The write is one
+transaction, so nothing was stored (0 element sets, 0 entities touched, 0 duplicates); only its
+`normalize` ledger row (id 24) was left `running`.
+- **Recovery:** a stage still `running` 30 min after it started is marked `failed` by a guarded update
+  (re-checks `status = 'running'` and the cut-off; lists the exact rows). Runs at the start of an
+  enabled tick, or by hand: `python -m pipeline.scheduler --recover-stuck` (dry run) and
+  `--recover-stuck --apply`. Paused scheduler = no recovery and no requests.
+- **Never a success:** the ingestion status reads only successful normalize stages.
+- **Retry:** an attempt that did not complete (no successful normalize, not "not updated") is retried
+  after the 2-h minimum gap, never the 3-h / 24-h job interval.
+- **No window:** the task is re-registered as non-interactive (S4U, "run whether user is logged on or
+  not", no stored password) by `tools\scheduler\install_task.ps1`: no console to close, survives
+  logoff, runs on battery, starts missed runs, never overlaps, 20-min time limit.
+  `run_tick.cmd` now runs Python unbuffered (`-u`) and logs start/end lines.
+
+Re-register the task (non-elevated first; if it reports access denied, use the elevated form, which
+opens a UAC prompt and a window that stays open with the result):
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/scheduler/install_task.ps1
+powershell -NoProfile -Command "Start-Process powershell -Verb RunAs -ArgumentList '-NoExit -NoProfile -ExecutionPolicy Bypass -File D:\Downloads\ephemeris1\tools\scheduler\install_task.ps1'"
+MSYS_NO_PATHCONV=1 schtasks /Query /TN "Ephemeris\IngestionTick" /V /FO LIST
+```
+
 **In-process (not recommended).** A loop inside the API would only run while the API runs, and the existing
 switch for background loops (`ENABLE_BACKGROUND_JOBS`) also starts the anomaly/conjunction loops, which
 write alerts. Keeping the scheduler out of the API avoids both.
