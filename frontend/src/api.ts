@@ -1075,3 +1075,21 @@ export async function getScreen(id: number): Promise<SavedScreen> {
   if (!res.ok) throw new Error(await errorText(res, "Could not load saved screen"));
   return res.json();
 }
+
+// ─── Controlled ingestion scheduler state (read-only) ───────────────────────────
+export type SchedulerState = {
+  effective: "on" | "disabled" | "halted";
+  reason: string;
+  env_enabled: boolean;
+  db_enabled: boolean;
+  halted_at: string | null;
+  halted_reason: string | null;
+  last_tick_at: string | null;
+  next_due: Record<string, string>;
+};
+
+export async function fetchSchedulerState(): Promise<SchedulerState> {
+  const res = await fetch(`${API_BASE}/ingestion/scheduler`);
+  if (!res.ok) throw new Error("scheduler state unavailable");
+  return res.json();
+}

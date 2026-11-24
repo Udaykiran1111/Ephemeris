@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, fetchIngestionStatus, fetchRecentAlerts, IngestionStatus } from "../api";
+import { Alert, fetchIngestionStatus, fetchRecentAlerts, fetchSchedulerState, IngestionStatus, SchedulerState } from "../api";
 
 /**
  * Honest status footer: live ingestion status (from the ingestion_runs ledger),
@@ -27,6 +27,7 @@ export default function StatusFooter({ variant = "bar" }: { variant?: "bar" | "o
   const [ingestionError, setIngestionError] = useState(false);
   const [latest, setLatest] = useState<Alert | null>(null);
   const [alertsKnown, setAlertsKnown] = useState(false);
+  const [sched, setSched] = useState<SchedulerState | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -34,6 +35,9 @@ export default function StatusFooter({ variant = "bar" }: { variant?: "bar" | "o
       fetchIngestionStatus()
         .then((s) => alive && (setIngestion(s), setIngestionError(false)))
         .catch(() => alive && setIngestionError(true));
+      fetchSchedulerState()
+        .then((s) => alive && setSched(s))
+        .catch(() => alive && setSched(null));
       fetchRecentAlerts(24 * 14, { minSeverity: "high" })
         .then((a) => alive && (setLatest(a[0] ?? null), setAlertsKnown(true)))
         .catch(() => alive && setAlertsKnown(false));
@@ -66,6 +70,23 @@ export default function StatusFooter({ variant = "bar" }: { variant?: "bar" | "o
             </span>
             <span className="text-gray-500">· last success {ago(ingestion.last_success_at)}</span>
           </>
+        )}
+      </div>
+
+      <div className="shrink-0" title={sched ? sched.reason : "Scheduler state unavailable"}>
+        {!sched ? (
+          <span className="text-gray-500">Scheduler: unknown</span>
+        ) : sched.effective === "halted" ? (
+          <span className="text-red-300">■ Scheduler halted</span>
+        ) : sched.effective === "on" ? (
+          <span className="text-emerald-300">
+            ● Scheduler on
+            {sched.next_due.active && sched.next_due.active !== "now" && (
+              <span className="text-gray-500"> · next active {sched.next_due.active.slice(11, 16)} UTC</span>
+            )}
+          </span>
+        ) : (
+          <span className="text-gray-400">○ Scheduler off <span className="text-gray-500">(kill switch)</span></span>
         )}
       </div>
 

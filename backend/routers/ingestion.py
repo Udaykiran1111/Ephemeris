@@ -25,3 +25,29 @@ async def ingestion_status():
         "label": "Ingestion stale" if st["state"] == "STALE" else
                  "Ingestion degraded" if st["state"] == "DEGRADED" else "Ingestion current",
     }
+
+
+@router.get("/scheduler")
+async def scheduler_state():
+    """Controlled scheduler state for the footer: both kill switches, halt, last tick, next due per job.
+    Read-only; this endpoint never runs a job."""
+    from datetime import datetime, timezone
+
+    from pipeline import scheduler
+
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        row = await scheduler.read_state(conn)
+        attempts = await scheduler.last_attempts(conn)
+    d = scheduler.plan_tick(datetime.now(timezone.utc), attempts, env_on=scheduler.env_enabled(), db_row=row)
+    effective = d["action"] in ("run", "idle")
+    return {
+        "effective": "on" if effective else d["action"],      # on | disabled | halted
+        "reason": d["reason"],
+        "env_enabled": d["env_enabled"], "db_enabled": d["db_enabled"],
+        "halted_at": d["halted_at"], "halted_reason": d["halted_reason"],
+        "last_tick_at": row.get("last_tick_at") if row else None,
+        "last_tick_result": row.get("last_tick_result") if row else None,
+        "next_due": d["next_due"],
+        "jobs": [{"name": j.name, "every_hours": j.every.total_seconds() / 3600} for j in scheduler.JOBS],
+    }
