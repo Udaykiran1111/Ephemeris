@@ -1,7 +1,13 @@
-from fastapi import APIRouter, Query
+import asyncio
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel
-from datetime import datetime
+
 from backend.db import get_pool
+
+QUERY_TIMEOUT_S = 3.0
+_LAST_GOOD: dict[int, dict] = {}          # limit -> {"data": [...], "fetched_at": iso}
 
 router = APIRouter(prefix="/launches", tags=["launches"])
 
@@ -18,14 +24,7 @@ class LaunchOut(BaseModel):
     entity_id: int | None
 
 
-@router.get("/upcoming", response_model=list[LaunchOut])
-async def upcoming_launches(limit: int = Query(10, le=50)):
-    """
-    Public, no-auth endpoint -- this is what the marketing front's launch
-    ticker calls directly. Returns ONLY real launches from the Launch Library
-    sync (ingestion/launch_main.py). Fabricated seed rows were removed;
-    an empty table now returns an empty list rather than fake launches.
-    """
+async def _query_upcoming(limit: int) -> list[dict]:
     pool = get_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
@@ -39,6 +38,32 @@ async def upcoming_launches(limit: int = Query(10, le=50)):
             limit,
         )
     return [dict(r) for r in rows]
+
+
+@router.get("/upcoming", response_model=list[LaunchOut])
+async def upcoming_launches(response: Response, limit: int = Query(10, le=50)):
+    """
+    Public, no-auth endpoint -- this is what the marketing front's launch
+    ticker calls directly. Returns ONLY real launches from the Launch Library
+    sync (ingestion/launch_main.py). Fabricated seed rows were removed;
+    an empty table now returns an empty list rather than fake launches.
+
+    Step 11: the query has a 3 s timeout; on timeout/error the last good list is returned
+    (X-Ephemeris-Fallback: stale-cache) or an empty list (X-Ephemeris-Fallback: unavailable).
+    """
+    try:
+        data = await asyncio.wait_for(_query_upcoming(limit), timeout=QUERY_TIMEOUT_S)
+        _LAST_GOOD[limit] = {"data": data, "fetched_at": datetime.now(timezone.utc).isoformat()}
+        return data
+    except Exception as exc:
+        print(f"[launches] upcoming query failed: {type(exc).__name__}")
+        last = _LAST_GOOD.get(limit)
+        if last:
+            response.headers["X-Ephemeris-Fallback"] = "stale-cache"
+            response.headers["X-Ephemeris-Fetched-At"] = last["fetched_at"]
+            return last["data"]
+        response.headers["X-Ephemeris-Fallback"] = "unavailable"
+        return []
 
 
 ISS_LIVE_STREAM_INFO = {

@@ -4,11 +4,18 @@ import {
   Alert,
   AlertSeverity,
   closeAlert,
+  ALERT_RANGE_HOURS,
+  AlertMonitorStatus,
+  AlertRange,
   createCase,
+  fetchAlertMonitorStatus,
   fetchIngestionStatus,
   fetchRecentAlerts,
   IngestionStatus,
 } from "../api";
+
+const RANGE_LABEL: Record<AlertRange, string> = { "14d": "last 14 days", "90d": "last 90 days", all: "all time" };
+const PDF_MAX_HOURS = 24 * 365;          // /reports/alerts accepts up to one year
 
 interface AlertsPanelProps {
   onAlertClick?: (noradId: number) => void;
@@ -80,6 +87,8 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
   const [ingestionError, setIngestionError] = useState(false);
 
   const [minSeverity, setMinSeverity] = useState<AlertSeverity>("high");
+  const [range, setRange] = useState<AlertRange>("14d");
+  const [monitor, setMonitor] = useState<AlertMonitorStatus | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
   const [includeSuppressed, setIncludeSuppressed] = useState(false);
   const [filterRule, setFilterRule] = useState("");
@@ -99,14 +108,26 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
     setLoadError(null);
     try {
       const status = statusFilter === "active" || statusFilter === "all" ? undefined : statusFilter;
-      const data = await fetchRecentAlerts(24 * 14, { minSeverity, status, includeSuppressed });
+      const data = await fetchRecentAlerts(ALERT_RANGE_HOURS[range], { minSeverity, status, includeSuppressed });
       setAlerts(data);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : "Failed to load alerts");
     } finally {
       setLoading(false);
     }
-  }, [minSeverity, statusFilter, includeSuppressed]);
+  }, [minSeverity, statusFilter, includeSuppressed, range]);
+
+  const loadMonitor = useCallback(async () => {
+    try {
+      setMonitor(await fetchAlertMonitorStatus());
+    } catch {
+      setMonitor(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadMonitor();
+  }, [loadMonitor]);
 
   const loadIngestion = useCallback(async () => {
     try {
@@ -185,7 +206,8 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
   function downloadPdf() {
     const API_BASE = import.meta.env.VITE_API_URL || "/api";
     const token = localStorage.getItem("ephemeris_token");
-    fetch(`${API_BASE}/reports/alerts?hours=336`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+    const pdfHours = Math.min(ALERT_RANGE_HOURS[range], PDF_MAX_HOURS);
+    fetch(`${API_BASE}/reports/alerts?hours=${pdfHours}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
       .then((r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.blob();
@@ -233,6 +255,7 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
             onClick={() => {
               loadAlerts();
               loadIngestion();
+              loadMonitor();
             }}
             className="px-2 py-0.5 border border-white/20 hover:border-white/50 text-[10px] text-gray-300 hover:text-white uppercase"
           >
@@ -240,6 +263,18 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
           </button>
         </div>
       </div>
+
+      {/* Alert monitors: is "no alerts" meaningful? (newest alert time + monitor state, from the API) */}
+      {monitor?.inactive && monitor.message && (
+        <div className="mb-3 p-2 border border-amber-400/40 bg-amber-400/[0.08] text-amber-100 rounded-sm" role="alert">
+          <div className="font-bold uppercase tracking-wider text-[10px] text-amber-200">▲ Alert monitors inactive</div>
+          <div className="mt-0.5 text-[11px]">{monitor.message}</div>
+          <div className="mt-0.5 text-[10px] text-amber-200/70">
+            Newest alert in the database: {monitor.newest_alert_at ? monitor.newest_alert_at.slice(0, 16).replace("T", " ") + " UTC" : "none"} ·
+            monitors {monitor.monitors_running ? "running" : "not running"} in this API process
+          </div>
+        </div>
+      )}
 
       {/* Single ingestion status (replaces per-object Catalog Gap alerts) */}
       {ingestionError ? (
@@ -315,6 +350,19 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
       {/* Filters */}
       <div className="flex flex-wrap gap-2 mb-2 bg-white/5 p-2 rounded-sm border border-white/5 items-center">
         <label className="flex items-center gap-1 text-[10px] text-gray-400">
+          Range
+          <select
+            value={range}
+            onChange={(e) => setRange(e.target.value as AlertRange)}
+            aria-label="Time range"
+            className="bg-black/60 border border-white/10 rounded px-1 py-1 text-white focus:outline-none"
+          >
+            <option value="14d">14 days</option>
+            <option value="90d">90 days</option>
+            <option value="all">All</option>
+          </select>
+        </label>
+        <label className="flex items-center gap-1 text-[10px] text-gray-400">
           Severity
           <select
             value={minSeverity}
@@ -380,9 +428,14 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
         ) : loadError ? (
           <div className="text-red-300 text-center py-8">{loadError}</div>
         ) : visible.length === 0 ? (
-          <div className="text-gray-500 text-center py-8">
-            No alerts match these filters.
+          <div className="text-gray-500 text-center py-8 px-4">
+            No alerts match these filters ({RANGE_LABEL[range]}).
             {minSeverity === "high" && <div className="text-[10px] mt-1">Default view shows Critical and High only.</div>}
+            {monitor?.inactive && (
+              <div className="text-[10px] mt-1 text-amber-200/80">
+                The monitors have not produced alerts recently, so an empty list does not mean there is no risk.
+              </div>
+            )}
           </div>
         ) : (
           visible.map((a) => {

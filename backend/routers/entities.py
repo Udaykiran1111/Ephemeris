@@ -243,8 +243,80 @@ _POSITIONS_CACHE_TTL_SEC: float = 120.0
 _SCRUB_CACHE = ScrubCache()
 
 
+# Single-flight (Step 11): identical concurrent requests share ONE computation. Keyed by the query
+# and the time bucket ("live" for now). Followers await the leader's result; nothing is cached here
+# beyond the life of the in-flight computation (the TTL caches above still apply).
+_INFLIGHT: dict[tuple, asyncio.Future] = {}
+
+
+def _consume_exception(fut: asyncio.Future) -> None:
+    if not fut.cancelled():
+        fut.exception()          # mark retrieved: no "exception was never retrieved" warning without followers
+
+
 @router.get("/positions/bulk", response_model=list[LivePositionOut])
 async def get_bulk_positions(
+    object_type: str | None = Query(None, pattern="^(payload|rocket_body|debris|unknown)$"),
+    filter: str = Query("active", pattern="^(active|in_orbit|all)$"),
+    limit: int = Query(2000, le=20000, description="Cap on how many objects to propagate at once"),
+    q: str | None = Query(None, description="Optional search query"),
+    at: datetime | None = Query(
+        None,
+        description="Propagate to this UTC time instead of now (time scrubber). Must be within ±48 h of now; "
+                    "snapped to a 60-s bucket. Positions are propagated from each object's latest element set; "
+                    "accuracy falls with distance from that epoch.",
+    ),
+    actor: str = Query("anonymous"),
+):
+    """Positions for up to `limit` objects (live, or at a scrubbed `at`). Identical concurrent requests
+    share one computation (response header `X-Shared-Computation: joined` on followers)."""
+    q_clean = q.strip() if q else None
+    try:
+        scrub_at = resolve_scrub_time(at, datetime.now(timezone.utc))
+    except ScrubTimeError as exc:
+        raise HTTPException(422, str(exc))
+    key = (filter, object_type, limit, q_clean, scrub_at.isoformat() if scrub_at else "live")
+
+    leader = _INFLIGHT.get(key)
+    if leader is not None:
+        body, headers = await asyncio.shield(leader)
+        asyncio.create_task(log_action(actor, "view", "bulk_positions", None,
+                                       {"filter": object_type, "q": q, "cached": True, "shared": True}))
+        return Response(content=body, media_type="application/json",
+                        headers={**headers, "X-Shared-Computation": "joined"})
+
+    fut: asyncio.Future = asyncio.get_running_loop().create_future()
+    fut.add_done_callback(_consume_exception)
+    _INFLIGHT[key] = fut
+    try:
+        resp = await _bulk_positions_impl(object_type=object_type, filter=filter, limit=limit, q=q, at=at, actor=actor)
+        fut.set_result((resp.body, {k: v for k, v in resp.headers.items() if k.lower().startswith("x-")}))
+        return resp
+    except BaseException as exc:
+        if not fut.done():
+            fut.set_exception(exc if isinstance(exc, Exception) else RuntimeError("positions computation cancelled"))
+        raise
+    finally:
+        _INFLIGHT.pop(key, None)
+
+
+WARM_FILTERS = ("active", "in_orbit")      # the two views the Global tab loads first (limit 20000)
+
+
+async def warm_positions_cache() -> None:
+    """Fill the live positions cache at API startup (read-only; never touches alerts)."""
+    import time as _time
+    for f in WARM_FILTERS:
+        t0 = _time.perf_counter()
+        try:
+            await get_bulk_positions(object_type=None, filter=f, limit=20000, q=None, at=None,
+                                     actor="system:cache-warm")
+            print(f"[POSITIONS_CACHE] warmed '{f}' in {int((_time.perf_counter() - t0) * 1000)} ms")
+        except Exception as exc:          # warming must never break startup
+            print(f"[POSITIONS_CACHE] warm-up for '{f}' failed: {type(exc).__name__}: {exc}")
+
+
+async def _bulk_positions_impl(
     object_type: str | None = Query(None, pattern="^(payload|rocket_body|debris|unknown)$"),
     filter: str = Query("active", pattern="^(active|in_orbit|all)$"),
     limit: int = Query(2000, le=20000, description="Cap on how many objects to propagate at once"),

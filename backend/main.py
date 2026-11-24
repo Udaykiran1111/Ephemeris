@@ -211,6 +211,10 @@ async def lifespan(app: FastAPI):
 
     app.state.rag_preload_task = asyncio.create_task(preload_rag_model())
 
+    # Warm the live positions cache (read-only; independent of ENABLE_BACKGROUND_JOBS, writes no alerts).
+    from backend.routers.entities import warm_positions_cache
+    app.state.positions_warm_task = asyncio.create_task(warm_positions_cache())
+
     if INGESTION_POLLING_ENABLED:
         # Unreachable until Step 3 replaces this with the staged OMM pipeline worker.
         app.state.ingestion_task = asyncio.create_task(run_ingestion_background_loop())
@@ -230,7 +234,8 @@ async def lifespan(app: FastAPI):
     yield
     
     # Clean up background tasks
-    for task_attr in ('ingestion_task', 'anomaly_task', 'conjunction_task', 'satcat_task', 'rag_preload_task'):
+    for task_attr in ('ingestion_task', 'anomaly_task', 'conjunction_task', 'satcat_task', 'rag_preload_task',
+                      'positions_warm_task'):
         task = getattr(app.state, task_attr, None)
         if task:
             task.cancel()

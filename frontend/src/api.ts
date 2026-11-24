@@ -262,10 +262,11 @@ export async function fetchSpaceNews(limit = 6): Promise<SpaceNewsItem[]> {
   return res.json();
 }
 
-export async function fetchApod(): Promise<ApodItem> {
+export async function fetchApod(): Promise<ApodItem | null> {
   const res = await fetch(`${API_BASE}/public/apod`);
   if (!res.ok) throw new Error("Failed to fetch APOD");
-  return res.json();
+  const body = await res.json();
+  return body && body.available === false ? null : body;   // server fallback: hide the section
 }
 
 export async function fetchUpcomingLaunches(limit = 6): Promise<UpcomingLaunch[]> {
@@ -1093,3 +1094,23 @@ export async function fetchSchedulerState(): Promise<SchedulerState> {
   if (!res.ok) throw new Error("scheduler state unavailable");
   return res.json();
 }
+
+// ─── Alert monitor status (Step 11) ─────────────────────────────────────────────
+export type AlertMonitorStatus = {
+  inactive: boolean;
+  monitors_running: boolean;
+  newest_alert_at: string | null;
+  quiet_threshold_hours: number;
+  message: string | null;
+  checked_at: string;
+};
+
+export async function fetchAlertMonitorStatus(): Promise<AlertMonitorStatus> {
+  const res = await fetch(`${API_BASE}/alerts/monitor-status`);
+  if (!res.ok) throw new Error("alert monitor status unavailable");
+  return res.json();
+}
+
+/** /alerts look-back for the Alerts-tab range selector ("all" = every stored alert). */
+export const ALERT_RANGE_HOURS = { "14d": 24 * 14, "90d": 24 * 90, all: 24 * 365 * 30 } as const;
+export type AlertRange = keyof typeof ALERT_RANGE_HOURS;

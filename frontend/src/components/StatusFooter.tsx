@@ -1,5 +1,14 @@
 import { useEffect, useState } from "react";
-import { Alert, fetchIngestionStatus, fetchRecentAlerts, fetchSchedulerState, IngestionStatus, SchedulerState } from "../api";
+import {
+  Alert,
+  AlertMonitorStatus,
+  fetchAlertMonitorStatus,
+  fetchIngestionStatus,
+  fetchRecentAlerts,
+  fetchSchedulerState,
+  IngestionStatus,
+  SchedulerState,
+} from "../api";
 
 /**
  * Honest status footer: live ingestion status (from the ingestion_runs ledger),
@@ -28,6 +37,7 @@ export default function StatusFooter({ variant = "bar" }: { variant?: "bar" | "o
   const [latest, setLatest] = useState<Alert | null>(null);
   const [alertsKnown, setAlertsKnown] = useState(false);
   const [sched, setSched] = useState<SchedulerState | null>(null);
+  const [monitor, setMonitor] = useState<AlertMonitorStatus | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -35,6 +45,9 @@ export default function StatusFooter({ variant = "bar" }: { variant?: "bar" | "o
       fetchIngestionStatus()
         .then((s) => alive && (setIngestion(s), setIngestionError(false)))
         .catch(() => alive && setIngestionError(true));
+      fetchAlertMonitorStatus()
+        .then((m) => alive && setMonitor(m))
+        .catch(() => alive && setMonitor(null));
       fetchSchedulerState()
         .then((s) => alive && setSched(s))
         .catch(() => alive && setSched(null));
@@ -91,7 +104,9 @@ export default function StatusFooter({ variant = "bar" }: { variant?: "bar" | "o
       </div>
 
       <div className="flex-1 min-w-0 truncate">
-        {alertsKnown &&
+        {monitor?.inactive && monitor.message ? (
+          <span className="text-amber-200" title={monitor.message}>▲ {monitor.message}</span>
+        ) : alertsKnown &&
           (latest ? (
             <span title={latest.severity_reason || undefined}>
               <span className="text-gray-500">Newest alert:</span>{" "}
@@ -100,7 +115,9 @@ export default function StatusFooter({ variant = "bar" }: { variant?: "bar" | "o
               {new Date(latest.created_at).toISOString().replace("T", " ").slice(0, 16)} UTC
             </span>
           ) : (
-            <span className="text-gray-500">No Critical/High alerts in the last 14 days</span>
+            <span className="text-gray-500">
+              No Critical/High alerts in the last 14 days (monitors {monitor?.monitors_running ? "running" : "state unknown"})
+            </span>
           ))}
       </div>
 

@@ -5,9 +5,13 @@ through the backend so no API key ever needs to live in frontend code and
 so CORS is never a concern for the browser.
 """
 
+import asyncio
 import os
+from datetime import datetime, timezone
+from typing import Any
+
 import httpx
-from fastapi import APIRouter
+from fastapi import APIRouter, Query, Response
 
 router = APIRouter(prefix="/public", tags=["public"])
 
@@ -20,51 +24,90 @@ NASA_APOD_URL = "https://api.nasa.gov/planetary/apod"
 NASA_API_KEY = os.environ.get("NASA_API_KEY", "DEMO_KEY")
 
 
-@router.get("/space-news")
-async def space_news(limit: int = 6):
-    async with httpx.AsyncClient(timeout=15) as client:
-        resp = await client.get(SPACEFLIGHT_NEWS_URL, params={"limit": limit, "ordering": "-published_at"})
-        resp.raise_for_status()
-        data = resp.json()
+# Step 11: short upstream timeout, last good response kept in memory, clean fallback instead of a 500.
+UPSTREAM_TIMEOUT_S = 3.0
+_LAST_GOOD: dict[str, dict] = {}          # name -> {"data": ..., "fetched_at": iso}
 
-    return [
-        {
-            "id": item["id"],
-            "title": item["title"],
-            "summary": item.get("summary", "")[:220],
-            "url": item["url"],
-            "image_url": item.get("image_url"),
-            "news_site": item.get("news_site"),
-            "published_at": item.get("published_at"),
-        }
-        for item in data.get("results", [])
-    ]
+
+def _fallback_headers(kind: str, fetched_at: str | None = None) -> dict:
+    h = {"X-Ephemeris-Fallback": kind}
+    if fetched_at:
+        h["X-Ephemeris-Fetched-At"] = fetched_at
+    return h
+
+
+async def _fetch(url: str, params: dict) -> Any:
+    async with httpx.AsyncClient(timeout=httpx.Timeout(UPSTREAM_TIMEOUT_S)) as client:
+        resp = await client.get(url, params=params)
+        resp.raise_for_status()
+        return resp.json()
+
+
+async def _get_json(url: str, params: dict) -> Any:
+    """Upstream JSON with a TOTAL deadline of UPSTREAM_TIMEOUT_S (httpx's timeout is per phase, so
+    connect + read could otherwise add up past it)."""
+    return await asyncio.wait_for(_fetch(url, params), timeout=UPSTREAM_TIMEOUT_S)
+
+
+def _remember(name: str, data: Any) -> None:
+    _LAST_GOOD[name] = {"data": data, "fetched_at": datetime.now(timezone.utc).isoformat()}
+
+
+@router.get("/space-news")
+async def space_news(response: Response, limit: int = Query(6, ge=1, le=20)):
+    """Latest articles from the Spaceflight News API. On upstream error/timeout: the last good list
+    (header X-Ephemeris-Fallback: stale-cache) or an empty list (X-Ephemeris-Fallback: unavailable)."""
+    name = f"space-news:{limit}"
+    try:
+        data = await _get_json(SPACEFLIGHT_NEWS_URL, {"limit": limit, "ordering": "-published_at"})
+        items = [
+            {
+                "id": item["id"],
+                "title": item["title"],
+                "summary": (item.get("summary") or "")[:220],
+                "url": item["url"],
+                "image_url": item.get("image_url"),
+                "news_site": item.get("news_site"),
+                "published_at": item.get("published_at"),
+            }
+            for item in data.get("results", [])
+        ]
+        _remember(name, items)
+        return items
+    except Exception as exc:
+        print(f"[public] space-news upstream failed: {type(exc).__name__}")
+        last = _LAST_GOOD.get(name)
+        if last:
+            response.headers.update(_fallback_headers("stale-cache", last["fetched_at"]))
+            return last["data"]
+        response.headers.update(_fallback_headers("unavailable"))
+        return []
 
 
 @router.get("/apod")
-async def astronomy_picture_of_the_day():
-    async with httpx.AsyncClient(timeout=15) as client:
-        resp = await client.get(NASA_APOD_URL, params={"api_key": NASA_API_KEY})
-    
+async def astronomy_picture_of_the_day(response: Response):
+    """NASA Astronomy Picture of the Day. On upstream error/timeout/rate limit: the last good picture
+    (X-Ephemeris-Fallback: stale-cache) or {"available": false} — never placeholder content."""
     try:
-        resp.raise_for_status()
-        return resp.json()
-    except Exception:
-        # Fallback dummy data if the NASA DEMO_KEY is rate-limited
-        return {
-            "title": "NASA API Rate Limited",
-            "explanation": "The DEMO_KEY is currently out of requests.",
-            "url": "https://images.unsplash.com/photo-1462331940025-496dfbfc7564?q=80&w=1000",
-            "media_type": "image"
+        data = await _get_json(NASA_APOD_URL, {"api_key": NASA_API_KEY})
+        item = {
+            "available": True,
+            "title": data.get("title"),
+            "explanation": data.get("explanation"),
+            "url": data.get("url"),
+            "media_type": data.get("media_type"),
+            "date": data.get("date"),
         }
-
-    return {
-        "title": data.get("title"),
-        "explanation": data.get("explanation"),
-        "url": data.get("url"),
-        "media_type": data.get("media_type"),
-        "date": data.get("date"),
-    }
+        _remember("apod", item)
+        return item
+    except Exception as exc:
+        print(f"[public] apod upstream failed: {type(exc).__name__}")
+        last = _LAST_GOOD.get("apod")
+        if last:
+            response.headers.update(_fallback_headers("stale-cache", last["fetched_at"]))
+            return last["data"]
+        response.headers.update(_fallback_headers("unavailable"))
+        return {"available": False, "reason": "NASA APOD is unavailable right now."}
 
 
 # NOTE: formerly exposed as an UNAUTHENTICATED `POST /public/delete-mock` that
