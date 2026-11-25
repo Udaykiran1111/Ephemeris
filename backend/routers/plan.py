@@ -290,7 +290,9 @@ async def export_plan_pdf(body: PlanPdfRequest) -> StreamingResponse:
 from pydantic import BaseModel, Field as _Field  # noqa: E402
 
 from backend.plan.models import ProvidedTrajectory  # noqa: E402
-from backend.plan.provided_screen import fetch_feed_context, fetch_screening_catalog, screen_provided_trajectory  # noqa: E402
+from backend.plan.provided_screen import (  # noqa: E402
+    fetch_feed_context, fetch_no_element_count, fetch_screening_catalog, screen_provided_trajectory,
+)
 from pipeline.status import get_ingestion_status  # noqa: E402
 
 
@@ -311,7 +313,9 @@ async def screen_provided(body: ProvidedScreenRequest) -> dict:
         ingestion = await get_ingestion_status(conn)
         catalog = await fetch_screening_catalog(conn)   # also needed for the freshness figures
         feeds = await fetch_feed_context(conn)
-    return await screen_provided_trajectory(body.trajectory, catalog, ingestion, name=body.name, feeds=feeds)
+        no_elements = await fetch_no_element_count(conn, body.trajectory.reference_epoch_utc)
+    return await screen_provided_trajectory(body.trajectory, catalog, ingestion, name=body.name, feeds=feeds,
+                                            no_elements=no_elements)
 
 
 # ─── Step 7: OEM upload, immutable trajectory storage, persisted screens ─────────
@@ -389,9 +393,11 @@ async def create_screen(body: ScreenRequest, authorization: str | None = Header(
         catalog = await fetch_screening_catalog(conn)
         feeds = await fetch_feed_context(conn)
         snapshot = await screen_store.catalogue_snapshot(conn, ingestion)
-    trajectory = ProvidedTrajectory.model_validate(stored["normalized"])
+        trajectory = ProvidedTrajectory.model_validate(stored["normalized"])
+        no_elements = await fetch_no_element_count(conn, trajectory.reference_epoch_utc)
     name = (stored["source_metadata"] or {}).get("OBJECT_NAME") or "provided-trajectory"
-    result = await screen_provided_trajectory(trajectory, catalog, ingestion, name=name, feeds=feeds)
+    result = await screen_provided_trajectory(trajectory, catalog, ingestion, name=name, feeds=feeds,
+                                              no_elements=no_elements)
     async with pool.acquire() as conn:
         saved = await screen_store.save_screen(conn, body.trajectory_sha256, result, snapshot, _actor(authorization))
     return {**saved, "trajectory_sha256": body.trajectory_sha256, "catalogue_snapshot": snapshot,

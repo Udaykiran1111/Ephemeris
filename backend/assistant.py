@@ -25,6 +25,7 @@ except ImportError:
     asyncpg = None
 from datetime import datetime
 from backend.config import load_settings
+from backend.object_aliases import alias_norad_id
 from backend.rag import get_client as get_chroma_client, retrieve_relevant
 
 MAX_ROWS = 200
@@ -197,7 +198,8 @@ async def _execute_entity_details(conn: Any, norad_id: int | None, name: str | N
             WHERE name ILIKE $1
             LIMIT 5
             """,
-            f"%{name}%"
+            # SATCAT spells KOSMOS as COSMOS (Step 14: the LLM path missed "kosmos 1408").
+            f"%{re.sub(r'(?i)kosmos', 'COSMOS', name)}%"
         )
     else:
         return []
@@ -269,6 +271,10 @@ async def _execute_tool(conn: Any, name: str, tool_input: dict) -> tuple[str, st
         norad_id = tool_input.get("norad_id")
         obj_name = tool_input.get("name")
         try:
+            aliased = alias_norad_id(obj_name) if obj_name and norad_id is None else None
+            if aliased is not None:          # Step 14: common name -> catalogue object (e.g. Hubble -> HST)
+                rows = await _execute_entity_details(conn, aliased, None)
+                return json.dumps(rows, default=str), f"get_entity_details(name={obj_name} -> alias NORAD {aliased})"
             if tool_input.get("exact") and obj_name and norad_id is None:
                 rows = await _execute_entity_exact_name(conn, obj_name)
                 return json.dumps(rows, default=str), f"get_entity_details(name={obj_name}, exact match)"

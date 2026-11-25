@@ -19,6 +19,9 @@ from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+import hashlib
+from pathlib import Path
+
 from pipeline import runs
 from pipeline.celestrak_omm import REQUEST_TIMEOUT_SEC, USER_AGENT
 
@@ -27,6 +30,29 @@ FEED_GROUP = "satcat"
 SANITY_FLOOR = 25_000          # the full SATCAT has > 60k rows; fewer means a truncated/odd response
 MIN_FETCH_INTERVAL = timedelta(hours=2)
 REQUIRED_COLUMNS = ("NORAD_CAT_ID", "DECAY_DATE")
+# Step 14: SATCAT columns explaining why an object has no public element set (kept in the raw file and,
+# after migration 009, in satcat_staging).
+STATUS_COLUMNS = ("DATA_STATUS_CODE", "ORBIT_CENTER", "ORBIT_TYPE")
+RAW_DIR = Path(__file__).resolve().parents[1] / "data" / "raw" / "satcat"
+
+
+def keep_raw(text: str, when: datetime, raw_dir: Path = RAW_DIR) -> dict:
+    """Write the fetched CSV unchanged (UTF-8) and return {path, bytes, sha256}."""
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    data = text.encode("utf-8")
+    path = raw_dir / f"satcat_{when:%Y%m%dT%H%M%SZ}.csv"
+    path.write_bytes(data)
+    return {"path": str(path), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+def parse_status_columns(text: str) -> dict[int, dict[str, str]]:
+    """NORAD id -> {DATA_STATUS_CODE, ORBIT_CENTER, ORBIT_TYPE} (stripped; '' when blank). Pure."""
+    out: dict[int, dict[str, str]] = {}
+    for row in csv.DictReader(io.StringIO(text.lstrip("\ufeff"))):
+        nid = (row.get("NORAD_CAT_ID") or "").strip()
+        if nid.isdigit():
+            out[int(nid)] = {c: (row.get(c) or "").strip() for c in STATUS_COLUMNS}
+    return out
 
 
 @dataclass
@@ -124,7 +150,7 @@ async def apply_decay_dates(conn: Any, decay: dict[int, date | None]) -> dict:
 
 
 async def run_satcat(conn: Any, http_client: Any, *, now: datetime | None = None,
-                     respect_interval: bool = True) -> dict:
+                     respect_interval: bool = True, raw_dir: Path | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     if respect_interval:
         last = await runs.last_fetch_attempt(conn, FEED_GROUP)
@@ -135,9 +161,10 @@ async def run_satcat(conn: Any, http_client: Any, *, now: datetime | None = None
     sid = await runs.start_stage(conn, run_id=run_id, stage="fetch", feed_group=FEED_GROUP,
                                  request_url=SATCAT_URL, element_format=None)
     fetched = await fetch_satcat(http_client)
+    raw = keep_raw(fetched.text, now, raw_dir) if raw_dir is not None and fetched.status == "success" else None
     await runs.finish_stage(conn, sid, status=fetched.status, http_status=fetched.http_status,
                             records_received=None, message=fetched.message,
-                            detail={"bytes": len(fetched.text)})
+                            detail={"bytes": len(fetched.text), **({"raw_file": raw} if raw else {})})
     if fetched.status != "success":
         return {"status": fetched.status, "http_status": fetched.http_status, "message": fetched.message}
 
@@ -163,6 +190,6 @@ async def run_satcat(conn: Any, http_client: Any, *, now: datetime | None = None
     await runs.finish_stage(conn, sid, status="success", records_received=parsed.rows,
                             records_valid=len(parsed.decay), records_rejected=len(parsed.rejected),
                             rows_inserted=rows, message="decay_date only", detail=applied)
-    return {"status": "success", "rows": parsed.rows, "valid": len(parsed.decay),
+    return {"status": "success", "raw_file": raw, "rows": parsed.rows, "valid": len(parsed.decay),
             "rejected": len(parsed.rejected), **{k: v for k, v in applied.items() if not k.endswith("_norads")},
             "newly_decayed_norads": applied["newly_decayed_norads"]}

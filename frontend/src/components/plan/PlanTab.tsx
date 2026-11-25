@@ -374,6 +374,12 @@ export default function PlanTab() {
                   <Row k="Older than 14 d (blocks CLEAR)" v={result.freshness.stale_over_14d.toLocaleString()} />
                   <Row k="Epoch after launch time" v={result.freshness.epoch_after_screen_time.toLocaleString()} />
                   <Row k="Decayed before launch (excluded)" v={result.freshness.decayed_before_epoch_excluded.toLocaleString()} />
+                  <Row
+                    k="No element set (not screened)"
+                    v={typeof result.freshness.no_element_set_not_screened === "number"
+                      ? result.freshness.no_element_set_not_screened.toLocaleString() : "not recorded"}
+                    title="Catalogued objects not decayed by the launch time that have no element set in Ephemeris; their positions are unknown"
+                  />
                 </div>
               </Card>
 
@@ -395,6 +401,12 @@ export default function PlanTab() {
                     </ul>
                   )}
                 </div>
+
+                {result.not_screened_note && (
+                  <p className="mt-2 text-[12px] text-gray-300 leading-snug" data-testid="not-screened-note">
+                    {result.not_screened_note}
+                  </p>
+                )}
 
                 {result.unresolved_banner && (
                   <div className="mt-3 rounded-lg border border-amber-400/40 bg-amber-400/[0.07] px-4 py-2.5" role="note">

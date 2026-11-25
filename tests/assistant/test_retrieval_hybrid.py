@@ -154,3 +154,45 @@ class EvaluationSet(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Step14Aliases(unittest.TestCase):
+    def test_alias_table_is_small_and_exact(self):
+        from backend.object_aliases import MAX_ALIASES, OBJECT_ALIASES, alias_norad_id
+        self.assertLessEqual(len(OBJECT_ALIASES), MAX_ALIASES)
+        self.assertEqual(alias_norad_id("the Hubble Space Telescope"), 20580)
+        self.assertEqual(alias_norad_id("Space Station"), 25544)
+        self.assertEqual(alias_norad_id("Chinese space station"), 48274)
+        self.assertEqual(alias_norad_id("Tiangong"), 48274)
+        self.assertIsNone(alias_norad_id("Hubble images"))           # whole-name match only
+        self.assertIsNone(alias_norad_id(None))
+
+    def test_alias_is_used_by_the_entity_tool(self):
+        class Conn:
+            def __init__(self):
+                self.calls = []
+
+            async def fetch(self, sql, *args):
+                self.calls.append(args)
+                return [{"norad_id": args[0], "name": "HST"}] if args and args[0] == 20580 else []
+        conn = Conn()
+        out, desc = asyncio.run(A._execute_tool(conn, A.TOOL_ENTITY_NAME, {"name": "Hubble"}))
+        self.assertIn("20580", out)
+        self.assertIn("alias NORAD 20580", desc)
+
+    def test_llm_name_lookup_spells_kosmos_as_cosmos(self):
+        class Conn:
+            args = None
+
+            async def fetch(self, sql, *args):
+                Conn.args = args
+                return []
+        asyncio.run(A._execute_entity_details(Conn(), None, "Kosmos 1408"))
+        self.assertEqual(Conn.args, ("%COSMOS 1408%",))
+
+    def test_llm_harness_stops_at_the_cap(self):
+        from backend.assistant_eval import CallBudget
+        b = CallBudget(2)
+        b.take(); b.take()
+        with self.assertRaises(RuntimeError):
+            b.take()

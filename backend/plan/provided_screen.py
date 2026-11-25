@@ -73,6 +73,26 @@ async def fetch_screening_catalog(conn: Any) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+NO_ELEMENTS_SQL = """
+SELECT count(*) FROM entities e
+WHERE (e.decay_date IS NULL OR e.decay_date >= $1::date)
+  AND NOT EXISTS (SELECT 1 FROM tle_history_usable t WHERE t.entity_id = e.id)
+"""
+
+
+async def fetch_no_element_count(conn: Any, at: datetime) -> int:
+    """Catalogued objects not decayed before `at` that have no usable element set: they cannot be
+    propagated, so no screen can include them (Step 14)."""
+    return int(await conn.fetchval(NO_ELEMENTS_SQL, at.astimezone(timezone.utc).date()))
+
+
+def no_elements_sentence(n: int | None) -> str | None:
+    if not n:
+        return None
+    return (f"Not screened: {n:,} catalogued object(s) not decayed by the launch time have no element set in "
+            "Ephemeris, so their positions are unknown and they are not part of this result.")
+
+
 async def fetch_feed_context(conn: Any) -> dict:
     """Which CelesTrak element-set feeds Ephemeris fetches, and since when (staged pipeline only).
 
@@ -217,6 +237,7 @@ async def screen_provided_trajectory(
     ingestion: dict,
     name: str = "provided-trajectory",
     feeds: dict | None = None,
+    no_elements: int | None = None,
 ) -> dict:
     feeds = feeds or {"groups": [], "since": None}
     epoch = trajectory.reference_epoch_utc.astimezone(timezone.utc)
@@ -235,6 +256,7 @@ async def screen_provided_trajectory(
         "last_success_at": ingestion.get("last_success_at"),
         "catalogue_objects": len(catalog),
         "decayed_before_epoch_excluded": decayed_excluded,
+        "no_element_set_not_screened": no_elements,
         "fetched_groups": list(feeds.get("groups") or []),
         **element_age_summary(band, epoch),
     }
@@ -257,6 +279,7 @@ async def screen_provided_trajectory(
         "unresolved_total": 0,
         "warnings": [w for w in timeline.data_quality_warnings if not w.startswith(_SWEEP_NOTE_PREFIX)],
         "screened_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "not_screened_note": no_elements_sentence(no_elements),
     }
 
     # 1. Freshness gate: a stale catalogue never produces a verdict other than CANNOT_SCREEN.

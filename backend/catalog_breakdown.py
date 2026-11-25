@@ -144,10 +144,13 @@ async def collect(conn: Any, when: datetime, satcat: dict[int, dict]) -> dict:
     top: Counter = Counter()
     sub: dict[str, Counter] = defaultdict(Counter)
     examples: dict[str, list] = defaultdict(list)
+    members: dict[str, list[int]] = defaultdict(list)
 
     def add(group: str, key: str, ent: dict, note: str) -> None:
         top[group] += 1
         sub[group][key] += 1
+        if group == "in_orbit_not_usable":
+            members[key].append(ent["norad_id"])
         bucket = f"{group}/{key}"
         if len(examples[bucket]) < 5:
             examples[bucket].append({"norad_id": ent["norad_id"], "name": ent["name"], "type": ent["object_type"],
@@ -174,7 +177,7 @@ async def collect(conn: Any, when: datetime, satcat: dict[int, dict]) -> dict:
         else:
             add("in_orbit_not_usable", status, ent, f"epoch {rec['epoch']:%Y-%m-%d}, age {age:.1f} d")
     return {"as_of": when, "total": len(ents), "top": top, "sub": sub, "examples": examples,
-            "satcat_cache_rows": len(satcat)}
+            "satcat_cache_rows": len(satcat), "members": members}
 
 
 def render(res: dict) -> str:
@@ -205,13 +208,15 @@ async def main(argv: Iterable[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out")
     ap.add_argument("--json")
+    ap.add_argument("--satcat", help="SATCAT CSV for DATA_STATUS_CODE/ORBIT_CENTER/ORBIT_TYPE (default: October cache)")
     args = ap.parse_args(list(argv) if argv is not None else None)
     import asyncpg
     dsn = os.environ.get("DATABASE_URL", "postgresql://ephemeris:ephemeris@127.0.0.1:5435/ephemeris")
     conn = await asyncpg.connect(dsn.replace("postgresql+asyncpg", "postgresql"), ssl=False)
     try:
         async with conn.transaction(readonly=True):
-            res = await collect(conn, datetime.now(timezone.utc), load_satcat_cache())
+            res = await collect(conn, datetime.now(timezone.utc),
+                                load_satcat_cache(Path(args.satcat)) if args.satcat else load_satcat_cache())
     finally:
         await conn.close()
     text = render(res)
@@ -219,7 +224,8 @@ async def main(argv: Iterable[str] | None = None) -> None:
         Path(args.out).write_text(text, encoding="utf-8")
     if args.json:
         Path(args.json).write_text(json.dumps({"total": res["total"], "top": res["top"],
-                                               "sub": {k: dict(v) for k, v in res["sub"].items()}}, indent=2), encoding="utf-8")
+                                               "sub": {k: dict(v) for k, v in res["sub"].items()},
+                                               "members": res["members"]}, indent=2), encoding="utf-8")
     print(text)
 
 

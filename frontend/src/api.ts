@@ -946,6 +946,8 @@ export type ProvidedScreenResult = {
     last_success_at: string | null;
     catalogue_objects: number;
     decayed_before_epoch_excluded: number;
+    /** Step 14: not decayed by launch time, but no element set at all, so not part of the screen. */
+    no_element_set_not_screened?: number | null;
     fetched_groups?: string[];
     objects_in_altitude_band: number;
     current_le_3d: number;
@@ -964,6 +966,8 @@ export type ProvidedScreenResult = {
   low_confidence_encounters: ProvidedEncounter[];
   low_confidence_total: number;
   unresolved_banner: string | null;
+  /** Step 14: "Not screened: N catalogued object(s) ... have no element set" (absent on older screens). */
+  not_screened_note?: string | null;
   unresolved: ProvidedUnresolvedObject[];
   unresolved_total: number;
   warnings: string[];

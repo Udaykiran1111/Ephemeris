@@ -89,6 +89,8 @@ async def _main(argv: list[str]) -> int:
     ap.add_argument("--status", action="store_true", help="print ingestion status and exit")
     ap.add_argument("--satcat", action="store_true",
                     help="one SATCAT request; updates entities.decay_date only (owner-approved runs only)")
+    ap.add_argument("--keep-raw", action="store_true",
+                    help="with --satcat: also save the fetched CSV under data/raw/satcat/ (sha256 in ingestion_runs)")
     args = ap.parse_args(argv)
     if sum(bool(x) for x in (args.group, args.status, args.satcat)) != 1:
         ap.error("give exactly one of --group, --satcat or --status")
@@ -107,7 +109,8 @@ async def _main(argv: list[str]) -> int:
         if args.satcat:
             from pipeline import celestrak_satcat
             async with httpx.AsyncClient() as http_client:
-                res = await celestrak_satcat.run_satcat(conn, http_client)
+                res = await celestrak_satcat.run_satcat(
+                    conn, http_client, raw_dir=celestrak_satcat.RAW_DIR if args.keep_raw else None)
             print({k: v for k, v in res.items() if k != "newly_decayed_norads"})
             return 0 if res["status"] in ("success", "skipped") else 2
         async with httpx.AsyncClient() as http_client:

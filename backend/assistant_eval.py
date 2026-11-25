@@ -106,5 +106,109 @@ async def main(argv=None) -> None:
                                   encoding="utf-8")
 
 
+
+
+# ─── Real LLM path (Step 14; owner-approved, capped) ─────────────────────────────
+class CallBudget:
+    """Counts model requests and refuses the one that would exceed the cap."""
+
+    def __init__(self, cap: int) -> None:
+        self.cap, self.used = cap, 0
+
+    def take(self) -> None:
+        if self.used >= self.cap:
+            raise RuntimeError(f"LLM call budget of {self.cap} reached")
+        self.used += 1
+
+
+def interleave(*lists: list[dict]) -> list[dict]:
+    out, i = [], 0
+    while any(i < len(x) for x in lists):
+        out += [x[i] for x in lists if i < len(x)]
+        i += 1
+    return out
+
+
+async def run_llm(conn: Any, items: list[dict], cap: int) -> tuple[dict[str, dict], CallBudget]:
+    """Configured provider's tool loop called directly (no silent fallback to the offline resolver)."""
+    from google import genai
+    from backend.assistant import _ask_gemini
+    from backend.config import load_settings
+    settings = load_settings()
+    if settings.llm_provider != "gemini" or not settings.gemini_api_key:
+        raise SystemExit("this harness drives the configured Gemini path only")
+    budget = CallBudget(cap)
+    real_client = genai.Client
+
+    def counting_client(*a, **kw):
+        client = real_client(*a, **kw)
+        original = client.models.generate_content
+
+        def generate_content(*ga, **gkw):
+            budget.take()
+            return original(*ga, **gkw)
+        client.models.generate_content = generate_content
+        return client
+
+    out: dict[str, dict] = {}
+    genai.Client = counting_client
+    try:
+        for it in items:
+            if budget.used >= budget.cap - 1:      # a question needs at least two requests
+                break
+            before = budget.used
+            try:
+                res = await _ask_gemini(conn, it["q"], settings.gemini_api_key)
+                out[it["id"]] = {"grounded": res.get("grounded"), "sources": res.get("sources", []),
+                                 "answer": res.get("answer", ""), "calls": budget.used - before}
+            except Exception as exc:
+                out[it["id"]] = {"grounded": None, "sources": [], "answer": "", "calls": budget.used - before,
+                                 "error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+                # Stop at the cap, and at the first rate-limit/quota refusal: further requests would only
+                # spend the budget on refusals (Step 14 run: 24 of 39 requests were 429s).
+                if "budget" in str(exc) or "429" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc):
+                    break
+    finally:
+        genai.Client = real_client
+    return out, budget
+
+
+async def main_llm(cap: int = 40, out_path: str | None = None) -> None:
+    import asyncpg
+    dsn = os.environ.get("DATABASE_URL", "postgresql://ephemeris:ephemeris@127.0.0.1:5435/ephemeris")
+    main_items, hold = load_eval(), load_eval(EVAL_FILE.with_name("assistant_eval_holdout.json"))
+    items = interleave(main_items, hold)
+    conn = await asyncpg.connect(dsn.replace("postgresql+asyncpg", "postgresql"), ssl=False)
+    try:
+        async with conn.transaction(readonly=True):
+            llm, budget = await run_llm(conn, items, cap)
+            offline = await run(conn, [i for i in items if i["id"] in llm])
+    finally:
+        await conn.close()
+    done = [i for i in items if i["id"] in llm and "error" not in llm[i["id"]]]
+    s_llm, s_off = score(done, llm), score(done, offline)
+    print(f"LLM requests used: {budget.used}/{cap}; questions run: {len(llm)} of {len(items)}; "
+          f"errors: {sum(1 for v in llm.values() if 'error' in v)}")
+    print(f"LLM     correct {s_llm['correct']}/{s_llm['total']} precision {s_llm['precision']} recall {s_llm['recall']}")
+    print(f"offline correct {s_off['correct']}/{s_off['total']} precision {s_off['precision']} recall {s_off['recall']}")
+    for it in items:
+        if it["id"] not in llm:
+            continue
+        a, b = llm[it["id"]], offline[it["id"]]
+        same = bool(a["grounded"]) == bool(b["grounded"]) and set(a["sources"]) == set(b["sources"])
+        print(f" {'  ' if same else '<>'} {it['id']} expect={it['expect']:9} llm={a.get('error') or ('found' if a['grounded'] else 'not_found')} "
+              f"{a['sources'][:3]} ({a['calls']} calls) | offline={'found' if b['grounded'] else 'not_found'} {b['sources'][:3]} | {it['q']}")
+    if out_path:
+        Path(out_path).write_text(json.dumps({"budget_used": budget.used, "cap": cap, "llm": llm, "offline": offline,
+                                              "score_llm": s_llm, "score_offline": s_off}, indent=2, default=str),
+                                  encoding="utf-8")
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    import sys as _sys
+    if "--llm" in _sys.argv:
+        _i = _sys.argv.index("--llm")
+        _out = _sys.argv[_sys.argv.index("--out") + 1] if "--out" in _sys.argv else None
+        asyncio.run(main_llm(40, _out))
+    else:
+        asyncio.run(main())

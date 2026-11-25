@@ -95,3 +95,38 @@ class ProvidedScreen(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoElementSetLine(unittest.TestCase):
+    """Step 14: the report states how many objects could not be screened because we hold no element set."""
+
+    def test_count_and_sentence_appear_with_every_outcome(self):
+        sat, rec = synthetic_sat()
+        for offset, outcome in ((2.0, "CLOSE_APPROACH"), (2000.0, "CLEAR")):
+            res = asyncio.run(screen_provided_trajectory(trajectory_near(sat, offset_km=offset), [rec], OK,
+                                                         name="test", no_elements=15821))
+            self.assertEqual(res["outcome"], outcome)
+            self.assertEqual(res["freshness"]["no_element_set_not_screened"], 15821)
+            self.assertEqual(res["not_screened_note"],
+                             "Not screened: 15,821 catalogued object(s) not decayed by the launch time have no "
+                             "element set in Ephemeris, so their positions are unknown and they are not part of this result.")
+
+    def test_stale_gate_still_reports_the_count(self):
+        sat, rec = synthetic_sat()
+        res = asyncio.run(screen_provided_trajectory(trajectory_near(sat, offset_km=2.0), [rec], STALE,
+                                                     name="test", no_elements=7))
+        self.assertEqual(res["outcome"], "CANNOT_SCREEN")
+        self.assertIn("7 catalogued object(s)", res["not_screened_note"])
+
+    def test_query_counts_objects_not_decayed_by_the_epoch(self):
+        from backend.plan.provided_screen import NO_ELEMENTS_SQL, fetch_no_element_count
+
+        class Conn:
+            async def fetchval(self, sql, at):
+                self.args = (sql, at)
+                return 42
+        conn = Conn()
+        self.assertEqual(asyncio.run(fetch_no_element_count(conn, EPOCH)), 42)
+        self.assertEqual(conn.args, (NO_ELEMENTS_SQL, date(2026, 11, 24)))
+        self.assertIn("decay_date >= $1::date", NO_ELEMENTS_SQL)
+        self.assertIn("tle_history_usable", NO_ELEMENTS_SQL)

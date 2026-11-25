@@ -1,5 +1,5 @@
 {
-  "version": "assistant-eval-holdout-v1",
+  "version": "assistant-eval-holdout-v2",
   "written": "2026-11-25",
   "note": "Written after the retrieval fix was designed on assistant_eval.json, run once, and reported unchanged. Not used for tuning.",
   "questions": [
@@ -11,7 +11,7 @@
     {"id": "H06", "q": "Did the ISS crew have to take shelter because of debris?", "expect": "found", "expect_sources_any": ["incident:nudol-2021", "NORAD 25544"], "kind": "incident"},
     {"id": "H07", "q": "list recent conjunction alerts", "expect": "found", "expect_sources_any": ["alert #*"], "kind": "data"},
     {"id": "H08", "q": "What was the Starfish Prime nuclear test?", "expect": "not_found", "kind": "near_topic"},
-    {"id": "H09", "q": "Tell me about the Hubble Space Telescope", "expect": "not_found", "kind": "object", "why": "catalogue name is HST; no alias table, so honest not-found is the expected current behaviour"},
+    {"id": "H09", "q": "Tell me about the Hubble Space Telescope", "expect": "found", "expect_sources_any": ["NORAD 20580"], "kind": "object", "why": "v2 (Step 14): the alias table maps Hubble to HST. In v1 (no alias table) the expected answer was not found."},
     {"id": "H10", "q": "did russia shoot down a satellite in 2021", "expect": "found", "expect_sources_any": ["incident:nudol-2021"], "kind": "incident"},
     {"id": "H11", "q": "What is NORAD 0?", "expect": "not_found", "kind": "object"},
     {"id": "H12", "q": "Did the USA test an ASAT weapon in 2008?", "expect": "not_found", "kind": "near_topic"},
