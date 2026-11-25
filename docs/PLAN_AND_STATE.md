@@ -102,11 +102,38 @@ Backups (outside the repo, never delete): `D:\Downloads\backups\`
 | ~~IMAGE / KUIPER-00502 3.42 km~~ | **Resolved:** synthetic rows from `test_forced_correlation.py`; suppressed (see `docs/step4b_synthetic_alerts.md`). |
 | ~~Co-orbital severity-v3~~ | **Done** (live). |
 | Frontend not viewed in a browser | Alerts panel verified by build and API smoke test against scratch only. |
-| Scratch databases | `ephemeris_scratch_003`, `ephemeris_scratch_freshinit`, `ephemeris_scratch_freshinit_005`, `ephemeris_scratch_006` (now also has 007 + one immutable verification row and screens #1, #3), `ephemeris_scratch_freshinit_006` (007 applied) on the `ephemeris1-db` server; drop only after owner approval. |
+| ~~Scratch databases~~ | **Dropped** in Step 14 with owner approval (only `ephemeris` and `postgres` remain). |
 | Minor | Missing `Authorization` header returns 422 rather than 401 (pre-existing). The obsolete `version:` key in `docker-compose.yml` triggers a warning. |
+| Space-Track integration | **Plan only, awaiting approval:** `docs/step14_spacetrack_plan.md`. No request to space-track.org until the official rules have been read (owner pastes them, or approves one unauthenticated GET) and the tiny ISS query is approved. |
+| Parked: filter chips | Global tab chips All / Active / Debris / Rocket bodies / Constellations; counts follow `/catalog/counts` definitions. |
+| Parked: breakup-event replay | Time slider over the Fengyun-1C, Cosmos 2251 and Iridium 33 debris groups we already fetch; labelled **"reconstruction"** (fragments back-propagated from today's element sets, not observed positions at the time). |
+| Parked: "fragment of …" popup | Clicking a debris object shows its parent event/object (from the debris group and international designator). |
+| Parked: data-sources panel | Visible panel listing every source (CelesTrak, Space-Track if used, NASA imagery), freshness and attribution, with the line **"Not for safety-of-life use."** |
+| Parked: live position refresh | Refresh positions on a timer while the view is visible (Landing already does 30 s; extend to the Global tab), within the perf budget. |
 
 ---
 
 ## 6. Model plan
 
 Remaining steps (8, 7, 9) run on **Opus**.
+
+---
+
+## 7. UI polish backlog (parked, after Space-Track data)
+
+Nothing here is started. These come after the Space-Track data work (`docs/step14_spacetrack_plan.md`) and stay within `docs/perf_budget.md`.
+
+| Item | Detail |
+|---|---|
+| Font | Use **Inter**, self-hosted (font files served from our own origin; no Google Fonts or other external request). Stack: `-apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, "Segoe UI", sans-serif`. **Do not bundle or serve Apple's San Francisco** (licence): it appears only as a name in the stack, used when the visitor's own system has it. Apply to the app UI, the landing page and saved Plan reports. Use tabular numbers (`font-variant-numeric: tabular-nums`) for counts, the clock and the scrubber. |
+| Left panel | Search box at the top of the left panel. |
+| Freshness filter chips | Fresh (element set < 3 d) vs stale / none. Same definitions as `/catalog/counts`. |
+| Object inspector | A drawer showing the selected object, including the age of its element-set epoch. |
+| Scrubber | Play/pause button, and speeds 1x / 10x / 100x. |
+| Panels | Hairline borders and a light blur behind panels. |
+| Tool rail | Tooltips that show each tool's keyboard shortcut. |
+| Object colours | Payloads blue, debris amber, rocket bodies grey. Severity colours stay a separate palette and are never reused for object types. Colour is never the only cue: always with an icon or text. |
+| Globe | Atmosphere rim glow and far-side dimming, **only if `docs/perf_budget.md` still passes** with them on. |
+| Scrubber event ticks | Ticks only for real saved screens and real alerts; no placeholder or demo ticks. |
+| Alert pill wording | Never show a collision probability. Use "inside screening radius". |
+| Skipped on purpose | Cmd+K command palette, measure-distance tool, VR, pass predictions, Pc values. Do not build these. |
