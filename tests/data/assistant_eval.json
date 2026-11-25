@@ -1,0 +1,32 @@
+{
+  "version": "assistant-eval-v1",
+  "written": "2026-11-25",
+  "scoring": "A question counts as FOUND when the offline assistant returns grounded=true. A FOUND answer is correct only if its sources include at least one of expect_sources_any. Expected NOT FOUND questions must return grounded=false.",
+  "questions": [
+    {"id": "F01", "q": "Tell me about the ISS", "expect": "found", "expect_sources_any": ["NORAD 25544"], "kind": "object"},
+    {"id": "F02", "q": "What is NORAD 25544?", "expect": "found", "expect_sources_any": ["NORAD 25544"], "kind": "object"},
+    {"id": "F03", "q": "Show NORAD ID 20580", "expect": "found", "expect_sources_any": ["NORAD 20580"], "kind": "object"},
+    {"id": "F04", "q": "What is satellite 48274?", "expect": "found", "expect_sources_any": ["NORAD 48274"], "kind": "object"},
+    {"id": "F05", "q": "Look up 43013", "expect": "found", "expect_sources_any": ["NORAD 43013"], "kind": "object"},
+    {"id": "F06", "q": "Tell me about TIANGONG-2", "expect": "found", "expect_sources_any": ["NORAD 41765"], "kind": "object"},
+    {"id": "F07", "q": "Tell me about GOES 16", "expect": "found", "expect_sources_any": ["NORAD 41866"], "kind": "object"},
+    {"id": "F08", "q": "What ASAT tests created debris?", "expect": "found", "expect_sources_any": ["incident:nudol-2021", "incident:china-asat-2007"], "kind": "incident"},
+    {"id": "F09", "q": "Tell me about Kosmos 1408", "expect": "found", "expect_sources_any": ["incident:nudol-2021", "NORAD 13552"], "kind": "incident"},
+    {"id": "F10", "q": "What happened to Fengyun-1C?", "expect": "found", "expect_sources_any": ["incident:china-asat-2007", "NORAD 25730"], "kind": "incident"},
+    {"id": "F11", "q": "Which satellites shadowed USA 245?", "expect": "found", "expect_sources_any": ["incident:kosmos-2542-2543-2019-2020"], "kind": "incident"},
+    {"id": "F12", "q": "Has any satellite towed a dead satellite to a graveyard orbit?", "expect": "found", "expect_sources_any": ["incident:sj-21-2022"], "kind": "incident"},
+    {"id": "F13", "q": "How do Starlink satellites avoid collisions?", "expect": "found", "expect_sources_any": ["incident:starlink-collision-avoidance"], "kind": "incident"},
+    {"id": "F14", "q": "Show the current critical alerts", "expect": "found", "expect_sources_any": ["alert #*"], "kind": "data"},
+    {"id": "F15", "q": "Are there open investigation cases?", "expect": "found", "expect_sources_any": ["case #5"], "kind": "data"},
+    {"id": "F16", "q": "Were any maneuvers detected?", "expect": "found", "expect_sources_any": ["alert #*"], "kind": "data"},
+    {"id": "N01", "q": "What is NORAD 999999?", "expect": "not_found", "kind": "object"},
+    {"id": "N02", "q": "What will the weather be in Paris tomorrow?", "expect": "not_found", "kind": "off_topic"},
+    {"id": "N03", "q": "Who won the 2022 football World Cup?", "expect": "not_found", "kind": "off_topic"},
+    {"id": "N04", "q": "Explain the Kessler syndrome.", "expect": "not_found", "kind": "near_topic"},
+    {"id": "N05", "q": "What debris did the 2009 Iridium-Cosmos collision create?", "expect": "not_found", "kind": "near_topic"},
+    {"id": "N06", "q": "Tell me about India's Mission Shakti ASAT test in 2019.", "expect": "not_found", "kind": "near_topic"},
+    {"id": "N07", "q": "How much does a Falcon 9 launch cost?", "expect": "not_found", "kind": "off_topic"},
+    {"id": "N08", "q": "Tell me about satellite XQZ-PRIME-77.", "expect": "not_found", "kind": "object"},
+    {"id": "N09", "q": "Did North Korea test an anti-satellite weapon in 2015?", "expect": "not_found", "kind": "near_topic"}
+  ]
+}

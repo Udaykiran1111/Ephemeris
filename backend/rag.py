@@ -261,6 +261,116 @@ def filter_relevant(results: dict, max_distance: float) -> list[dict]:
     return output
 
 
+# ─── Hybrid relevance (Step 13) ──────────────────────────────────────────────
+# Offline evaluation (tests/data/assistant_eval.json, docs/step13_rag_eval.md) showed that embedding
+# distance alone cannot separate answerable from unanswerable questions on this corpus: correct records
+# sat at 0.385-0.618, while "Did North Korea test an anti-satellite weapon in 2015?" (no such record) was
+# 0.399 from the Nudol record. A record is therefore accepted only with lexical evidence:
+#   1. every SPECIFIC in the question (a proper name or any number) occurs in the record, and
+#   2. distance <= strict cutoff, or distance <= loose cutoff when the record shares a specific or a
+#      corpus-distinctive term with the question.
+RAG_LOOSE_DISTANCE_DEFAULT = 0.75
+_STARTERS = {"what", "whats", "who", "whom", "which", "how", "did", "does", "do", "is", "are", "was", "were",
+             "has", "have", "had", "tell", "show", "explain", "list", "when", "where", "why", "can", "could",
+             "give", "describe", "look", "find", "any", "please", "i", "the", "a", "an", "in", "on", "of"}
+_GENERIC = {"asat", "norad", "leo", "meo", "geo", "tle", "tles", "omm", "sgp4", "satellite", "satellites",
+            "debris", "orbit", "orbital", "orbits", "test", "tests", "tested", "maneuver", "maneuvers", "collision",
+            "collisions", "avoidance", "space", "missile", "weapon", "event", "events", "incident", "incidents",
+            "object", "objects", "launch", "defunct", "created", "creating", "conducted",
+            "publicly", "reported", "described", "behavior", "pattern", "large", "field", "low", "earth", "own"}
+_ALIASES = {"iss": "international space station"}
+
+
+def _rag_loose_distance() -> float:
+    try:
+        return float(_os.environ.get("RAG_LOOSE_DISTANCE", RAG_LOOSE_DISTANCE_DEFAULT))
+    except ValueError:
+        return RAG_LOOSE_DISTANCE_DEFAULT
+
+
+def _stem(token: str) -> str:
+    for suf in ("ing", "ed", "es", "s"):
+        if token.endswith(suf) and len(token) - len(suf) >= 4:
+            return token[: -len(suf)]
+    return token
+
+
+def query_specifics(query: str) -> list[str]:
+    """Proper names and numbers in a question, normalised (kosmos == cosmos, hyphens split).
+    A capitalised word counts unless it opens the question as a question/command word."""
+    out: list[str] = []
+    words = _re.findall(r"[A-Za-z0-9][A-Za-z0-9'\-]*", query or "")
+    for i, w in enumerate(words):
+        w = _re.sub(r"'s$", "", w)
+        is_name = w[:1].isupper() and not (i == 0 and w.lower() in _STARTERS)
+        for part in [x for x in w.split("-") if x]:
+            low = part.lower()
+            if low in _GENERIC or low in _STARTERS:
+                continue
+            if any(ch.isdigit() for ch in part) or (is_name and len(part) >= 2):
+                out.append(_norm(low).strip())
+    return list(dict.fromkeys(x for x in out if x))
+
+
+def _contains(body_norm: str, term: str) -> bool:
+    alias = _ALIASES.get(term)
+    return f" {term} " in body_norm or (alias is not None and f" {alias} " in body_norm)
+
+
+def distinctive_terms(docs: list[str]) -> set[str]:
+    """Stems that occur in exactly one record of the corpus and are not generic domain words."""
+    df: dict[str, int] = {}
+    for d in docs:
+        for s in {_stem(t) for t in _norm(d).split() if t not in _GENERIC and not t.isdigit() and len(t) >= 4}:
+            df[s] = df.get(s, 0) + 1
+    return {s for s, n in df.items() if n == 1}
+
+
+def judge_hit(query: str, doc_text: str, distance: float | None, distinctive: set[str],
+              strict: float, loose: float) -> tuple[bool, str]:
+    """(accepted, reason). Pure; unit-tested."""
+    if distance is None:
+        return False, "no distance"
+    body = _norm(doc_text)
+    specifics = query_specifics(query)
+    missing = [s for s in specifics if not _contains(body, s)]
+    if missing:
+        return False, "record does not mention " + ", ".join(missing)
+    doc_stems = {_stem(t) for t in body.split()}
+    shared = sorted({_stem(t) for t in _norm(query).split()} & doc_stems & distinctive)
+    evidence = specifics + [s for s in shared if s not in specifics]
+    if distance <= strict:
+        return True, f"distance {distance:.3f} <= {strict}" + (f"; shares {', '.join(evidence)}" if evidence else "")
+    if evidence and distance <= loose:
+        return True, f"distance {distance:.3f} <= {loose} and shares {', '.join(evidence)}"
+    return False, f"distance {distance:.3f} without enough shared terms"
+
+
+_distinct_cache: dict[str, Any] = {}
+
+
+def retrieve_relevant(client: Any, query: str, top_k: int = 3) -> list[dict]:
+    """Hybrid retrieval used by the assistant: embedding shortlist + lexical acceptance (judge_hit)."""
+    if not HAS_CHROMADB or client is None or not (query or "").strip():
+        return []
+    collection = get_collection(client)
+    if collection is None:
+        return []
+    n = collection.count()
+    if n == 0:
+        return []
+    if _distinct_cache.get("n") != n:
+        _distinct_cache.update(n=n, terms=distinctive_terms(collection.get(include=["documents"])["documents"]))
+    results = collection.query(query_texts=[query], n_results=min(n, max(top_k, 5)))
+    strict, loose = rag_max_distance(), _rag_loose_distance()
+    out = []
+    for hit in filter_relevant(results, loose):
+        ok, why = judge_hit(query, hit["text"], hit["distance"], _distinct_cache["terms"], strict, loose)
+        if ok:
+            out.append({**hit, "match_reason": why})
+    return out[:top_k]
+
+
 def retrieve_similar(client: Any, query: str, top_k: int = 3, max_distance: float | None = None) -> list[dict]:
     """Top-k incidents within the relevance cutoff; [] when nothing is close enough."""
     if not HAS_CHROMADB or client is None or not (query or "").strip():

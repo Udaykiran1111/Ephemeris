@@ -1,0 +1,163 @@
+{
+  "main": {
+    "before": {
+      "tp": 7,
+      "fp": 0,
+      "fn": 9,
+      "tn": 9,
+      "precision": 1.0,
+      "recall": 0.438,
+      "correct": 16,
+      "total": 25,
+      "wrong": [
+        {
+          "id": "F04",
+          "q": "What is satellite 48274?",
+          "outcome": "not found (expected found)",
+          "sources": []
+        },
+        {
+          "id": "F05",
+          "q": "Look up 43013",
+          "outcome": "not found (expected found)",
+          "sources": []
+        },
+        {
+          "id": "F06",
+          "q": "Tell me about TIANGONG-2",
+          "outcome": "not found (expected found)",
+          "sources": []
+        },
+        {
+          "id": "F07",
+          "q": "Tell me about GOES 16",
+          "outcome": "not found (expected found)",
+          "sources": []
+        },
+        {
+          "id": "F09",
+          "q": "Tell me about Kosmos 1408",
+          "outcome": "not found (expected found)",
+          "sources": []
+        },
+        {
+          "id": "F10",
+          "q": "What happened to Fengyun-1C?",
+          "outcome": "not found (expected found)",
+          "sources": []
+        },
+        {
+          "id": "F11",
+          "q": "Which satellites shadowed USA 245?",
+          "outcome": "not found (expected found)",
+          "sources": []
+        },
+        {
+          "id": "F12",
+          "q": "Has any satellite towed a dead satellite to a graveyard orbit?",
+          "outcome": "not found (expected found)",
+          "sources": []
+        },
+        {
+          "id": "F13",
+          "q": "How do Starlink satellites avoid collisions?",
+          "outcome": "not found (expected found)",
+          "sources": []
+        }
+      ]
+    },
+    "after": {
+      "tp": 16,
+      "fp": 0,
+      "fn": 0,
+      "tn": 9,
+      "precision": 1.0,
+      "recall": 1.0,
+      "correct": 25,
+      "total": 25,
+      "wrong": []
+    }
+  },
+  "holdout": {
+    "before": {
+      "tp": 3,
+      "fp": 2,
+      "fn": 5,
+      "tn": 4,
+      "precision": 0.6,
+      "recall": 0.375,
+      "correct": 7,
+      "total": 14,
+      "wrong": [
+        {
+          "id": "H01",
+          "q": "tell me about kosmos 1408",
+          "outcome": "not found (expected found)",
+          "sources": []
+        },
+        {
+          "id": "H03",
+          "q": "What is CSS (TIANHE)?",
+          "outcome": "not found (expected found)",
+          "sources": []
+        },
+        {
+          "id": "H04",
+          "q": "Who destroyed the Fengyun 1C weather satellite?",
+          "outcome": "not found (expected found)",
+          "sources": []
+        },
+        {
+          "id": "H05",
+          "q": "Which spacecraft moved a Compass G2 satellite?",
+          "outcome": "not found (expected found)",
+          "sources": []
+        },
+        {
+          "id": "H10",
+          "q": "did russia shoot down a satellite in 2021",
+          "outcome": "not found (expected found)",
+          "sources": []
+        },
+        {
+          "id": "H12",
+          "q": "Did the USA test an ASAT weapon in 2008?",
+          "outcome": "found (expected not found)",
+          "sources": [
+            "incident:nudol-2021"
+          ]
+        },
+        {
+          "id": "H14",
+          "q": "explain how a debris field forms after an asat test",
+          "outcome": "found (expected not found)",
+          "sources": [
+            "incident:china-asat-2007"
+          ]
+        }
+      ]
+    },
+    "after": {
+      "tp": 8,
+      "fp": 1,
+      "fn": 0,
+      "tn": 5,
+      "precision": 0.889,
+      "recall": 1.0,
+      "correct": 13,
+      "total": 14,
+      "wrong": [
+        {
+          "id": "H14",
+          "q": "explain how a debris field forms after an asat test",
+          "outcome": "found (expected not found)",
+          "sources": [
+            "incident:china-asat-2007",
+            "incident:nudol-2021"
+          ]
+        }
+      ]
+    }
+  },
+  "run": "2026-11-25, live database, offline resolver only (backend.assistant._ask_mock), read-only transaction, no LLM call"
+}

@@ -25,7 +25,7 @@ except ImportError:
     asyncpg = None
 from datetime import datetime
 from backend.config import load_settings
-from backend.rag import get_client as get_chroma_client, retrieve_similar
+from backend.rag import get_client as get_chroma_client, retrieve_relevant
 
 MAX_ROWS = 200
 
@@ -203,6 +203,30 @@ async def _execute_entity_details(conn: Any, norad_id: int | None, name: str | N
         return []
     return [dict(r) for r in rows]
 
+ENTITY_EXACT_NAME_SQL = """
+    SELECT id, norad_id, name, object_type, country, launch_date, first_seen, last_seen, metadata
+    FROM entities
+    WHERE btrim(regexp_replace(lower(name), '[^a-z0-9]+', ' ', 'g')) = $1
+       OR btrim(regexp_replace(lower(split_part(name, '(', 1)), '[^a-z0-9]+', ' ', 'g')) = $1
+       OR btrim(regexp_replace(lower(substring(name from '[(]([^)]+)[)]')), '[^a-z0-9]+', ' ', 'g')) = $1
+    ORDER BY (decay_date IS NULL) DESC, norad_id
+    LIMIT 5
+"""
+
+
+def normalize_object_name(text: str) -> str:
+    """Catalogue-name normalisation: lower case, punctuation to spaces, KOSMOS spelled COSMOS (SATCAT)."""
+    n = " ".join(re.findall(r"[a-z0-9]+", (text or "").lower()))
+    return re.sub(r"\bkosmos\b", "cosmos", n)
+
+
+async def _execute_entity_exact_name(conn: Any, name: str) -> list[dict]:
+    key = normalize_object_name(name)
+    if len(key.replace(" ", "")) < 2:
+        return []
+    return [dict(r) for r in await conn.fetch(ENTITY_EXACT_NAME_SQL, key)]
+
+
 async def _execute_recent_alerts(conn: Any, limit: int | None, status: str | None, rule: str | None) -> list[dict]:
     """Default analyst view: unsuppressed; Critical/High unless a rule is requested; no catalog gaps."""
     limit_val = min(limit or 10, 50)
@@ -245,6 +269,9 @@ async def _execute_tool(conn: Any, name: str, tool_input: dict) -> tuple[str, st
         norad_id = tool_input.get("norad_id")
         obj_name = tool_input.get("name")
         try:
+            if tool_input.get("exact") and obj_name and norad_id is None:
+                rows = await _execute_entity_exact_name(conn, obj_name)
+                return json.dumps(rows, default=str), f"get_entity_details(name={obj_name}, exact match)"
             rows = await _execute_entity_details(conn, norad_id, obj_name)
             desc = f"get_entity_details(norad_id={norad_id}, name={obj_name})"
             return json.dumps(rows, default=str), desc
@@ -274,7 +301,7 @@ async def _execute_tool(conn: Any, name: str, tool_input: dict) -> tuple[str, st
     elif name == SEARCH_TOOL_NAME:
         query = tool_input.get("query", "")
         try:
-            results = retrieve_similar(get_chroma_client(), query, top_k=3)
+            results = retrieve_relevant(get_chroma_client(), query, top_k=3)
             return json.dumps(results, default=str), f"search_incidents(query={query})"
         except Exception as exc:
             return json.dumps({"error": str(exc)}), None
@@ -312,6 +339,46 @@ def _first_sentence(text: str, limit: int = 220) -> str:
     return cut if len(cut) <= limit else cut[:limit].rstrip() + "..."
 
 
+_ID_CONTEXT_WORDS = ("alert", "alerts", "case", "cases", "#")
+_NAME_INTENT = re.compile(
+    r"\b(?:tell me about|what is|what's|whats|what happened to|look up|lookup|details (?:for|of|on)|"
+    r"info(?:rmation)? (?:on|about)|show me|find)\s+(?:the\s+)?(?:satellite\s+|object\s+|spacecraft\s+)?"
+    r"([A-Za-z0-9][A-Za-z0-9 ()/'\-]{1,60}?)\s*[?.!]*$", re.I)
+
+
+def explicit_norad_id(question: str) -> int | None:
+    """A catalogue number the question names: 'NORAD 25544', 'NORAD ID 20580', or a bare 5-6 digit number
+    ('satellite 48274', 'look up 43013') that is not an alert/case id. Pure; unit-tested."""
+    q = (question or "").lower()
+    m = re.search(r"\bnorad\s*(?:cat(?:alog(?:ue)?)?\s*)?(?:id|number|no\.?)?\s*#?\s*(\d{1,6})\b", q)
+    if m:
+        return int(m.group(1))
+    for m in re.finditer(r"(?<![\w.#])(\d{5,6})(?![\w.])", q):
+        before = q[: m.start()].split()
+        if before and before[-1].strip(":#") in _ID_CONTEXT_WORDS:
+            continue
+        return int(m.group(1))
+    return None
+
+
+def object_name_candidate(question: str) -> str | None:
+    """The object name after a lookup phrase ('tell me about TIANGONG-2' -> 'TIANGONG-2'). Pure."""
+    m = _NAME_INTENT.search((question or "").strip())
+    return m.group(1).strip() if m else None
+
+
+def _catalogue_sentence(rows: list[dict]) -> str:
+    out = []
+    for r in rows[:3]:
+        parts = [f"{r.get('name')} (NORAD {r.get('norad_id')})", f"object type: {r.get('object_type')}"]
+        if r.get("launch_date"):
+            parts.append(f"launch date: {r.get('launch_date')}")
+        if r.get("country"):
+            parts.append(f"country: {r.get('country')}")
+        out.append("; ".join(parts))
+    return "Catalogue record: " + " | ".join(out) + "."
+
+
 async def _ask_mock(conn: Any, question: str) -> dict:
     words = _words(question)
     trace = ToolTrace()
@@ -325,21 +392,14 @@ async def _ask_mock(conn: Any, question: str) -> dict:
         trace.record(name, args, res_json)
         return trace.calls[-1]["records"]
 
-    norad_match = re.search(r"\bnorad\s*(?:id\s*)?#?\s*(\d{1,6})\b", (question or "").lower())
-
-    if norad_match or words & _ISS_WORDS or "space station" in (question or "").lower():
-        norad = int(norad_match.group(1)) if norad_match else 25544
+    norad = explicit_norad_id(question)
+    if norad is None and (words & _ISS_WORDS or "international space station" in (question or "").lower()):
+        norad = 25544
+    if norad is not None:
         rows = await run(TOOL_ENTITY_NAME, {"norad_id": norad})
         if not rows:
             return finalize_answer("", queries, incidents, trace)
-        r = rows[0]
-        parts = [f"{r.get('name')} (NORAD {r.get('norad_id')})", f"object type: {r.get('object_type')}"]
-        if r.get("launch_date"):
-            parts.append(f"launch date: {r.get('launch_date')}")
-        if r.get("country"):
-            parts.append(f"country: {r.get('country')}")
-        answer = "Catalogue record: " + "; ".join(parts) + "."
-        return finalize_answer(answer, queries, incidents, trace)
+        return finalize_answer(_catalogue_sentence(rows), queries, incidents, trace)
 
     if words & _MANEUVER_WORDS and words & {"detected", "detect", "detection", "alert", "alerts", "flagged"}:
         rows = await run(TOOL_ALERTS_NAME, {"limit": 10, "rule": "maneuver_detected"})
@@ -370,15 +430,24 @@ async def _ask_mock(conn: Any, question: str) -> dict:
         answer = f"{len(rows)} active case(s): " + "; ".join(listed) + "."
         return finalize_answer(answer, queries, incidents, trace)
 
-    if words & _INCIDENT_WORDS:
-        hits = await run(SEARCH_TOOL_NAME, {"query": question})
-        incidents.extend(h for h in hits if isinstance(h, dict))
-        if not hits:
-            return finalize_answer("", queries, incidents, trace)
-        listed = [f"[{h.get('id')}] {_first_sentence(h.get('text', ''))}" for h in hits]
-        answer = "Matching records in the Ephemeris incident corpus: " + " ".join(listed)
-        return finalize_answer(answer, queries, incidents, trace)
-
+    # Step 13: a named object ("tell me about GOES 16") is matched by exact catalogue name, and the
+    # incident corpus is searched for every remaining question (hybrid acceptance in backend.rag), not
+    # only when a trigger word is present.
+    parts: list[str] = []
+    candidate = object_name_candidate(question)
+    if candidate:
+        rows = await run(TOOL_ENTITY_NAME, {"name": candidate, "exact": True})
+        if rows:
+            parts.append(_catalogue_sentence(rows))
+    hits = await run(SEARCH_TOOL_NAME, {"query": question})
+    incidents.extend(h for h in hits if isinstance(h, dict))
+    if hits:
+        parts.append("Matching records in the Ephemeris incident corpus: "
+                     + " ".join(f"[{h.get('id')}] {_first_sentence(h.get('text', ''))}" for h in hits))
+    if parts:
+        return finalize_answer(" ".join(parts), queries, incidents, trace)
+    if trace.calls:
+        return finalize_answer("", queries, incidents, trace)
     return {"answer": OFFLINE_HELP, "queries_run": [], "incidents_retrieved": [],
             "grounded": False, "sources": []}
 

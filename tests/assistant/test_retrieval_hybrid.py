@@ -1,0 +1,156 @@
+"""Step 13: hybrid retrieval (distance + lexical evidence), object-ID matching, evaluation scoring.
+Offline: no embedding model, no database, no LLM."""
+import asyncio
+import json
+import os
+import unittest
+from unittest import mock
+
+os.environ.setdefault("DATABASE_URL", "postgresql://offline-test/unused")
+
+import backend.assistant as A  # noqa: E402
+import backend.rag as rag  # noqa: E402
+from backend.assistant_eval import EVAL_FILE, load_eval, score, source_matches  # noqa: E402
+
+DOCS = {d["id"]: d["text"] for d in rag.SEED_INCIDENTS}
+DISTINCT = rag.distinctive_terms(list(DOCS.values()))
+STRICT, LOOSE = rag.RAG_MAX_DISTANCE_DEFAULT, rag.RAG_LOOSE_DISTANCE_DEFAULT
+
+
+def judge(q, doc_id, d):
+    return rag.judge_hit(q, DOCS[doc_id], d, DISTINCT, STRICT, LOOSE)[0]
+
+
+class Specifics(unittest.TestCase):
+    def test_names_and_numbers(self):
+        self.assertEqual(rag.query_specifics("Tell me about Kosmos 1408"), ["cosmos", "1408"])
+        self.assertEqual(rag.query_specifics("Did North Korea test an anti-satellite weapon in 2015?"),
+                         ["north", "korea", "2015"])
+        self.assertEqual(rag.query_specifics("What ASAT tests created debris?"), [])
+        self.assertEqual(rag.query_specifics("What happened to Fengyun-1C?"), ["fengyun", "1c"])
+        self.assertEqual(rag.query_specifics("India's Mission Shakti"), ["india", "mission", "shakti"])
+
+    def test_distinctive_terms_are_corpus_unique_and_not_generic(self):
+        self.assertIn("graveyard", DISTINCT)
+        self.assertIn("starlink", DISTINCT)
+        self.assertNotIn("cosmos", DISTINCT)        # two records mention Kosmos
+        self.assertNotIn("debris", DISTINCT)        # generic domain word
+
+
+class JudgeHit(unittest.TestCase):
+    """Distances are the measured all-MiniLM-L6-v2 values from the Step 13 evaluation."""
+
+    def test_unanswerable_questions_close_in_embedding_space_are_rejected(self):
+        self.assertFalse(judge("Did North Korea test an anti-satellite weapon in 2015?", "nudol-2021", 0.399))
+        self.assertFalse(judge("Did the USA test an ASAT weapon in 2008?", "nudol-2021", 0.522))
+        self.assertFalse(judge("Tell me about India's Mission Shakti ASAT test in 2019.", "nudol-2021", 0.618))
+        self.assertFalse(judge("What debris did the 2009 Iridium-Cosmos collision create?", "china-asat-2007", 0.593))
+        self.assertFalse(judge("Who won the 2022 football World Cup?", "sj-21-2022", 0.813))
+
+    def test_answerable_questions_beyond_the_old_cutoff_are_accepted(self):
+        self.assertTrue(judge("Tell me about Kosmos 1408", "nudol-2021", 0.582))
+        self.assertTrue(judge("What happened to Fengyun-1C?", "china-asat-2007", 0.618))
+        self.assertTrue(judge("Has any satellite towed a dead satellite to a graveyard orbit?", "sj-21-2022", 0.555))
+        self.assertTrue(judge("Which satellites shadowed USA 245?", "kosmos-2542-2543-2019-2020", 0.385))
+
+    def test_a_shared_name_does_not_pick_the_wrong_record(self):
+        self.assertFalse(judge("Tell me about Kosmos 1408", "kosmos-2542-2543-2019-2020", 0.590))
+        self.assertFalse(judge("Which satellites shadowed USA 245?", "nudol-2021", 0.574))
+
+    def test_generic_question_needs_the_strict_cutoff(self):
+        self.assertTrue(judge("What ASAT tests created debris?", "china-asat-2007", 0.471))
+        self.assertFalse(judge("What ASAT tests created debris?", "nudol-2021", 0.574))
+
+    def test_loose_cutoff_is_a_hard_ceiling(self):
+        self.assertFalse(judge("Tell me about Kosmos 1408", "nudol-2021", 0.80))
+        self.assertFalse(rag.judge_hit("x", "x", None, DISTINCT, STRICT, LOOSE)[0])
+
+    def test_retrieve_relevant_applies_the_judge(self):
+        col = mock.Mock()
+        col.count.return_value = 5
+        col.get.return_value = {"documents": list(DOCS.values())}
+        col.query.return_value = {"ids": [["nudol-2021"]], "documents": [[DOCS["nudol-2021"]]],
+                                  "metadatas": [[{}]], "distances": [[0.399]]}
+        rag._distinct_cache.clear()
+        with mock.patch.object(rag, "HAS_CHROMADB", True), mock.patch.object(rag, "get_collection", return_value=col):
+            self.assertEqual(rag.retrieve_relevant(object(), "Did North Korea test an ASAT weapon in 2015?"), [])
+            col.query.return_value["distances"] = [[0.582]]
+            hits = rag.retrieve_relevant(object(), "Tell me about Kosmos 1408")
+        self.assertEqual([h["id"] for h in hits], ["nudol-2021"])
+        self.assertIn("shares cosmos, 1408", hits[0]["match_reason"])
+
+
+class ObjectMatching(unittest.TestCase):
+    def test_explicit_norad_ids(self):
+        self.assertEqual(A.explicit_norad_id("What is NORAD 25544?"), 25544)
+        self.assertEqual(A.explicit_norad_id("Show NORAD ID 20580"), 20580)
+        self.assertEqual(A.explicit_norad_id("norad catalog number 5"), 5)
+        self.assertEqual(A.explicit_norad_id("What is satellite 48274?"), 48274)
+        self.assertEqual(A.explicit_norad_id("Look up 43013"), 43013)
+
+    def test_years_short_numbers_and_alert_ids_are_not_objects(self):
+        self.assertIsNone(A.explicit_norad_id("Who won the 2022 World Cup?"))
+        self.assertIsNone(A.explicit_norad_id("Tell me about XQZ-PRIME-77"))
+        self.assertIsNone(A.explicit_norad_id("explain alert 431395"))
+        self.assertIsNone(A.explicit_norad_id("what about case #12345"))
+        self.assertIsNone(A.explicit_norad_id("the value 12345.6 km"))
+
+    def test_name_candidates_and_normalisation(self):
+        self.assertEqual(A.object_name_candidate("Tell me about TIANGONG-2"), "TIANGONG-2")
+        self.assertEqual(A.object_name_candidate("What is CSS (TIANHE)?"), "CSS (TIANHE)")
+        self.assertEqual(A.object_name_candidate("tell me about the ISS"), "ISS")
+        self.assertIsNone(A.object_name_candidate("Were any maneuvers detected?"))
+        self.assertEqual(A.normalize_object_name("Kosmos-1408"), "cosmos 1408")
+        self.assertEqual(A.normalize_object_name("Fengyun-1C"), "fengyun 1c")
+
+    def test_chinese_space_station_no_longer_returns_the_iss(self):
+        class Conn:
+            sql = []
+
+            async def fetch(self, sql, *args):
+                self.sql.append((sql, args))
+                return []
+        conn = Conn()
+        with mock.patch.object(A, "retrieve_relevant", return_value=[]), \
+             mock.patch.object(A, "get_chroma_client", return_value=object()):
+            out = asyncio.run(A._ask_mock(conn, "Tell me about the Chinese space station"))
+        self.assertEqual(out["answer"], A.NOT_FOUND)
+        self.assertFalse(any(25544 in args for _sql, args in conn.sql))
+
+
+class EvaluationSet(unittest.TestCase):
+    def test_eval_file_is_well_formed(self):
+        for path, n in ((EVAL_FILE, 25), (EVAL_FILE.with_name("assistant_eval_holdout.json"), 14)):
+            items = load_eval(path)
+            self.assertEqual(len(items), n)
+            self.assertEqual(len({i["id"] for i in items}), n)
+            for i in items:
+                self.assertIn(i["expect"], ("found", "not_found"))
+                if i["expect"] == "found":
+                    self.assertTrue(i["expect_sources_any"])
+        kinds = {i["kind"] for i in load_eval()}
+        self.assertTrue({"object", "incident", "data", "off_topic", "near_topic"} <= kinds)
+
+    def test_scoring_counts_a_wrong_source_as_false_positive(self):
+        items = [{"id": "a", "expect": "found", "expect_sources_any": ["NORAD 1"]},
+                 {"id": "b", "expect": "found", "expect_sources_any": ["alert #*"]},
+                 {"id": "c", "expect": "not_found"},
+                 {"id": "d", "expect": "found", "expect_sources_any": ["NORAD 2"]}]
+        res = {"a": {"grounded": True, "sources": ["NORAD 9"]}, "b": {"grounded": True, "sources": ["alert #7"]},
+               "c": {"grounded": True, "sources": ["incident:x"]}, "d": {"grounded": False, "sources": []}}
+        s = score(items, res)
+        self.assertEqual((s["tp"], s["fp"], s["fn"], s["tn"]), (1, 2, 2, 0))
+        self.assertEqual(s["precision"], round(1 / 3, 3))
+        self.assertTrue(source_matches(["alert #*"], ["alert #12"]))
+
+    def test_recorded_before_after_results(self):
+        """The committed evaluation reports must keep matching the documented numbers."""
+        root = EVAL_FILE.parents[2] / "docs" / "step13_rag_eval.json"
+        rep = json.loads(root.read_text(encoding="utf-8"))
+        self.assertEqual(rep["main"]["before"]["correct"], 16)
+        self.assertEqual(rep["main"]["after"]["correct"], 25)
+        self.assertEqual(rep["holdout"]["after"]["fp"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -30,6 +30,9 @@ class Conn:
 
     async def fetch(self, sql, *args):
         self.sql.append(sql)
+        if "FROM entities" in sql and "regexp_replace" in sql:      # exact catalogue-name lookup
+            names = lambda e: {A.normalize_object_name(e["name"]), A.normalize_object_name(e["name"].split("(")[0])}
+            return [e for e in self.entities if args[0] in names(e)]
         if "FROM entities" in sql:
             return [e for e in self.entities if not args or e["norad_id"] == args[0] or isinstance(args[0], str)]
         if "FROM alerts" in sql:
@@ -92,7 +95,7 @@ class FinalizeContract(unittest.TestCase):
 
 class OfflineResolver(unittest.TestCase):
     def ask(self, q, conn=None, hits=()):
-        with mock.patch.object(A, "retrieve_similar", return_value=list(hits)), \
+        with mock.patch.object(A, "retrieve_relevant", return_value=list(hits)), \
              mock.patch.object(A, "get_chroma_client", return_value=object()):
             return run(A._ask_mock(conn or Conn(), q))
 
@@ -109,7 +112,10 @@ class OfflineResolver(unittest.TestCase):
 
     def test_substring_no_longer_triggers_iss(self):
         out = self.ask("what is the mission issue?", Conn(entities=[ISS]))
-        self.assertEqual(out["answer"], A.OFFLINE_HELP)
+        # Step 13: every question is now looked up (exact name + incident search), so an unmatched one is
+        # an honest NOT_FOUND rather than the help text; the ISS must still not be triggered.
+        self.assertEqual(out["answer"], A.NOT_FOUND)
+        self.assertNotIn("NORAD 25544", out["sources"])
 
     def test_debris_without_relevant_retrieval_is_not_found(self):
         out = self.ask("Tell me about debris fields", hits=[])
@@ -151,7 +157,7 @@ class LlmPathDiscardsInvention(unittest.TestCase):
         fake_mod = types.ModuleType("anthropic")
         fake_mod.Anthropic = mock.Mock(return_value=client)
         with mock.patch.dict(sys.modules, {"anthropic": fake_mod}), \
-             mock.patch.object(A, "retrieve_similar", return_value=[]), \
+             mock.patch.object(A, "retrieve_relevant", return_value=[]), \
              mock.patch.object(A, "get_chroma_client", return_value=object()):
             out = run(A._ask_anthropic(Conn(), "What ASAT events created debris?", "key"))
         self.assertEqual(out["answer"], A.NOT_FOUND)
@@ -182,7 +188,7 @@ if __name__ == "__main__":
 
 class ManeuverQuestions(unittest.TestCase):
     def ask(self, q, conn):
-        with mock.patch.object(A, "retrieve_similar", return_value=[HIT]), \
+        with mock.patch.object(A, "retrieve_relevant", return_value=[HIT]), \
              mock.patch.object(A, "get_chroma_client", return_value=object()):
             return run(A._ask_mock(conn, q))
 
