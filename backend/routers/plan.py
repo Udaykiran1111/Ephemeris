@@ -321,6 +321,15 @@ class ProvidedScreenRequest(BaseModel):
         return data
 
 
+async def _v1_screen(trajectory, catalog, ingestion, **kwargs) -> dict:
+    """The unchanged V1 screen, run in a worker process so the API is never blocked (Plan V2, B5)."""
+    from backend.plan.workers import WorkerTimeout, run_v1_screen_in_worker
+    try:
+        return await run_v1_screen_in_worker(trajectory, catalog, ingestion, **kwargs)
+    except WorkerTimeout as exc:
+        raise HTTPException(503, str(exc))
+
+
 @router.post("/provided-trajectory/screen")
 async def screen_provided(body: ProvidedScreenRequest, response: Response,
                           authorization: str | None = Header(None)) -> dict:
@@ -336,8 +345,8 @@ async def screen_provided(body: ProvidedScreenRequest, response: Response,
         catalog = await fetch_screening_catalog(conn, scope)   # also needed for the freshness figures
         feeds = await fetch_feed_context(conn)
         no_elements = await fetch_no_element_count(conn, body.trajectory.reference_epoch_utc, scope)
-    result = await screen_provided_trajectory(body.trajectory, catalog, ingestion, name=body.name, feeds=feeds,
-                                              no_elements=no_elements)
+    result = await _v1_screen(body.trajectory, catalog, ingestion, name=body.name, feeds=feeds,
+                              no_elements=no_elements)
     result.update(screen_scope_fields(catalog))
     response.headers.update(response_headers(result["data_scope"]))
     return result
@@ -403,56 +412,140 @@ async def validate_trajectory_v2(request: Request) -> dict:
 from datetime import datetime  # noqa: E402
 
 
-V2_SCREEN_DISABLED = (
-    "The single-liftoff V2 screen is temporarily disabled: it would block the API for several minutes. "
-    "It will run through the sweep engine in worker processes after Plan V2 step B5.")
-
-
 class V2ScreenRequest(BaseModel):
     name: str = _Field(default="provided-trajectory-v2", max_length=120)
     liftoff_utc: datetime
     trajectory: dict
 
 
-@router.post("/v2/screen")
-async def screen_trajectory_v2(body: V2ScreenRequest, response: Response,
-                               authorization: str | None = Header(None)) -> dict:
-    """Screen one Provided Trajectory V2 at one liftoff time inside its declared window (Plan V2, B3).
+class V2SweepRequest(BaseModel):
+    name: str = _Field(default="provided-trajectory-v2", max_length=120)
+    window_start_utc: datetime
+    window_end_utc: datetime
+    trajectory: dict
 
-    Converts the Earth-fixed states to TEME at that liftoff (1-s Hermite grid, no EOP: the bound is
-    stated) and runs the unchanged V1 screen. Read-only; nothing is stored. 422 with reasons when the
-    file is invalid or cannot be screened at that time.
 
-    DISABLED (owner decision 2026-11-26): the V1 path runs on the API event loop and a 1-s V2 screen
-    blocks the whole API for minutes (docs/plan_v2_b4_report.md section 0). Returns 503 until B5 routes
-    the single-liftoff screen through the sweep engine in worker processes.
-    """
-    raise HTTPException(503, V2_SCREEN_DISABLED)
-    from backend.plan.screen_v2 import V2ScreenRefused, check_liftoff, screen_v2_at_liftoff
-    from backend.plan.trajectory_v2 import V2Result, validate_v2_document
-
-    checked = validate_v2_document(body.trajectory, V2Result())
-    if not checked.ok:
-        raise HTTPException(422, {"errors": checked.as_dict()["errors"], "notes": checked.notes})
-    try:
-        check_liftoff(checked.trajectory, body.liftoff_utc)        # window, UTC, leap seconds: before any DB read
-    except V2ScreenRefused as exc:
-        raise HTTPException(422, {"errors": [str(exc)]})
-    scope = scope_from_authorization(authorization)
+async def _load_screen_inputs(scope: str, at: datetime) -> tuple[dict, list[dict], dict, int]:
     pool = get_pool()
     async with pool.acquire() as conn:
         ingestion = await get_ingestion_status(conn)
         catalog = await fetch_screening_catalog(conn, scope)
         feeds = await fetch_feed_context(conn)
-        no_elements = await fetch_no_element_count(conn, body.liftoff_utc, scope)
+        no_elements = await fetch_no_element_count(conn, at, scope)
+    return ingestion, catalog, feeds, no_elements
+
+
+async def _start_v2_job(name: str, trajectory_doc: dict, start: datetime, end: datetime, kind: str,
+                        authorization: str | None) -> dict:
+    """Validate, check the window (before any DB read), load the catalogue, start a sweep job (Plan V2, B5)."""
+    import asyncio
+
+    from backend.plan.screen_v2 import V2ScreenRefused, check_window
+    from backend.plan.sweep import SweepEngine
+    from backend.plan.sweep_jobs import SweepBusy, tracker
+    from backend.plan.trajectory_v2 import V2Result, validate_v2_document
+    from backend.plan.workers import default_workers, max_sweep_seconds
+
+    checked = validate_v2_document(trajectory_doc, V2Result())
+    if not checked.ok:
+        raise HTTPException(422, {"errors": checked.as_dict()["errors"], "notes": checked.notes})
+    traj = checked.trajectory
     try:
-        result = await screen_v2_at_liftoff(checked.trajectory, body.liftoff_utc, catalog, ingestion,
-                                            name=body.name, feeds=feeds, no_elements=no_elements)
+        check_window(traj, start, end)                      # UTC, declared window, limit, leap seconds
     except V2ScreenRefused as exc:
         raise HTTPException(422, {"errors": [str(exc)]})
-    result.update(screen_scope_fields(catalog))
-    response.headers.update(response_headers(result["data_scope"]))
-    return result
+    scope = scope_from_authorization(authorization)
+    ingestion, catalog, feeds, no_elements = await _load_screen_inputs(scope, start)
+    try:
+        check_window(traj, start, end, ingestion)           # adds the 7-day lead limit
+    except V2ScreenRefused as exc:
+        raise HTTPException(422, {"errors": [str(exc)]})
+    try:
+        job = tracker.create(_actor(authorization), scope, kind)
+    except SweepBusy as exc:
+        raise HTTPException(409, str(exc))
+    scope_fields = screen_scope_fields(catalog)
+
+    def build():
+        return SweepEngine(traj, start, end, catalog, ingestion, feeds=feeds, no_elements=no_elements, name=name)
+
+    def finalize(engine) -> dict:
+        if kind == "single":
+            out = engine.detail(0)
+            out["engine_stats"] = engine.summary()["engine"]
+        else:
+            out = engine.summary()
+        out.update(scope_fields)
+        return out
+
+    asyncio.get_running_loop().create_task(
+        tracker.run(job, build, default_workers(), max_sweep_seconds(), finalize))
+    return {"job_id": job.job_id, "status": job.status, "kind": kind,
+            "status_url": f"/plan/v2/sweeps/{job.job_id}", "data_scope": scope}
+
+
+@router.post("/v2/screen", status_code=202)
+async def screen_trajectory_v2(body: V2ScreenRequest, authorization: str | None = Header(None)) -> dict:
+    """Screen one Provided Trajectory V2 at one liftoff time (Plan V2, B5).
+
+    Runs through the sweep engine in worker processes (a window of length zero), so the API is never
+    blocked. Returns 202 with a job id; poll GET /plan/v2/sweeps/{job_id} for progress and the
+    V1-shaped result. 422 when the file is invalid or the liftoff cannot be screened (before any DB read).
+    """
+    return await _start_v2_job(body.name, body.trajectory, body.liftoff_utc, body.liftoff_utc, "single",
+                               authorization)
+
+
+@router.post("/v2/sweeps", status_code=202)
+async def start_sweep_v2(body: V2SweepRequest, authorization: str | None = Header(None)) -> dict:
+    """Sweep every liftoff second of a window for a Provided Trajectory V2 (Plan V2, B5). Read-only;
+    nothing is stored (B6). 202 with a job id; 409 when a sweep is running and another is queued."""
+    return await _start_v2_job(body.name, body.trajectory, body.window_start_utc, body.window_end_utc, "window",
+                               authorization)
+
+
+def _job_or_404(job_id: str, authorization: str | None):
+    from backend.plan.sweep_jobs import JobNotFound, tracker
+    try:
+        return tracker.get(job_id, _actor(authorization), scope_from_authorization(authorization))
+    except JobNotFound:
+        raise HTTPException(404, "No such sweep job.")
+
+
+@router.get("/v2/sweeps/{job_id}")
+async def get_sweep_v2(job_id: str, response: Response, authorization: str | None = Header(None)) -> dict:
+    job = _job_or_404(job_id, authorization)
+    response.headers.update(response_headers(job.scope))
+    return job.public()
+
+
+@router.post("/v2/sweeps/{job_id}/cancel")
+async def cancel_sweep_v2(job_id: str, authorization: str | None = Header(None)) -> dict:
+    from backend.plan.sweep_jobs import tracker
+    job = _job_or_404(job_id, authorization)
+    return tracker.cancel(job).public()
+
+
+@router.get("/v2/sweeps/{job_id}/at")
+async def sweep_detail_v2(job_id: str, response: Response, liftoff_utc: datetime = Query(...),
+                          authorization: str | None = Header(None)) -> dict:
+    """The full V1-shaped result for one liftoff second of a completed sweep."""
+    import asyncio
+    job = _job_or_404(job_id, authorization)
+    if job.status != "COMPLETED" or job.engine is None:
+        raise HTTPException(409, f"The sweep is {job.status.lower()}; details exist only for a completed sweep.")
+    if liftoff_utc.tzinfo is None:
+        raise HTTPException(422, "liftoff_utc must be a UTC time ('Z' or +00:00).")
+    try:
+        k = job.engine.k_of(liftoff_utc)
+        if not 0 <= k <= job.engine.K:
+            raise ValueError("liftoff outside the swept window")
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    out = await asyncio.get_running_loop().run_in_executor(None, job.engine.detail, k)
+    out.update({"data_scope": job.result.get("data_scope"), "element_sources": job.result.get("element_sources")})
+    response.headers.update(response_headers(job.scope))
+    return out
 
 
 @router.post("/trajectories")
@@ -494,8 +587,7 @@ async def create_screen(body: ScreenRequest, response: Response, authorization: 
         trajectory = ProvidedTrajectory.model_validate(stored["normalized"])
         no_elements = await fetch_no_element_count(conn, trajectory.reference_epoch_utc, scope)
     name = (stored["source_metadata"] or {}).get("OBJECT_NAME") or "provided-trajectory"
-    result = await screen_provided_trajectory(trajectory, catalog, ingestion, name=name, feeds=feeds,
-                                              no_elements=no_elements)
+    result = await _v1_screen(trajectory, catalog, ingestion, name=name, feeds=feeds, no_elements=no_elements)
     result.update(screen_scope_fields(catalog))
     response.headers.update(response_headers(result["data_scope"]))
     async with pool.acquire() as conn:

@@ -240,6 +240,25 @@ async def screen_provided_trajectory(
     feeds: dict | None = None,
     no_elements: int | None = None,
 ) -> dict:
+    ctx = prepare_screen(trajectory, catalog, ingestion, name=name, feeds=feeds, no_elements=no_elements)
+    if ctx["result"].get("outcome") == "CANNOT_SCREEN":          # freshness gate already decided
+        return ctx["result"]
+    # 2. Sampled screen over ALL in-band objects (no DB side effects: conn=None).
+    report = await evaluate_launch_conjunctions(conn=None, timeline=ctx["timeline"], catalog=ctx["in_orbit"],
+                                                threshold_km=BASE_RADIUS_KM)
+    return finish_screen(ctx, report)
+
+
+def prepare_screen(
+    trajectory: ProvidedTrajectory,
+    catalog: list[dict],
+    ingestion: dict,
+    name: str = "provided-trajectory",
+    feeds: dict | None = None,
+    no_elements: int | None = None,
+) -> dict:
+    """Everything before the conjunction report: timeline, decayed exclusion, band, freshness, result
+    skeleton, and the freshness gate. Shared with the Plan V2 sweep engine (B5)."""
     feeds = feeds or {"groups": [], "since": None}
     epoch = trajectory.reference_epoch_utc.astimezone(timezone.utc)
     timeline = build_trajectory(LaunchPlanRequest(
@@ -291,11 +310,14 @@ async def screen_provided_trajectory(
                       "support a screening verdict.",
             reasons=freshness["ingestion_reasons"] or ["Ingestion status is STALE."],
         )
-        return result
+    return {"result": result, "timeline": timeline, "in_orbit": in_orbit, "band": band, "epoch": epoch,
+            "feeds": feeds, "freshness": freshness, "sampling": sampling}
 
-    # 2. Sampled screen over ALL in-band objects (no DB side effects: conn=None).
-    report = await evaluate_launch_conjunctions(conn=None, timeline=timeline, catalog=in_orbit,
-                                                threshold_km=BASE_RADIUS_KM)
+
+def finish_screen(ctx: dict, report) -> dict:
+    """Verdict from a conjunction report, in the approved order. Shared with the Plan V2 sweep engine."""
+    result, band, epoch, feeds = ctx["result"], ctx["band"], ctx["epoch"], ctx["feeds"]
+    freshness, sampling = ctx["freshness"], ctx["sampling"]
     unresolved = unresolved_objects(report, band, epoch, feeds)
     unresolved_ids = {u["norad_id"] for u in unresolved}
     resolved_matches = [m for m in report.matches if m.norad_id not in unresolved_ids]

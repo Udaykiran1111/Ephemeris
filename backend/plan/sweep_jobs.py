@@ -1,0 +1,163 @@
+"""
+In-memory job tracker for Plan V2 sweeps (Step B5).
+
+* One sweep runs at a time for the whole API, plus a queue of one; a third request is refused
+  (design section 3.2).
+* A job is visible only to the user who started it (404 for anyone else, so its existence is not
+  disclosed). An owner-scope job is additionally hidden from any non-owner request.
+* Progress = blocks done / blocks total. Cancel and the hard stop (EPHEMERIS_PLAN_V2_MAX_SWEEP_S,
+  default 300 s) terminate the worker processes; no partial result is kept.
+* The engine runs in a thread that only waits on worker processes, so the event loop stays free.
+* Nothing is persisted (migration 011 is step B6); jobs are lost on restart. The newest
+  MAX_JOBS_KEPT finished jobs are kept for reading.
+"""
+from __future__ import annotations
+
+import asyncio
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Callable
+
+from backend.data_scope import OWNER
+
+MAX_JOBS_KEPT = 20
+FINAL = ("COMPLETED", "FAILED", "CANCELLED", "STOPPED")
+
+
+class JobNotFound(KeyError):
+    pass
+
+
+class SweepBusy(RuntimeError):
+    pass
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+@dataclass
+class SweepJob:
+    job_id: str
+    owner_sub: str | None
+    scope: str
+    kind: str                               # "window" | "single"
+    status: str = "QUEUED"                  # QUEUED | RUNNING | COMPLETED | FAILED | CANCELLED | STOPPED
+    phase: str = "Queued"
+    done: int = 0
+    total: int = 0
+    created_at: str = field(default_factory=_now)
+    started_at: str | None = None
+    finished_at: str | None = None
+    result: dict | None = None
+    error: str | None = None
+    engine: Any = None
+    cancel_requested: bool = False
+
+    def public(self) -> dict:
+        out = {"job_id": self.job_id, "kind": self.kind, "status": self.status, "phase": self.phase,
+               "progress": {"done": self.done, "total": self.total,
+                            "fraction": round(self.done / self.total, 4) if self.total else (1.0 if self.status == "COMPLETED" else 0.0)},
+               "created_at": self.created_at, "started_at": self.started_at, "finished_at": self.finished_at,
+               "data_scope": self.scope, "error": self.error}
+        if self.status == "COMPLETED":
+            out["result"] = self.result
+        return out
+
+
+class SweepTracker:
+    def __init__(self) -> None:
+        self._jobs: dict[str, SweepJob] = {}
+        self._lock = threading.Lock()
+        self._running: str | None = None
+        self._queued: str | None = None
+
+    # visibility -------------------------------------------------------------------
+    def get(self, job_id: str, requester_sub: str | None, requester_scope: str) -> SweepJob:
+        job = self._jobs.get(job_id)
+        if job is None or job.owner_sub != requester_sub or (job.scope == OWNER and requester_scope != OWNER):
+            raise JobNotFound(job_id)
+        return job
+
+    # lifecycle --------------------------------------------------------------------
+    def create(self, owner_sub: str | None, scope: str, kind: str) -> SweepJob:
+        with self._lock:
+            if self._running and self._queued:
+                raise SweepBusy("A sweep is running and another is queued; try again when one finishes.")
+            job = SweepJob(job_id=uuid.uuid4().hex, owner_sub=owner_sub, scope=scope, kind=kind)
+            self._jobs[job.job_id] = job
+            if self._running is None:
+                self._running = job.job_id
+            else:
+                self._queued = job.job_id
+            self._prune()
+            return job
+
+    def cancel(self, job: SweepJob) -> SweepJob:
+        job.cancel_requested = True
+        if job.status == "QUEUED":
+            self._finish(job, "CANCELLED", "Cancelled before it started.")
+        return job
+
+    def _prune(self) -> None:
+        finished = sorted((j for j in self._jobs.values() if j.status in FINAL), key=lambda j: j.finished_at or "")
+        for j in finished[:max(0, len(finished) - MAX_JOBS_KEPT)]:
+            self._jobs.pop(j.job_id, None)
+
+    def _finish(self, job: SweepJob, status: str, error: str | None = None) -> None:
+        job.status, job.error, job.finished_at = status, error, _now()
+        job.phase = {"COMPLETED": "Done", "FAILED": "Failed", "CANCELLED": "Cancelled", "STOPPED": "Stopped"}[status]
+        if status != "COMPLETED":
+            job.result, job.engine = None, None
+        with self._lock:
+            if self._running == job.job_id:
+                self._running = self._queued
+                self._queued = None
+            elif self._queued == job.job_id:
+                self._queued = None
+
+    async def run(self, job: SweepJob, build_engine: Callable[[], Any], workers: int, max_seconds: float,
+                  finalize: Callable[[Any], dict]) -> None:
+        """Wait for the slot, then run the engine in a thread (workers are separate processes)."""
+        while self._running != job.job_id:                # queued behind the running sweep
+            if job.status in FINAL:                       # cancelled while queued
+                return
+            await asyncio.sleep(0.2)
+        job.status, job.phase, job.started_at = "RUNNING", "Preparing", _now()
+        started = time.monotonic()
+
+        def should_stop() -> str | None:
+            if job.cancel_requested:
+                return "Cancelled by the user."
+            if time.monotonic() - started > max_seconds:
+                return f"Stopped after {max_seconds:g} s (hard stop, EPHEMERIS_PLAN_V2_MAX_SWEEP_S)."
+            return None
+
+        def progress(done: int, total: int) -> None:
+            job.done, job.total, job.phase = done, total, "Screening"
+
+        def work() -> dict:
+            engine = build_engine()
+            job.engine = engine
+            engine.run(workers, progress=progress, should_stop=should_stop)
+            reason = should_stop()
+            if reason:
+                from backend.plan.sweep import SweepStopped
+                raise SweepStopped(reason)
+            job.phase = "Summarising"
+            return finalize(engine)
+
+        from backend.plan.sweep import SweepStopped
+        try:
+            job.result = await asyncio.get_running_loop().run_in_executor(None, work)
+            self._finish(job, "COMPLETED")
+        except SweepStopped as exc:
+            self._finish(job, "CANCELLED" if job.cancel_requested else "STOPPED", str(exc))
+        except Exception as exc:                       # reported, never silently dropped
+            self._finish(job, "FAILED", f"{type(exc).__name__}: {exc}")
+
+
+tracker = SweepTracker()

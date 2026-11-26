@@ -262,19 +262,7 @@ async def evaluate_launch_conjunctions(
     # threshold is not a substitute for a TLE being too old to support a
     # no-close-approach conclusion.
     final_sample_dt = datetime.fromisoformat(sampled_points[-1].timestamp)
-    stale_norads: list[int] = []
-    future_epoch_norads: list[int] = []
-    unreadable_epoch_norads: list[int] = []
-    for record in culled_catalog:
-        tle_epoch = get_sat_epoch_dt_from_rec(record)
-        if tle_epoch is None:
-            unreadable_epoch_norads.append(record["norad_id"])
-            continue
-        age_days = (final_sample_dt - tle_epoch).total_seconds() / 86400.0
-        if age_days < 0.0:
-            future_epoch_norads.append(record["norad_id"])
-        elif age_days > MAX_SCREENABLE_TLE_AGE_DAYS:
-            stale_norads.append(record["norad_id"])
+    stale_norads, future_epoch_norads, unreadable_epoch_norads = classify_catalog_epochs(culled_catalog, final_sample_dt)
 
     closest_by_norad: dict[int, ConjunctionMatch] = {}
     propagated_state_count = 0
@@ -305,32 +293,12 @@ async def evaluate_launch_conjunctions(
                 # prevent a false clear verdict.
                 continue
             age_days = max(0.0, (dt_epoch - tle_dt).total_seconds() / 86400.0)
-            screening_radius_km, _ = compute_tle_scaled_screening_radius(age_days, base_radius_km=25.0)
-
-            effective_threshold = max(threshold_km, screening_radius_km)
-
-            # Confidence-scaled margin: an "approximate" trajectory (Tier 3 -
-            # universal guidance on a custom or not-yet-validated vehicle)
-            # has real, documented positional uncertainty of its own, on top
-            # of whatever the catalog's TLE age already contributes. Widening
-            # the screening radius here means lower trajectory confidence
-            # produces a bigger safety margin instead of a false sense of
-            # precision - the same principle as the TLE-age scaling above,
-            # applied to the OTHER side of the comparison (our own path,
-            # not just the catalog object's).
-            if timeline.confidence == "approximate":
-                effective_threshold *= CONFIDENCE_SCREENING_MULTIPLIER.get("approximate", 1.0)
-            elif timeline.confidence == "provided":
-                effective_threshold *= CONFIDENCE_SCREENING_MULTIPLIER.get("provided", 1.0)
+            effective_threshold, screening_radius_km = effective_screening_radius(
+                age_days, threshold_km, timeline.confidence)
 
             if dist_km <= effective_threshold:
                 rel_vel = float(np.linalg.norm(traj_vel - sat_vel))
-                if dist_km < RISK_THRESHOLDS_KM["high"]:
-                    risk = "high"
-                elif dist_km < RISK_THRESHOLDS_KM["medium"]:
-                    risk = "medium"
-                else:
-                    risk = "low"
+                risk = risk_level(dist_km)
 
                 entity_id = sat_rec.get("entity_id")
                 precedent_count = 0
@@ -368,6 +336,66 @@ async def evaluate_launch_conjunctions(
 
     matches = sorted(closest_by_norad.values(), key=lambda m: m.miss_distance_km)
     complete_propagation = propagated_state_count == len(culled_catalog) * len(sampled_points)
+    return finalize_report(
+        timeline=timeline, catalog_count=len(catalog), culled_catalog=culled_catalog,
+        sampled_count=len(sampled_points), matches=matches, complete_propagation=complete_propagation,
+        stale_norads=stale_norads, future_epoch_norads=future_epoch_norads,
+        unreadable_epoch_norads=unreadable_epoch_norads, unpropagated=unpropagated,
+    )
+
+
+# ─── Shared by evaluate_launch_conjunctions and the Plan V2 sweep engine (B5) ─────
+# Factored out without changing behaviour, so both apply exactly the same rules.
+
+def effective_screening_radius(age_days: float, threshold_km: float, confidence: str) -> tuple[float, float]:
+    """(effective radius used for the inside/outside test, age-scaled radius reported on the match).
+
+    Confidence-scaled margin: an "approximate" trajectory has documented positional uncertainty of its
+    own, on top of the catalogue element-set age, so lower trajectory confidence widens the radius
+    (the same principle as the age scaling, applied to our own path)."""
+    screening_radius_km, _ = compute_tle_scaled_screening_radius(age_days, base_radius_km=25.0)
+    effective_threshold = max(threshold_km, screening_radius_km)
+    if confidence == "approximate":
+        effective_threshold *= CONFIDENCE_SCREENING_MULTIPLIER.get("approximate", 1.0)
+    elif confidence == "provided":
+        effective_threshold *= CONFIDENCE_SCREENING_MULTIPLIER.get("provided", 1.0)
+    return effective_threshold, screening_radius_km
+
+
+def risk_level(dist_km: float) -> str:
+    if dist_km < RISK_THRESHOLDS_KM["high"]:
+        return "high"
+    if dist_km < RISK_THRESHOLDS_KM["medium"]:
+        return "medium"
+    return "low"
+
+
+def classify_catalog_epochs(culled_catalog: list[dict], final_sample_dt: datetime) -> tuple[list[int], list[int], list[int]]:
+    """(stale > 14 d, epoch after the final sample, unreadable epoch) NORAD ids, relative to the final sample.
+
+    A clear verdict needs complete, timely coverage of every object that survived the conservative
+    altitude prefilter; an enlarged distance threshold is not a substitute for an element set being too
+    old to support a no-close-approach conclusion."""
+    stale_norads: list[int] = []
+    future_epoch_norads: list[int] = []
+    unreadable_epoch_norads: list[int] = []
+    for record in culled_catalog:
+        tle_epoch = get_sat_epoch_dt_from_rec(record)
+        if tle_epoch is None:
+            unreadable_epoch_norads.append(record["norad_id"])
+            continue
+        age_days = (final_sample_dt - tle_epoch).total_seconds() / 86400.0
+        if age_days < 0.0:
+            future_epoch_norads.append(record["norad_id"])
+        elif age_days > MAX_SCREENABLE_TLE_AGE_DAYS:
+            stale_norads.append(record["norad_id"])
+    return stale_norads, future_epoch_norads, unreadable_epoch_norads
+
+
+def finalize_report(*, timeline: TrajectoryTimeline, catalog_count: int, culled_catalog: list[dict],
+                    sampled_count: int, matches: list[ConjunctionMatch], complete_propagation: bool,
+                    stale_norads: list[int], future_epoch_norads: list[int], unreadable_epoch_norads: list[int],
+                    unpropagated: set[int]) -> ConjunctionReport:
     screenable = not culled_catalog or (
         complete_propagation and not stale_norads and not future_epoch_norads and not unreadable_epoch_norads
     )
@@ -398,8 +426,8 @@ async def evaluate_launch_conjunctions(
         matches=matches,
         screenable=screenable,
         data_quality_warnings=warnings,
-        catalog_objects_available=len(catalog),
-        sampled_trajectory_points=len(sampled_points),
+        catalog_objects_available=catalog_count,
+        sampled_trajectory_points=sampled_count,
         stale_norads=sorted(stale_norads),
         future_epoch_norads=sorted(future_epoch_norads),
         unreadable_epoch_norads=sorted(unreadable_epoch_norads),

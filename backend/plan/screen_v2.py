@@ -203,6 +203,32 @@ async def screen_v2_at_liftoff(
     v1, sampling, conversion = to_v1_at_liftoff(traj, liftoff)
     result = await screen_provided_trajectory(v1, catalog, ingestion, name=name, feeds=feeds,
                                               no_elements=no_elements)
+    return decorate_v2(result, traj, liftoff, sampling, conversion)
+
+
+def check_window(traj: ProvidedTrajectoryV2, start: datetime, end: datetime, ingestion: dict | None = None) -> None:
+    """A sweep window [start, end] (end may equal start): both ends inside the declared window, within the
+    deployment's window limit, no leap second up to end + duration, 7-day lead limit."""
+    from backend.plan.trajectory_v2 import WINDOW_HOURS_ENV, max_window_hours
+    for name, value in (("window_start_utc", start), ("window_end_utc", end)):
+        if value.tzinfo is None or value.utcoffset() is None or value.utcoffset().total_seconds() != 0:
+            raise V2ScreenRefused(f"{name} must be a UTC time ('Z' or +00:00).")
+    if end < start:
+        raise V2ScreenRefused("window_end_utc must not be before window_start_utc.")
+    check_liftoff(traj, start)
+    check_liftoff(traj, end, ingestion)
+    try:
+        frames.check_no_leap_second(start, end + timedelta(seconds=traj.points[-1].t_sec))
+    except frames.LeapSecondError as exc:
+        raise V2ScreenRefused(str(exc)) from exc
+    hours = (end - start).total_seconds() / 3600.0
+    if hours > max_window_hours() + 1e-9:
+        raise V2ScreenRefused(f"The sweep window is {hours:g} h; this deployment's limit is {max_window_hours():g} h "
+                              f"({WINDOW_HOURS_ENV}).")
+
+
+def decorate_v2(result: dict, traj: ProvidedTrajectoryV2, liftoff: datetime, sampling: dict, conversion: dict) -> dict:
+    """Relabel a V1-shaped result for a V2 trajectory screened at one liftoff time."""
     result.pop("launch_time_lock_reason", None)
     gap = sampling["supplied_max_gap_s"]
     if result.get("outcome") == "CLEAR":

@@ -44,7 +44,8 @@ START_ALT_KM = (-0.5, 5.0)                  # ellipsoidal height of point 0
 SITE_ALT_M = (-500.0, 5000.0)
 
 WINDOW_HOURS_ENV = "EPHEMERIS_PLAN_V2_MAX_WINDOW_HOURS"
-DEFAULT_MAX_WINDOW_HOURS = 6.0              # D4
+DEFAULT_MAX_WINDOW_HOURS = 6.0              # D4 (owner machine)
+PUBLIC_DEFAULT_MAX_WINDOW_HOURS = 4.0       # EPHEMERIS_DEPLOYMENT=public, until measured on the real host (B4 decision)
 WINDOW_HOURS_RANGE = (0.5, 24.0)
 
 V1_ENDPOINTS = "/plan/provided-trajectory/screen or /plan/trajectories?format=json"
@@ -58,17 +59,19 @@ TOP_LEVEL_KEYS = ("format", "reference_frame", "time_convention", "position_unit
 
 def max_window_hours() -> float:
     """Per-deployment window limit (D4 + owner addition). Out-of-range or unreadable values fall back."""
+    default = (PUBLIC_DEFAULT_MAX_WINDOW_HOURS if os.getenv("EPHEMERIS_DEPLOYMENT", "").strip().lower() == "public"
+               else DEFAULT_MAX_WINDOW_HOURS)
     raw = os.getenv(WINDOW_HOURS_ENV)
     if raw is None or not raw.strip():
-        return DEFAULT_MAX_WINDOW_HOURS
+        return default
     try:
         value = float(raw)
     except ValueError:
         value = float("nan")
     lo, hi = WINDOW_HOURS_RANGE
     if not (math.isfinite(value) and lo <= value <= hi):
-        log.warning("%s=%r is outside %s-%s h; using %s h", WINDOW_HOURS_ENV, raw, lo, hi, DEFAULT_MAX_WINDOW_HOURS)
-        return DEFAULT_MAX_WINDOW_HOURS
+        log.warning("%s=%r is outside %s-%s h; using %s h", WINDOW_HOURS_ENV, raw, lo, hi, default)
+        return default
     return value
 
 
