@@ -39,12 +39,13 @@ from sgp4.api import jday
 from backend.elements import satrec_from_record
 from backend.plan import frames
 from backend.plan.conjunction import (
-    CONFIDENCE_SCREENING_MULTIPLIER, MAX_SCREENABLE_TLE_AGE_DAYS, classify_catalog_epochs,
+    CONFIDENCE_SCREENING_MULTIPLIER, MAX_SCREENABLE_TLE_AGE_DAYS, classify_catalog_epochs, classify_radius_status,
     effective_screening_radius, finalize_report, get_sat_epoch_dt_from_rec, risk_level,
 )
+from backend.plan.radius_model import RadiusModelV2, radius_v3
 from backend.plan.models import ConjunctionMatch
 from backend.plan.provided_screen import (
-    BASE_RADIUS_KM, cannot_be_clear_banner, finish_screen, prepare_screen, unresolved_objects,
+    BASE_RADIUS_KM, cannot_be_clear_banner, category_counts, finish_screen, prepare_screen, unresolved_objects,
 )
 from backend.plan.screen_v2 import (
     CONJUNCTION_ASSESSMENT_WARNING, FIXED_AZIMUTH_ASSUMPTION, PLANNING_LABEL, SYNTHETIC_BANNER,
@@ -57,8 +58,6 @@ INTERVAL_LIST_CAP = 500
 OBJECTS_PER_INTERVAL_CAP = 25
 TOP_OBJECTS_CAP = 25
 REDUCE_EVERY_ROWS = 2_000_000
-RADIUS_MODEL = ("provided-screen-v2: radius = max(50 km, 25 km x age factor) x 1.5; 75 km for element sets "
-                "younger than about 8.6 days, wider for older ones")
 
 
 class SweepStopped(RuntimeError):
@@ -99,6 +98,10 @@ class SweepInputs:
     w0_jd: float
     w0_fr: float
     K: int
+    model: Any = None                    # radius model (radius-v3 by default)
+    cls: np.ndarray | None = None        # per ok object: class, regime, unbounded flag
+    reg: np.ndarray | None = None
+    unb: np.ndarray | None = None
     propagator: Callable | None = None   # tests: (inputs, jd, fr) -> (err (n,T), r (n,T,3)) TEME
 
 
@@ -152,7 +155,7 @@ def _block(spec: tuple[int, int, int]) -> dict:
     for c in range(count):
         tau = taus[c]
         ok = ~bad[:, c]
-        eff = effective_radius_vec((tau - inp.epoch_rel_s) / 86400.0)
+        eff = inp.model.radius_vec(inp.cls, inp.reg, inp.unb, (tau - inp.epoch_rel_s) / 86400.0)
         x, y, z = r[:, c, 0], r[:, c, 1], r[:, c, 2]
         cs, sn = math.cos(theta[c]), math.sin(theta[c])
         p = np.column_stack((cs * x + sn * y, -sn * x + cs * y, z))          # TEME -> PEF (= ITRF, no EOP)
@@ -196,8 +199,11 @@ def _block(spec: tuple[int, int, int]) -> dict:
 class SweepEngine:
     def __init__(self, traj: ProvidedTrajectoryV2, window_start: datetime, window_end: datetime,
                  catalog: list[dict], ingestion: dict, feeds: dict | None = None, no_elements: int | None = None,
-                 name: str = "provided-trajectory-v2", propagator: Callable | None = None):
+                 name: str = "provided-trajectory-v2", propagator: Callable | None = None,
+                 radius_model: Any = None, max_age_days: float = MAX_SCREENABLE_TLE_AGE_DAYS):
         self.traj, self.catalog, self.ingestion = traj, catalog, ingestion
+        self.model = radius_model or radius_v3()
+        self.max_age = float(max_age_days)
         self.feeds, self.no_elements, self.name = feeds or {"groups": [], "since": None}, no_elements, name
         self.w0 = window_start.astimezone(timezone.utc)
         self.w1 = window_end.astimezone(timezone.utc)
@@ -208,7 +214,8 @@ class SweepEngine:
                            **frames.no_eop_bound(float(np.linalg.norm(self.r_itrf, axis=1).max()))}
         # The V1 context at W0 decides the band (same altitude cut for every liftoff) and the freshness gate.
         v1_0, _, _ = to_v1_at_liftoff(traj, self.w0)
-        self.ctx0 = prepare_screen(v1_0, catalog, ingestion, name=name, feeds=self.feeds, no_elements=no_elements)
+        self.ctx0 = prepare_screen(v1_0, catalog, ingestion, name=name, feeds=self.feeds, no_elements=no_elements,
+                                   radius_model=self.model, max_age_days=self.max_age)
         self.gated = self.ctx0["result"].get("outcome") == "CANNOT_SCREEN"
         self.band: list[dict] = self.ctx0["band"]
         self.propagator = propagator
@@ -235,6 +242,11 @@ class SweepEngine:
             except Exception:
                 pass
         self.unreadable = np.isnan(self.epoch)
+        infos = [self.model.info(rec) for rec in self.band]
+        self.info = infos
+        self.cls = np.array([i.cls for i in infos], dtype=np.int64)
+        self.reg = np.array([i.regime for i in infos], dtype=np.int64)
+        self.unb = np.array([i.unbounded is not None for i in infos], dtype=bool)
         # Propagated (and screened) objects: build OK and readable epoch (V1 skips matches without an epoch).
         self.ok_b = np.nonzero(self.built & ~self.unreadable)[0]
         # First liftoff index at which the object is decayed (SATCAT date before the liftoff date).
@@ -262,7 +274,8 @@ class SweepEngine:
         jd, fr = jday(self.w0.year, self.w0.month, self.w0.day, self.w0.hour, self.w0.minute,
                       self.w0.second + self.w0.microsecond / 1e6)
         return SweepInputs(records=records, epoch_rel_s=self.epoch[self.ok_b], groups=self.groups,
-                           w0_jd=jd, w0_fr=fr, K=self.K, propagator=self.propagator)
+                           w0_jd=jd, w0_fr=fr, K=self.K, model=self.model, cls=self.cls[self.ok_b],
+                           reg=self.reg[self.ok_b], unb=self.unb[self.ok_b], propagator=self.propagator)
 
     def block_specs(self) -> list[tuple[int, int, int]]:
         specs = []
@@ -365,11 +378,13 @@ class SweepEngine:
         cand, mats = [], []
         for b in range(n_band):
             in_band = ks < self.k_decay[b]
-            if not self.built[b] or self.unreadable[b]:
+            if not self.built[b] or self.unreadable[b] or self.unb[b]:
                 u = np.ones(self.K + 1, dtype=bool)
             else:
                 age_final = (ks + self.t_last - self.epoch[b]) / 86400.0
-                u = (age_final > MAX_SCREENABLE_TLE_AGE_DAYS) | (age_final < 0.0)
+                in_limit = (age_final >= 0.0) & (age_final <= self.max_age)
+                u = ((age_final > self.max_age) | (age_final < 0.0)
+                     | (in_limit & self.model.capped_vec(self.cls[b], self.reg[b], age_final)))
                 mark = self.err_marks.get(ok_index[b])
                 if mark is not None:
                     u = u | mark
@@ -402,8 +417,14 @@ class SweepEngine:
         parts = [jday(d.year, d.month, d.day, d.hour, d.minute, d.second + d.microsecond / 1e6) for d in dts]
         return dts, np.array([p[0] for p in parts]), np.array([p[1] for p in parts])
 
-    @staticmethod
-    def _v1_match(rec: dict, v1, timeline, times) -> ConjunctionMatch | None:
+    def _radius(self, rec_info, age: float) -> tuple[float, float]:
+        """(effective radius, radius reported on the match), as the V1 loop computes them for this model."""
+        if isinstance(self.model, RadiusModelV2):
+            return effective_screening_radius(age, BASE_RADIUS_KM, "provided")
+        r = self.model.radius_km(rec_info, age)
+        return r, r
+
+    def _v1_match(self, rec: dict, v1, timeline, times, info) -> ConjunctionMatch | None:
         """V1's own closest sampled approach for this object at this liftoff: same propagation inputs,
         same radius rule, same rounding and the same 'first strictly smaller rounded miss' selection."""
         dts, jd, fr = times
@@ -418,7 +439,7 @@ class SweepEngine:
             point = v1.points[int(i)]
             dist = float(np.linalg.norm(np.array(point.pos_eci_km, dtype=float) - np.array(rs[i], dtype=float)))
             age = max(0.0, (dts[i] - tle_dt).total_seconds() / 86400.0)
-            eff, scaled = effective_screening_radius(age, BASE_RADIUS_KM, "provided")
+            eff, scaled = self._radius(info, age)
             if dist > eff:
                 continue
             miss = round(dist, 3)
@@ -438,12 +459,14 @@ class SweepEngine:
         liftoff = self.w0 + timedelta(seconds=k)
         v1, sampling, conversion = to_v1_at_liftoff(self.traj, liftoff)
         ctx = prepare_screen(v1, self.catalog, self.ingestion, name=self.name, feeds=self.feeds,
-                             no_elements=self.no_elements)
+                             no_elements=self.no_elements, radius_model=self.model, max_age_days=self.max_age)
         if ctx["result"].get("outcome") == "CANNOT_SCREEN":
             return decorate_v2(ctx["result"], self.traj, liftoff, sampling, conversion)
         timeline, culled = ctx["timeline"], ctx["band"]
         final_dt = datetime.fromisoformat(timeline.points[-1].timestamp)
-        stale, future, unreadable = classify_catalog_epochs(culled, final_dt)
+        stale, future, unreadable = classify_catalog_epochs(culled, final_dt, self.max_age)
+        infos, cannot_bound, capped = (classify_radius_status(culled, final_dt, self.model, self.max_age)
+                                       if not isinstance(self.model, RadiusModelV2) else ({}, [], []))
         culled_norads = {rec["norad_id"] for rec in culled}
         ok_index = {int(b): i for i, b in enumerate(self.ok_b)}
         unprop = set()
@@ -463,14 +486,15 @@ class SweepEngine:
             rec = self.band[int(b)]
             if rec["norad_id"] not in culled_norads:
                 continue
-            m = self._v1_match(rec, v1, timeline, times)
+            m = self._v1_match(rec, v1, timeline, times, self.info[int(b)])
             if m is not None:
                 matches.append(m)
         matches.sort(key=lambda m: m.miss_distance_km)
         report = finalize_report(
             timeline=timeline, catalog_count=len(ctx["in_orbit"]), culled_catalog=culled,
             sampled_count=len(timeline.points), matches=matches, complete_propagation=not unprop,
-            stale_norads=stale, future_epoch_norads=future, unreadable_epoch_norads=unreadable, unpropagated=unprop)
+            stale_norads=stale, future_epoch_norads=future, unreadable_epoch_norads=unreadable, unpropagated=unprop,
+            cannot_bound_norads=cannot_bound, radius_cap_norads=capped)
         result = finish_screen(ctx, report)
         result = decorate_v2(result, self.traj, liftoff, sampling, conversion)
         result["engine"] = "sweep engine (Earth-fixed formulation), single liftoff"
@@ -497,7 +521,7 @@ class SweepEngine:
         rec = self.band[b]
         t = float(self.grid[j])
         age = max(0.0, (k + t - self.epoch[b]) / 86400.0)
-        eff, _ = effective_screening_radius(age, BASE_RADIUS_KM, "provided")
+        eff, _ = self._radius(self.info[b], age)
         return {"norad_id": rec["norad_id"], "name": rec.get("name"), "object_type": rec.get("object_type"),
                 "min_miss_km": round(float(d), 3), "at_liftoff_utc": _iso(self.w0 + timedelta(seconds=int(k))),
                 "at_t_sec": t, "relative_velocity_km_s": self._relvel(b, j, int(k)),
@@ -583,14 +607,20 @@ class SweepEngine:
             else:
                 age_end = (self.K + self.t_last - self.epoch[b]) / 86400.0
                 age_start = (self.t_last - self.epoch[b]) / 86400.0
-                if age_end > MAX_SCREENABLE_TLE_AGE_DAYS:
+                if self.unb[b]:
+                    report_like.cannot_bound_norads.append(norad)
+                elif self.model.capped_vec(self.cls[b], self.reg[b], np.array([min(age_end, self.max_age)]))[0] \
+                        and age_start <= self.max_age:
+                    report_like.radius_cap_norads.append(norad)
+                if age_end > self.max_age:
                     report_like.stale_norads.append(norad)
                 if age_start < 0.0:
                     report_like.future_epoch_norads.append(norad)
                 if self.err_marks.get(int(np.nonzero(self.ok_b == b)[0][0])) is not None:
                     report_like.unpropagated_norads.append(norad)
         at_end = self.w1 + timedelta(seconds=self.t_last)
-        unresolved = [] if self.gated else unresolved_objects(report_like, self.band, at_end, self.feeds)
+        unresolved = [] if self.gated else unresolved_objects(report_like, self.band, at_end, self.feeds,
+                                                              self.max_age, self.model)
         fraction = counts["CLOSE_APPROACH"] / total
         if self.gated:
             outcome = "CANNOT_SCREEN"
@@ -599,7 +629,7 @@ class SweepEngine:
             outcome = ("CLEAR" if counts["CLEAR"] == total else
                        "CANNOT_SCREEN" if counts["CANNOT_SCREEN"] else "CLOSE_APPROACH")
             statement = (f"Screened {total:,} liftoff time(s) at 1-s steps from {_iso(self.w0)} to {_iso(self.w1)}. "
-                         f"Approaches inside the screening radius by objects with element sets ≤ 14 days old: "
+                         f"Approaches inside the screening radius by objects with element sets ≤ {self.max_age:g} days old: "
                          f"{counts['CLOSE_APPROACH']:,} liftoff time(s) ({100.0 * fraction:.1f} %), in "
                          f"{blocked_total:,} interval(s).")
             if counts["CANNOT_SCREEN"]:
@@ -620,7 +650,8 @@ class SweepEngine:
                                          "end": _iso(self.traj.valid_liftoff_window_utc.end)},
             "window_utc": {"start": _iso(self.w0), "end": _iso(self.w1)},
             "liftoff_step_s": 1, "liftoff_times": total,
-            "sampling": self.sampling, "frame_conversion": self.conversion, "radius_model": RADIUS_MODEL,
+            "sampling": self.sampling, "frame_conversion": self.conversion, "radius_model": self.model.label,
+            "radius_model_name": self.model.name, "max_element_age_days": self.max_age,
             "freshness": self.ctx0["freshness"],
             "window_outcome": outcome, "window_statement": statement,
             "liftoff_seconds": counts, "fraction_close_approach": round(fraction, 6),
@@ -635,7 +666,8 @@ class SweepEngine:
                          "distance; the per-liftoff detail gives the V1 value."),
                 "km": closest_km, "norad_id": closest_norad, "tiers": closest_tiers},
             "unresolved_total": len(unresolved), "unresolved": unresolved[:500],
-            "unresolved_banner": cannot_be_clear_banner(unresolved),
+            "unresolved_banner": cannot_be_clear_banner(unresolved, self.max_age),
+            "unresolved_by_category": category_counts(unresolved),
             "not_screened_note": self.ctx0["result"].get("not_screened_note"),
             "objects_screened": len(self.band),
             "engine": {**self.stats, "sgp4_cpu_s": round(self.stats["sgp4_cpu_s"], 1),
@@ -650,3 +682,5 @@ class _UnionReport:
         self.future_epoch_norads: list[int] = []
         self.unreadable_epoch_norads: list[int] = []
         self.unpropagated_norads: list[int] = []
+        self.cannot_bound_norads: list[int] = []
+        self.radius_cap_norads: list[int] = []

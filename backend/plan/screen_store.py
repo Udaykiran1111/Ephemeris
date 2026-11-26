@@ -18,7 +18,9 @@ from backend.plan.models import ProvidedTrajectory
 from backend.plan.oem import MAX_FILE_BYTES, parse_oem, sha256_hex
 from backend.plan.trajectory_v2 import WRONG_ENDPOINT_FOR_V2, is_v2_document
 
-SCREENING_MODEL = "provided-screen-v2 (14-day rule; unresolved objects block CLEAR; 75 km gate)"
+# v2 screens saved before 2026-11-26 keep their stored string; the result itself also carries radius_model.
+SCREENING_MODEL = ("provided-screen-v3 (radius-v3: max(75 km, 2 x q99 + 8 km) by class, regime and age; "
+                   "manoeuvring/drag-affected and > 300 km unresolved; 14-day rule; unresolved objects block CLEAR)")
 FORMATS = {"oem": "OEM", "json": "PROVIDED_JSON"}
 
 

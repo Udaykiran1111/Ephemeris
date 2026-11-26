@@ -277,6 +277,8 @@ The intervals between blocked intervals are called **"no approach inside the scr
 
 ## 4. Screening radius
 
+> **Adopted 2026-11-26 (D5 = option A): radius-v3.** R = max(75 km, 2 × q99(class, regime, age bin) + 8 km), from the versioned table `backend/plan/data/radius_v3.json` (B8 consistency run). Never below 75 km. Station-keeping constellations / crewed stations and perigee < 400 km are unresolved ("manoeuvring or drag-affected: public element set cannot bound position"), as are objects whose radius would exceed 300 km. Every result names its radius model. Implementation and live before/after: `docs/plan_v2_radius_v3_report.md`. The text below is the original proposal.
+
 ### 4.1 Proposal: keep 75 km as a floor gate, make only the age term empirical
 
 ```

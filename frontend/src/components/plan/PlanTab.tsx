@@ -34,6 +34,8 @@ const CATEGORY_TEXT: Record<string, string> = {
   epoch_after_screen: "epoch after screen time",
   unreadable_epoch: "epoch unreadable",
   does_not_propagate: "does not propagate",
+  cannot_bound_position: "manoeuvring or drag-affected: public element set cannot bound position",
+  radius_over_300_km: "screening radius would exceed 300 km: public element set cannot bound position",
 };
 
 const STATE_DOT: Record<string, string> = { OK: "bg-emerald-500", DEGRADED: "bg-amber-400", STALE: "bg-red-500" };
@@ -391,8 +393,8 @@ export default function PlanTab() {
                   <p className="text-[13px] text-gray-100 mt-1 leading-snug">{result.statement}</p>
                   {result.outcome === "CLOSE_APPROACH" && (
                     <p className="text-[11px] text-gray-300 mt-1.5">
-                      The {result.screening_radius_km_min} km radius is a screening gate for follow-up, not a collision
-                      threshold. No probability of collision is computed.
+                      The screening radius (at least {result.screening_radius_km_min} km; {result.radius_model_name ?? "radius-v2"}) is a
+                      screening gate for follow-up, not a collision threshold. No probability of collision is computed.
                     </p>
                   )}
                   {result.reasons.length > 0 && (
@@ -468,7 +470,8 @@ export default function PlanTab() {
                   <Row k="Frame" v={result.reference_frame} />
                   <Row k="Supplied states" v={`${result.sampling.points} over ${result.sampling.duration_s} s`} />
                   <Row k="Sampling resolution" v={`≤ ${result.sampling.max_gap_s} s, no interpolation`} />
-                  <Row k="Screening radius" v={`≥ ${result.screening_radius_km_min} km`} title="Widened for older element sets" />
+                  <Row k="Screening radius" v={`≥ ${result.screening_radius_km_min} km (${result.radius_model_name ?? "radius-v2"})`}
+                       title={result.radius_model ?? "Widened for older element sets"} />
                   <Row k="Objects screened" v={(result.objects_screened ?? 0).toLocaleString()} />
                 </div>
               </Card>

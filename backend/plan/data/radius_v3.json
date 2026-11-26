@@ -1,0 +1,352 @@
+{
+  "version": "radius-v3",
+  "created_utc": "2026-11-26",
+  "decision": "Owner decision D5 = option A (2026-11-26): R = max(75 km, 2 x q99(class, regime, age bin) + 8 km); never below 75 km.",
+  "method": "Element-set consistency (docs/plan_v2_b8_radius_report.md): for each older public element set, the first newer set of the same object in each age bin; the older set propagated by SGP4 to the newer epoch and compared with the newer set at its epoch. Consistency, not truth: successive sets share observations, the newer set has its own error, manoeuvres between epochs inflate the tail.",
+  "source": {
+    "file": "logs/planv2_b8_consistency.json",
+    "snapshot_utc": "2026-11-26 16:08:42.146939+00:00",
+    "transaction": "repeatable read, read_only=on",
+    "view": "tle_history_shared",
+    "element_sets": 724562,
+    "objects": 19966,
+    "pairs": 1771488
+  },
+  "formula": {
+    "floor_km": 75.0,
+    "k": 2.0,
+    "added_km": 8.0,
+    "added_km_reason": "7.5 km sampling (1-s steps, up to 15 km/s relative speed) + 0.5 km frame bound (no EOP)",
+    "cap_km": 300.0,
+    "q99": "max(pair-weighted, object-weighted), cumulative maximum over age bins",
+    "fallback": "class cells with fewer than 20 objects use other_payloads"
+  },
+  "age_bins_days": [
+    [
+      0.0,
+      0.25
+    ],
+    [
+      0.25,
+      1.0
+    ],
+    [
+      1.0,
+      3.0
+    ],
+    [
+      3.0,
+      7.0
+    ],
+    [
+      7.0,
+      14.0
+    ]
+  ],
+  "age_bin_labels": [
+    "0-6 h",
+    "6 h-1 d",
+    "1-3 d",
+    "3-7 d",
+    "7-14 d"
+  ],
+  "regimes": [
+    {
+      "label": "<400 km",
+      "perigee_km": [
+        null,
+        400.0
+      ]
+    },
+    {
+      "label": "400-800 km",
+      "perigee_km": [
+        400.0,
+        800.0
+      ]
+    },
+    {
+      "label": "800-2000 km",
+      "perigee_km": [
+        800.0,
+        2000.0
+      ]
+    },
+    {
+      "label": ">2000 km",
+      "perigee_km": [
+        2000.0,
+        null
+      ]
+    }
+  ],
+  "unbounded": {
+    "station_keeping_name_pattern": "^(STARLINK|ONEWEB|KUIPER|HULIANWANG DIGUI|QIANFAN|ISS \\(|CSS \\()",
+    "perigee_below_km": 400.0,
+    "label": "manoeuvring or drag-affected: public element set cannot bound position"
+  },
+  "class_map": {
+    "debris": "debris_and_rocket_bodies",
+    "rocket_body": "debris_and_rocket_bodies",
+    "payload": "other_payloads",
+    "unknown": "other_payloads"
+  },
+  "q99_km": {
+    "debris_and_rocket_bodies": {
+      "400-800 km": [
+        {
+          "age_bin": "0-6 h",
+          "q99_km": 0.372,
+          "q99_raw_km": 0.372,
+          "pairs": 3708,
+          "objects": 1441,
+          "source": "debris_and_rocket_bodies"
+        },
+        {
+          "age_bin": "6 h-1 d",
+          "q99_km": 3.648,
+          "q99_raw_km": 3.648,
+          "pairs": 20829,
+          "objects": 1755,
+          "source": "debris_and_rocket_bodies"
+        },
+        {
+          "age_bin": "1-3 d",
+          "q99_km": 15.209,
+          "q99_raw_km": 15.209,
+          "pairs": 27054,
+          "objects": 1991,
+          "source": "debris_and_rocket_bodies"
+        },
+        {
+          "age_bin": "3-7 d",
+          "q99_km": 88.741,
+          "q99_raw_km": 88.741,
+          "pairs": 27366,
+          "objects": 2082,
+          "source": "debris_and_rocket_bodies"
+        },
+        {
+          "age_bin": "7-14 d",
+          "q99_km": 438.922,
+          "q99_raw_km": 438.922,
+          "pairs": 32862,
+          "objects": 2108,
+          "source": "debris_and_rocket_bodies"
+        }
+      ],
+      "800-2000 km": [
+        {
+          "age_bin": "0-6 h",
+          "q99_km": 0.201,
+          "q99_raw_km": 0.201,
+          "pairs": 1147,
+          "objects": 386,
+          "source": "debris_and_rocket_bodies"
+        },
+        {
+          "age_bin": "6 h-1 d",
+          "q99_km": 0.977,
+          "q99_raw_km": 0.977,
+          "pairs": 5702,
+          "objects": 453,
+          "source": "debris_and_rocket_bodies"
+        },
+        {
+          "age_bin": "1-3 d",
+          "q99_km": 2.499,
+          "q99_raw_km": 2.499,
+          "pairs": 7789,
+          "objects": 515,
+          "source": "debris_and_rocket_bodies"
+        },
+        {
+          "age_bin": "3-7 d",
+          "q99_km": 9.083,
+          "q99_raw_km": 9.083,
+          "pairs": 7427,
+          "objects": 543,
+          "source": "debris_and_rocket_bodies"
+        },
+        {
+          "age_bin": "7-14 d",
+          "q99_km": 47.359,
+          "q99_raw_km": 47.359,
+          "pairs": 8967,
+          "objects": 555,
+          "source": "debris_and_rocket_bodies"
+        }
+      ],
+      ">2000 km": [
+        {
+          "age_bin": "0-6 h",
+          "q99_km": 17.942,
+          "q99_raw_km": 17.942,
+          "pairs": 4250,
+          "objects": 734,
+          "source": "other_payloads (fallback)"
+        },
+        {
+          "age_bin": "6 h-1 d",
+          "q99_km": 28.526,
+          "q99_raw_km": 28.526,
+          "pairs": 16704,
+          "objects": 777,
+          "source": "other_payloads (fallback)"
+        },
+        {
+          "age_bin": "1-3 d",
+          "q99_km": 65.275,
+          "q99_raw_km": 65.275,
+          "pairs": 17973,
+          "objects": 789,
+          "source": "other_payloads (fallback)"
+        },
+        {
+          "age_bin": "3-7 d",
+          "q99_km": 901.093,
+          "q99_raw_km": 901.093,
+          "pairs": 13993,
+          "objects": 792,
+          "source": "other_payloads (fallback)"
+        },
+        {
+          "age_bin": "7-14 d",
+          "q99_km": 1258.424,
+          "q99_raw_km": 1258.424,
+          "pairs": 18132,
+          "objects": 784,
+          "source": "other_payloads (fallback)"
+        }
+      ]
+    },
+    "other_payloads": {
+      "400-800 km": [
+        {
+          "age_bin": "0-6 h",
+          "q99_km": 1.368,
+          "q99_raw_km": 1.368,
+          "pairs": 9820,
+          "objects": 2462,
+          "source": "other_payloads"
+        },
+        {
+          "age_bin": "6 h-1 d",
+          "q99_km": 18.638,
+          "q99_raw_km": 18.638,
+          "pairs": 69026,
+          "objects": 2729,
+          "source": "other_payloads"
+        },
+        {
+          "age_bin": "1-3 d",
+          "q99_km": 171.984,
+          "q99_raw_km": 171.984,
+          "pairs": 68299,
+          "objects": 2748,
+          "source": "other_payloads"
+        },
+        {
+          "age_bin": "3-7 d",
+          "q99_km": 841.693,
+          "q99_raw_km": 841.693,
+          "pairs": 54121,
+          "objects": 2661,
+          "source": "other_payloads"
+        },
+        {
+          "age_bin": "7-14 d",
+          "q99_km": 2965.996,
+          "q99_raw_km": 2965.996,
+          "pairs": 67980,
+          "objects": 2471,
+          "source": "other_payloads"
+        }
+      ],
+      "800-2000 km": [
+        {
+          "age_bin": "0-6 h",
+          "q99_km": 2.205,
+          "q99_raw_km": 2.205,
+          "pairs": 2019,
+          "objects": 394,
+          "source": "other_payloads"
+        },
+        {
+          "age_bin": "6 h-1 d",
+          "q99_km": 9.462,
+          "q99_raw_km": 9.462,
+          "pairs": 11492,
+          "objects": 453,
+          "source": "other_payloads"
+        },
+        {
+          "age_bin": "1-3 d",
+          "q99_km": 786.585,
+          "q99_raw_km": 786.585,
+          "pairs": 11577,
+          "objects": 459,
+          "source": "other_payloads"
+        },
+        {
+          "age_bin": "3-7 d",
+          "q99_km": 2964.187,
+          "q99_raw_km": 2964.187,
+          "pairs": 8848,
+          "objects": 454,
+          "source": "other_payloads"
+        },
+        {
+          "age_bin": "7-14 d",
+          "q99_km": 2964.187,
+          "q99_raw_km": 1603.236,
+          "pairs": 11174,
+          "objects": 399,
+          "source": "other_payloads"
+        }
+      ],
+      ">2000 km": [
+        {
+          "age_bin": "0-6 h",
+          "q99_km": 17.942,
+          "q99_raw_km": 17.942,
+          "pairs": 4250,
+          "objects": 734,
+          "source": "other_payloads"
+        },
+        {
+          "age_bin": "6 h-1 d",
+          "q99_km": 28.526,
+          "q99_raw_km": 28.526,
+          "pairs": 16704,
+          "objects": 777,
+          "source": "other_payloads"
+        },
+        {
+          "age_bin": "1-3 d",
+          "q99_km": 65.275,
+          "q99_raw_km": 65.275,
+          "pairs": 17973,
+          "objects": 789,
+          "source": "other_payloads"
+        },
+        {
+          "age_bin": "3-7 d",
+          "q99_km": 901.093,
+          "q99_raw_km": 901.093,
+          "pairs": 13993,
+          "objects": 792,
+          "source": "other_payloads"
+        },
+        {
+          "age_bin": "7-14 d",
+          "q99_km": 1258.424,
+          "q99_raw_km": 1258.424,
+          "pairs": 18132,
+          "objects": 784,
+          "source": "other_payloads"
+        }
+      ]
+    }
+  }
+}

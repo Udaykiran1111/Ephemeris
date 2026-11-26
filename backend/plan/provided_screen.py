@@ -41,6 +41,7 @@ from backend.plan.conjunction import (
 )
 from backend.data_scope import SHARED, scoped
 from backend.plan.models import LaunchPlanRequest, ProvidedTrajectory
+from backend.plan.radius_model import CAP_LABEL, UNBOUNDED_LABEL, radius_v3
 from backend.plan.trajectory import build_trajectory
 
 CLEAR_STATEMENT = "No qualifying encounter in the available catalogue at this sampling resolution"
@@ -176,7 +177,8 @@ def _in_feed(rec: dict, feeds: dict) -> bool:
     return bool(seen and since and seen >= since)
 
 
-def unresolved_objects(report, band: list[dict], at: datetime, feeds: dict) -> list[dict]:
+def unresolved_objects(report, band: list[dict], at: datetime, feeds: dict,
+                       max_age_days: float = MAX_SCREENABLE_TLE_AGE_DAYS, radius_model=None) -> list[dict]:
     """One row per in-band object that blocks a CLEAR verdict, with the reason."""
     by_norad = {r["norad_id"]: r for r in band}
     groups = ", ".join(feeds.get("groups") or []) or "none"
@@ -185,6 +187,8 @@ def unresolved_objects(report, band: list[dict], at: datetime, feeds: dict) -> l
         (report.future_epoch_norads, "epoch_after_screen"),
         (report.unreadable_epoch_norads, "unreadable_epoch"),
         (report.unpropagated_norads, "does_not_propagate"),
+        (getattr(report, "cannot_bound_norads", []), "cannot_bound_position"),
+        (getattr(report, "radius_cap_norads", []), "radius_over_300_km"),
     )
     seen: dict[int, dict] = {}
     for norads, category in categories:
@@ -202,34 +206,59 @@ def unresolved_objects(report, band: list[dict], at: datetime, feeds: dict) -> l
     for row in seen.values():
         cats = row["categories"]
         parts = []
+        if "cannot_bound_position" in cats:
+            cause = None
+            if radius_model is not None and row["norad_id"] in by_norad:
+                cause = radius_model.info(by_norad[row["norad_id"]]).unbounded
+            parts.append(UNBOUNDED_LABEL + (f" ({cause})" if cause else ""))
+        if "radius_over_300_km" in cats:
+            parts.append(CAP_LABEL + (f" (element set {row['age_days']:g} d old)" if row["age_days"] is not None else ""))
         if "stale_over_14d" in cats:
-            parts.append("newest element set is older than 14 days")
+            parts.append(f"newest element set is older than {max_age_days:g} days")
         if "epoch_after_screen" in cats:
             parts.append("element-set epoch is after the screen time")
         if "unreadable_epoch" in cats:
             parts.append("element-set epoch cannot be read")
         if "does_not_propagate" in cats:
             parts.append("element set does not propagate to every sample (SGP4 error)")
-        if row["in_fetched_feed"]:
-            parts.append("it is in a CelesTrak feed Ephemeris fetches, which publishes nothing newer")
-        else:
-            parts.append(f"it is not in any CelesTrak group Ephemeris fetches ({groups})")
+        if "stale_over_14d" in cats or not ({"cannot_bound_position", "radius_over_300_km"} & set(cats)):
+            if row["in_fetched_feed"]:
+                parts.append("it is in a CelesTrak feed Ephemeris fetches, which publishes nothing newer")
+            else:
+                parts.append(f"it is not in any CelesTrak group Ephemeris fetches ({groups})")
         text = "; ".join(parts)
         row["reason"] = text[0].upper() + text[1:] + "."
     return sorted(seen.values(), key=lambda r: (-(r["age_days"] or 0), r["norad_id"]))
 
 
-def cannot_be_clear_banner(unresolved: list[dict]) -> str | None:
+def category_counts(unresolved: list[dict]) -> dict:
+    """Objects per unresolved category over the FULL list (the listed rows are capped); one object can be in several."""
+    out: dict[str, int] = {}
+    for u in unresolved:
+        for c in u["categories"]:
+            out[c] = out.get(c, 0) + 1
+    return dict(sorted(out.items()))
+
+
+def cannot_be_clear_banner(unresolved: list[dict], max_age_days: float = MAX_SCREENABLE_TLE_AGE_DAYS) -> str | None:
     if not unresolved:
         return None
     stale = [u for u in unresolved if "stale_over_14d" in u["categories"]]
     nothing_newer = [u for u in stale if u["in_fetched_feed"]]
-    other = len(unresolved) - len(stale)
-    text = (f"Cannot be CLEAR: {len(stale)} object(s) have element sets older than 14 days; for "
-            f"{len(nothing_newer)} of them the CelesTrak feeds Ephemeris fetches publish nothing newer")
+    unbounded = [u for u in unresolved if "cannot_bound_position" in u["categories"] and u not in stale]
+    capped = [u for u in unresolved if "radius_over_300_km" in u["categories"] and u not in stale and u not in unbounded]
+    other = len(unresolved) - len(stale) - len(unbounded) - len(capped)
+    parts = []
+    if stale:
+        parts.append(f"{len(stale)} object(s) have element sets older than {max_age_days:g} days; for "
+                     f"{len(nothing_newer)} of them the CelesTrak feeds Ephemeris fetches publish nothing newer")
+    if unbounded:
+        parts.append(f"{len(unbounded):,} object(s) are {UNBOUNDED_LABEL}")
+    if capped:
+        parts.append(f"{len(capped):,} object(s): {CAP_LABEL}")
     if other:
-        text += f"; {other} other object(s) are unresolved (epoch after the screen, unreadable, or not propagating)"
-    return text + "."
+        parts.append(f"{other} other object(s) are unresolved (epoch after the screen, unreadable, or not propagating)")
+    return "Cannot be CLEAR: " + "; ".join(parts) + "."
 
 
 async def screen_provided_trajectory(
@@ -239,13 +268,17 @@ async def screen_provided_trajectory(
     name: str = "provided-trajectory",
     feeds: dict | None = None,
     no_elements: int | None = None,
+    radius_model=None,
+    max_age_days: float = MAX_SCREENABLE_TLE_AGE_DAYS,
 ) -> dict:
-    ctx = prepare_screen(trajectory, catalog, ingestion, name=name, feeds=feeds, no_elements=no_elements)
+    ctx = prepare_screen(trajectory, catalog, ingestion, name=name, feeds=feeds, no_elements=no_elements,
+                         radius_model=radius_model, max_age_days=max_age_days)
     if ctx["result"].get("outcome") == "CANNOT_SCREEN":          # freshness gate already decided
         return ctx["result"]
     # 2. Sampled screen over ALL in-band objects (no DB side effects: conn=None).
     report = await evaluate_launch_conjunctions(conn=None, timeline=ctx["timeline"], catalog=ctx["in_orbit"],
-                                                threshold_km=BASE_RADIUS_KM)
+                                                threshold_km=BASE_RADIUS_KM, radius_model=ctx["radius_model"],
+                                                max_age_days=max_age_days)
     return finish_screen(ctx, report)
 
 
@@ -256,10 +289,15 @@ def prepare_screen(
     name: str = "provided-trajectory",
     feeds: dict | None = None,
     no_elements: int | None = None,
+    radius_model=None,
+    max_age_days: float = MAX_SCREENABLE_TLE_AGE_DAYS,
 ) -> dict:
     """Everything before the conjunction report: timeline, decayed exclusion, band, freshness, result
-    skeleton, and the freshness gate. Shared with the Plan V2 sweep engine (B5)."""
+    skeleton, and the freshness gate. Shared with the Plan V2 sweep engine (B5).
+
+    radius_model: None = radius-v3 (owner decision D5, default); RADIUS_V2 reproduces the previous rule."""
     feeds = feeds or {"groups": [], "since": None}
+    radius_model = radius_model or radius_v3()
     epoch = trajectory.reference_epoch_utc.astimezone(timezone.utc)
     timeline = build_trajectory(LaunchPlanRequest(
         name=name, launch_site_lat=0.0, launch_site_lon=0.0,
@@ -288,7 +326,10 @@ def prepare_screen(
         "reference_frame": trajectory.reference_frame,
         "sampling": sampling,
         "freshness": freshness,
-        "screening_radius_km_min": BASE_RADIUS_KM * CONFIDENCE_SCREENING_MULTIPLIER["provided"],
+        "screening_radius_km_min": radius_model.floor_km,
+        "radius_model": radius_model.label,
+        "radius_model_name": radius_model.name,
+        "max_element_age_days": max_age_days,
         "max_trajectory_altitude_km": round(max_alt, 1),
         "encounters": [],
         "encounters_total": 0,
@@ -311,14 +352,15 @@ def prepare_screen(
             reasons=freshness["ingestion_reasons"] or ["Ingestion status is STALE."],
         )
     return {"result": result, "timeline": timeline, "in_orbit": in_orbit, "band": band, "epoch": epoch,
-            "feeds": feeds, "freshness": freshness, "sampling": sampling}
+            "feeds": feeds, "freshness": freshness, "sampling": sampling, "radius_model": radius_model,
+            "max_age_days": max_age_days}
 
 
 def finish_screen(ctx: dict, report) -> dict:
     """Verdict from a conjunction report, in the approved order. Shared with the Plan V2 sweep engine."""
     result, band, epoch, feeds = ctx["result"], ctx["band"], ctx["epoch"], ctx["feeds"]
     freshness, sampling = ctx["freshness"], ctx["sampling"]
-    unresolved = unresolved_objects(report, band, epoch, feeds)
+    unresolved = unresolved_objects(report, band, epoch, feeds, ctx["max_age_days"], ctx["radius_model"])
     unresolved_ids = {u["norad_id"] for u in unresolved}
     resolved_matches = [m for m in report.matches if m.norad_id not in unresolved_ids]
     stale_matches = [m for m in report.matches if m.norad_id in unresolved_ids]
@@ -331,7 +373,8 @@ def finish_screen(ctx: dict, report) -> dict:
         low_confidence_encounters=[m.model_dump() for m in stale_matches[:ENCOUNTER_LIST_CAP]],
         unresolved_total=len(unresolved),
         unresolved=unresolved[:UNRESOLVED_LIST_CAP],
-        unresolved_banner=cannot_be_clear_banner(unresolved),
+        unresolved_banner=cannot_be_clear_banner(unresolved, ctx["max_age_days"]),
+        unresolved_by_category=category_counts(unresolved),
     )
     # Notes keep context that is not already stated by the banner / unresolved list.
     covered = ("freshness boundary", "did not propagate", "epochs are later", "could not be parsed")
@@ -346,13 +389,14 @@ def finish_screen(ctx: dict, report) -> dict:
         result.update(outcome="CLOSE_APPROACH",
                       statement=(f"Closest sampled approach {m.miss_distance_km:.2f} km to {who} (NORAD {m.norad_id}) "
                                  f"at t+{m.t_sec:g} s, inside the screening radius "
-                                 f"(≥ {result['screening_radius_km_min']:.0f} km, wider for older element sets). "
-                                 f"{len(resolved_matches)} object(s) with element sets ≤ 14 days old inside the radius."),
+                                 f"({ctx['radius_model'].name}: ≥ {result['screening_radius_km_min']:.0f} km, wider by object class, orbit regime "
+                                 f"and element-set age). "
+                                 f"{len(resolved_matches)} object(s) with element sets ≤ {ctx['max_age_days']:g} days old inside the radius."),
                       reasons=[])
     elif unresolved:
         result.update(outcome="CANNOT_SCREEN",
                       statement=(f"Screened {report.total_objects_scanned:,} in-band objects. No approach inside the "
-                                 f"screening radius by the {resolved_count:,} objects with element sets ≤ 14 days old, "
+                                 f"screening radius by the {resolved_count:,} objects with element sets ≤ {ctx['max_age_days']:g} days old, "
                                  f"but {len(unresolved):,} object(s) are unresolved, so the result cannot be CLEAR."),
                       reasons=[])
     elif not report.screenable:

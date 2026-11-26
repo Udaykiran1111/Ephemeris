@@ -190,6 +190,8 @@ async def evaluate_launch_conjunctions(
     catalog: list[dict] | None = None,
     threshold_km: float = 50.0,
     sample_interval_sec: int = 15,
+    radius_model: Any = None,
+    max_age_days: float = MAX_SCREENABLE_TLE_AGE_DAYS,
 ) -> ConjunctionReport:
     """
     Evaluates supplied trajectory samples against an SGP4/TEME catalogue.
@@ -262,7 +264,14 @@ async def evaluate_launch_conjunctions(
     # threshold is not a substitute for a TLE being too old to support a
     # no-close-approach conclusion.
     final_sample_dt = datetime.fromisoformat(sampled_points[-1].timestamp)
-    stale_norads, future_epoch_norads, unreadable_epoch_norads = classify_catalog_epochs(culled_catalog, final_sample_dt)
+    stale_norads, future_epoch_norads, unreadable_epoch_norads = classify_catalog_epochs(
+        culled_catalog, final_sample_dt, max_age_days)
+    infos: dict[int, Any] = {}
+    cannot_bound_norads: list[int] = []
+    radius_cap_norads: list[int] = []
+    if radius_model is not None:
+        infos, cannot_bound_norads, radius_cap_norads = classify_radius_status(
+            culled_catalog, final_sample_dt, radius_model, max_age_days)
 
     closest_by_norad: dict[int, ConjunctionMatch] = {}
     propagated_state_count = 0
@@ -293,8 +302,12 @@ async def evaluate_launch_conjunctions(
                 # prevent a false clear verdict.
                 continue
             age_days = max(0.0, (dt_epoch - tle_dt).total_seconds() / 86400.0)
-            effective_threshold, screening_radius_km = effective_screening_radius(
-                age_days, threshold_km, timeline.confidence)
+            if radius_model is not None:
+                effective_threshold = radius_model.radius_km(infos[norad_id], age_days)
+                screening_radius_km = effective_threshold
+            else:
+                effective_threshold, screening_radius_km = effective_screening_radius(
+                    age_days, threshold_km, timeline.confidence)
 
             if dist_km <= effective_threshold:
                 rel_vel = float(np.linalg.norm(traj_vel - sat_vel))
@@ -341,7 +354,26 @@ async def evaluate_launch_conjunctions(
         sampled_count=len(sampled_points), matches=matches, complete_propagation=complete_propagation,
         stale_norads=stale_norads, future_epoch_norads=future_epoch_norads,
         unreadable_epoch_norads=unreadable_epoch_norads, unpropagated=unpropagated,
+        cannot_bound_norads=cannot_bound_norads, radius_cap_norads=radius_cap_norads,
     )
+
+
+def classify_radius_status(culled_catalog: list[dict], final_sample_dt: datetime, radius_model: Any,
+                           max_age_days: float = MAX_SCREENABLE_TLE_AGE_DAYS) -> tuple[dict, list[int], list[int]]:
+    """(info per NORAD, cannot-bound NORADs, radius-over-cap NORADs) at the final sample (radius-v3)."""
+    infos: dict[int, Any] = {}
+    cannot_bound: list[int] = []
+    capped: list[int] = []
+    for record in culled_catalog:
+        info = radius_model.info(record)
+        infos[record["norad_id"]] = info
+        tle_epoch = get_sat_epoch_dt_from_rec(record)
+        age = None if tle_epoch is None else (final_sample_dt - tle_epoch).total_seconds() / 86400.0
+        if info.unbounded is not None:
+            cannot_bound.append(record["norad_id"])
+        elif age is not None and radius_model.final_status(info, age, max_age_days) == "radius_over_300_km":
+            capped.append(record["norad_id"])
+    return infos, cannot_bound, capped
 
 
 # ─── Shared by evaluate_launch_conjunctions and the Plan V2 sweep engine (B5) ─────
@@ -370,7 +402,8 @@ def risk_level(dist_km: float) -> str:
     return "low"
 
 
-def classify_catalog_epochs(culled_catalog: list[dict], final_sample_dt: datetime) -> tuple[list[int], list[int], list[int]]:
+def classify_catalog_epochs(culled_catalog: list[dict], final_sample_dt: datetime,
+                            max_age_days: float = MAX_SCREENABLE_TLE_AGE_DAYS) -> tuple[list[int], list[int], list[int]]:
     """(stale > 14 d, epoch after the final sample, unreadable epoch) NORAD ids, relative to the final sample.
 
     A clear verdict needs complete, timely coverage of every object that survived the conservative
@@ -387,7 +420,7 @@ def classify_catalog_epochs(culled_catalog: list[dict], final_sample_dt: datetim
         age_days = (final_sample_dt - tle_epoch).total_seconds() / 86400.0
         if age_days < 0.0:
             future_epoch_norads.append(record["norad_id"])
-        elif age_days > MAX_SCREENABLE_TLE_AGE_DAYS:
+        elif age_days > max_age_days:
             stale_norads.append(record["norad_id"])
     return stale_norads, future_epoch_norads, unreadable_epoch_norads
 
@@ -395,9 +428,12 @@ def classify_catalog_epochs(culled_catalog: list[dict], final_sample_dt: datetim
 def finalize_report(*, timeline: TrajectoryTimeline, catalog_count: int, culled_catalog: list[dict],
                     sampled_count: int, matches: list[ConjunctionMatch], complete_propagation: bool,
                     stale_norads: list[int], future_epoch_norads: list[int], unreadable_epoch_norads: list[int],
-                    unpropagated: set[int]) -> ConjunctionReport:
+                    unpropagated: set[int], cannot_bound_norads: list[int] | None = None,
+                    radius_cap_norads: list[int] | None = None) -> ConjunctionReport:
+    cannot_bound_norads, radius_cap_norads = cannot_bound_norads or [], radius_cap_norads or []
     screenable = not culled_catalog or (
         complete_propagation and not stale_norads and not future_epoch_norads and not unreadable_epoch_norads
+        and not cannot_bound_norads and not radius_cap_norads
     )
     warnings: list[str] = []
     if culled_catalog and not complete_propagation:
@@ -432,4 +468,6 @@ def finalize_report(*, timeline: TrajectoryTimeline, catalog_count: int, culled_
         future_epoch_norads=sorted(future_epoch_norads),
         unreadable_epoch_norads=sorted(unreadable_epoch_norads),
         unpropagated_norads=sorted(unpropagated),
+        cannot_bound_norads=sorted(cannot_bound_norads),
+        radius_cap_norads=sorted(radius_cap_norads),
     )

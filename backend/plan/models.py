@@ -132,6 +132,9 @@ class ConjunctionReport(BaseModel):
     future_epoch_norads: list[int] = Field(default_factory=list)
     unreadable_epoch_norads: list[int] = Field(default_factory=list)
     unpropagated_norads: list[int] = Field(default_factory=list)
+    # radius-v3 (owner decision D5): objects whose position a public element set cannot bound.
+    cannot_bound_norads: list[int] = Field(default_factory=list)
+    radius_cap_norads: list[int] = Field(default_factory=list)
 
 
 # ==========================================

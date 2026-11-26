@@ -958,6 +958,8 @@ export type ProvidedScreenResult = {
     max_age_days: number | null;
   };
   screening_radius_km_min: number;
+  radius_model?: string;
+  radius_model_name?: string;
   max_trajectory_altitude_km: number;
   objects_screened?: number;
   encounters: ProvidedEncounter[];
