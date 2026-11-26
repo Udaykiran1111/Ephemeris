@@ -210,15 +210,21 @@ class Window(unittest.TestCase):
         d = doc(valid_liftoff_window_utc={"start": "2027-01-10T16:00:00Z", "end": "2027-01-10T14:00:00Z"})
         self.assertIn("end must be after start", errs(d))
 
-    def test_default_limit_is_6_h(self):
+    def test_declared_window_is_not_limited_by_the_sweep_limit(self):
+        # Owner decision 2026-11-26: the deployment limit applies to the requested sweep window only.
+        res = check(synthetic_ascent(duration_s=60.0, window_hours=6.5))
+        self.assertTrue(res.ok, res.errors)
+        self.assertIn("sweep limit (6 h", " ".join(res.notes))
         self.assertTrue(check(synthetic_ascent(duration_s=60.0, window_hours=6.0)).ok)
-        self.assertIn("limit of 6 h", errs(synthetic_ascent(duration_s=60.0, window_hours=6.5)))
+        self.assertEqual(check(synthetic_ascent(duration_s=60.0, window_hours=6.0)).notes, [])
 
     def test_limit_configurable_per_deployment(self):
         with mock.patch.dict(os.environ, {v2.WINDOW_HOURS_ENV: "2"}):
             self.assertEqual(v2.max_window_hours(), 2.0)
-            self.assertIn("limit of 2 h", errs(synthetic_ascent(duration_s=60.0, window_hours=3.0)))
-            self.assertTrue(check(synthetic_ascent(duration_s=60.0, window_hours=2.0)).ok)
+            res = check(synthetic_ascent(duration_s=60.0, window_hours=3.0))
+            self.assertTrue(res.ok, res.errors)
+            self.assertIn("sweep limit (2 h", " ".join(res.notes))
+            self.assertEqual(res.summary["window_limit_hours"], 2.0)
 
     def test_bad_limit_values_fall_back_to_default(self):
         for raw in ("0", "0.1", "25", "-3", "abc", "nan", "inf"):

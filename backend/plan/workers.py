@@ -86,6 +86,29 @@ def new_pool(processes: int, initializer=None, initargs=()):
         return mp.get_context("spawn").Pool(processes, initializer=initializer, initargs=initargs)
 
 
+# ─── Any picklable call in a worker process ─────────────────────────────────────
+
+def _call_blocking(fn, args: tuple, timeout_s: float):
+    with _v1_slots:
+        pool = new_pool(1)
+        try:
+            pending = pool.apply_async(fn, args)
+            try:
+                return pending.get(timeout=timeout_s)
+            except mp.TimeoutError as exc:
+                raise WorkerTimeout(f"Stopped after {timeout_s:g} s.") from exc
+        finally:
+            pool.terminate()
+            pool.join()
+
+
+async def run_in_worker(fn, *args):
+    """fn(*args) in a separate process (module-level fn, picklable args); the event loop awaits a thread.
+    Exceptions raised by fn are re-raised here. At most V1_CONCURRENCY run at once."""
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, _call_blocking, fn, args, max_sweep_seconds())
+
+
 # ─── V1 provided-trajectory screen in a worker process ─────────────────────────────
 
 def _v1_screen_child(trajectory, catalog, ingestion, kwargs) -> dict:
@@ -93,22 +116,22 @@ def _v1_screen_child(trajectory, catalog, ingestion, kwargs) -> dict:
     return asyncio.run(screen_provided_trajectory(trajectory, catalog, ingestion, **kwargs))
 
 
-def _v1_screen_blocking(trajectory, catalog, ingestion, kwargs, timeout_s: float) -> dict:
-    with _v1_slots:
-        pool = new_pool(1)
-        try:
-            pending = pool.apply_async(_v1_screen_child, (trajectory, catalog, ingestion, kwargs))
-            try:
-                return pending.get(timeout=timeout_s)
-            except mp.TimeoutError as exc:
-                raise WorkerTimeout(f"The screen was stopped after {timeout_s:g} s.") from exc
-        finally:
-            pool.terminate()
-            pool.join()
-
-
 async def run_v1_screen_in_worker(trajectory, catalog: list[dict], ingestion: dict, **kwargs: Any) -> dict:
     """screen_provided_trajectory(...) in a separate process; the event loop only awaits a thread."""
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, _v1_screen_blocking, trajectory, catalog, ingestion, kwargs,
-                                      max_sweep_seconds())
+    return await run_in_worker(_v1_screen_child, trajectory, catalog, ingestion, kwargs)
+
+
+# ─── PDF exports in a worker process ───────────────────────────────────────────
+
+def machine_pdf_bytes(**kwargs) -> bytes:
+    from backend.plan.pdf_report import generate_machine_pdf
+    return generate_machine_pdf(**kwargs).getvalue()
+
+
+def plan_pdf_bytes(**kwargs) -> bytes:
+    from backend.plan.pdf_report import generate_plan_pdf
+    return generate_plan_pdf(**kwargs).getvalue()
+
+
+def _kw_call(fn, kwargs):
+    return fn(**kwargs)

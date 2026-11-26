@@ -73,6 +73,22 @@ from backend.plan.job_tracker import tracker, JobNotFoundError
 router = APIRouter(prefix="/plan", tags=["plan"], dependencies=[Depends(require_role("analyst"))])
 
 
+LEGACY_TIERS_ENV = "ENABLE_LEGACY_TRAJECTORY_TIERS"
+LEGACY_GONE = ("The machine batch sweep and best-hour scan are parked with the legacy vehicle simulator. They are "
+               "available only with ENABLE_LEGACY_TRAJECTORY_TIERS=true on the owner's machine, never on the public "
+               "deployment. Use the Provided Trajectory screens instead.")
+
+
+def legacy_tiers_enabled() -> bool:
+    import os
+    return (os.getenv(LEGACY_TIERS_ENV) or "").strip().lower() in ("true", "1", "yes")
+
+
+def require_legacy_tiers() -> None:
+    if not legacy_tiers_enabled():
+        raise HTTPException(status_code=410, detail=LEGACY_GONE)
+
+
 def _not_found(exc: Exception) -> HTTPException:
     return HTTPException(status_code=404, detail=str(exc))
 
@@ -138,20 +154,20 @@ async def _run_batch_job(job_id: str, machine_id: str, config: MissionRequest, a
         tracker.mark_failed(job_id, str(exc))
 
 
-@router.post("/machines", response_model=CreateMachineResponse)
+@router.post("/machines", response_model=CreateMachineResponse, dependencies=[Depends(require_legacy_tiers)])
 async def create_machine(config: MissionRequest) -> CreateMachineResponse:
     """Creates a new Machine (saved mission/vehicle configuration) - the '+ New Machine' action."""
     record = store.create_machine(config)
     return CreateMachineResponse(machine_id=record.machine_id, config=record.config, created_at=record.created_at)
 
 
-@router.get("/machines", response_model=list[MachineSummary])
+@router.get("/machines", response_model=list[MachineSummary], dependencies=[Depends(require_legacy_tiers)])
 async def list_machines() -> list[MachineSummary]:
     """Populates the Launch // Plan history rail."""
     return store.list_machines()
 
 
-@router.get("/machines/{machine_id}", response_model=MachineDetail)
+@router.get("/machines/{machine_id}", response_model=MachineDetail, dependencies=[Depends(require_legacy_tiers)])
 async def get_machine(machine_id: str) -> MachineDetail:
     try:
         return store.get_machine_detail(machine_id)
@@ -159,7 +175,7 @@ async def get_machine(machine_id: str) -> MachineDetail:
         raise _not_found(exc)
 
 
-@router.post("/machines/{machine_id}/run", response_model=StartBatchJobResponse)
+@router.post("/machines/{machine_id}/run", response_model=StartBatchJobResponse, dependencies=[Depends(require_legacy_tiers)])
 async def run_batch(machine_id: str, body: RunBatchRequest) -> StartBatchJobResponse:
     """
     Starts the V4 candidate sweep (optionally + a bundled best-hour scan) as a
@@ -185,7 +201,7 @@ async def run_batch(machine_id: str, body: RunBatchRequest) -> StartBatchJobResp
     return StartBatchJobResponse(job_id=job.job_id, machine_id=machine_id, total=total)
 
 
-@router.get("/machines/{machine_id}/run-status/{job_id}", response_model=BatchJobStatus)
+@router.get("/machines/{machine_id}/run-status/{job_id}", response_model=BatchJobStatus, dependencies=[Depends(require_legacy_tiers)])
 async def get_run_status(machine_id: str, job_id: str) -> BatchJobStatus:
     """Poll target for a batch job's real progress and (once COMPLETED) its result."""
     try:
@@ -197,7 +213,7 @@ async def get_run_status(machine_id: str, job_id: str) -> BatchJobStatus:
     return _job_to_status(job)
 
 
-@router.post("/machines/{machine_id}/best-hour", response_model=BestHourResult)
+@router.post("/machines/{machine_id}/best-hour", response_model=BestHourResult, dependencies=[Depends(require_legacy_tiers)])
 async def run_best_hour(machine_id: str) -> BestHourResult:
     """
     Standalone 24h best-launch-hour scan, with its own report. Runs
@@ -219,7 +235,7 @@ async def run_best_hour(machine_id: str) -> BestHourResult:
     return result
 
 
-@router.get("/machines/{machine_id}/runs/{run_id}", response_model=MasterBatchPlanResponse)
+@router.get("/machines/{machine_id}/runs/{run_id}", response_model=MasterBatchPlanResponse, dependencies=[Depends(require_legacy_tiers)])
 async def get_batch_run(machine_id: str, run_id: str) -> MasterBatchPlanResponse:
     try:
         record = store.get_batch_run(machine_id, run_id)
@@ -228,7 +244,7 @@ async def get_batch_run(machine_id: str, run_id: str) -> MasterBatchPlanResponse
     return record.result
 
 
-@router.get("/machines/{machine_id}/best-hour-runs/{run_id}", response_model=BestHourResult)
+@router.get("/machines/{machine_id}/best-hour-runs/{run_id}", response_model=BestHourResult, dependencies=[Depends(require_legacy_tiers)])
 async def get_best_hour_run(machine_id: str, run_id: str) -> BestHourResult:
     try:
         record = store.get_best_hour_run(machine_id, run_id)
@@ -250,12 +266,15 @@ async def export_machine_pdf(body: MachinePdfRequest) -> StreamingResponse:
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc))
 
-    buffer = generate_machine_pdf(
-        config=machine.config,
-        machine_id=machine.machine_id,
-        batch_result=run_record.result,
-        best_hour_result=run_record.best_hour_result,
-    )
+    from io import BytesIO
+
+    from backend.plan.workers import WorkerTimeout, _kw_call, machine_pdf_bytes, run_in_worker
+    try:
+        buffer = BytesIO(await run_in_worker(_kw_call, machine_pdf_bytes, dict(
+            config=machine.config, machine_id=machine.machine_id, batch_result=run_record.result,
+            best_hour_result=run_record.best_hour_result)))           # off the event loop (worker process)
+    except WorkerTimeout as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
     filename = f"{machine.machine_id}_{run_record.run_id}_machine.pdf"
     return StreamingResponse(
         buffer,
@@ -277,15 +296,17 @@ async def export_plan_pdf(body: PlanPdfRequest) -> StreamingResponse:
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc))
 
+    from io import BytesIO
+
+    from backend.plan.workers import WorkerTimeout, _kw_call, plan_pdf_bytes, run_in_worker
     try:
-        buffer = generate_plan_pdf(
-            config=machine.config,
-            machine_id=machine.machine_id,
-            batch_result=run_record.result,
-            plan_ids=body.plan_ids,
-        )
+        buffer = BytesIO(await run_in_worker(_kw_call, plan_pdf_bytes, dict(
+            config=machine.config, machine_id=machine.machine_id, batch_result=run_record.result,
+            plan_ids=body.plan_ids)))                                 # off the event loop (worker process)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except WorkerTimeout as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
 
     kind = "comparison" if len(body.plan_ids) > 1 else "profile"
     filename = f"{machine.machine_id}_{run_record.run_id}_plan_{kind}.pdf"

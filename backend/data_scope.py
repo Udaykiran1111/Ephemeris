@@ -113,6 +113,8 @@ async def deployment_check(conn: Any, environ: Mapping[str, str] | None = None) 
     if (env.get(ENV_DEPLOYMENT) or "").strip().lower() != "public":
         return []
     reasons = []
+    if (env.get("ENABLE_LEGACY_TRAJECTORY_TIERS") or "").strip().lower() in ("true", "1", "yes"):
+        reasons.append("ENABLE_LEGACY_TRAJECTORY_TIERS is on (machine batch / best-hour routes are owner-machine only)")
     if (env.get("SPACETRACK_ENABLED") or "").strip().lower() == "true":
         reasons.append("SPACETRACK_ENABLED is true")
     if (env.get("SPACETRACK_USER") or "").strip() or (env.get("SPACETRACK_PASSWORD") or "").strip():

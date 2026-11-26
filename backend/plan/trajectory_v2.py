@@ -229,9 +229,9 @@ def _check_window(doc: dict, res: V2Result) -> dict | None:
     hours = (end - start).total_seconds() / 3600.0
     limit = max_window_hours()
     if hours > limit + 1e-9:
-        res.err(f"valid_liftoff_window_utc: {hours:g} h is longer than this deployment's limit of {limit:g} h "
-                f"({WINDOW_HOURS_ENV}).")
-        return None
+        # Owner decision 2026-11-26: the deployment limit applies to the requested sweep window only.
+        res.notes.append(f"The declared window ({hours:g} h) is longer than this deployment's sweep limit "
+                         f"({limit:g} h, {WINDOW_HOURS_ENV}); each sweep must stay within {limit:g} h of it.")
     return {"start": start, "end": end, "hours": hours}
 
 
