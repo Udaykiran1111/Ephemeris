@@ -1,248 +1,362 @@
-# Space-Track integration: plan only (2026-11-26)
+# Space-Track integration plan (revised 2026-11-26)
 
-Status: **PLAN, NOT APPROVED.** This document involved no code, no request to space-track.org and no login.
+## Status
 
-Nothing in it may be built or run until the owner approves:
-- reading the official rules (section 1);
-- the tiny test query (section 2.6).
+| What | State |
+|---|---|
+| Rules | From the owner-supplied User Agreement and API Use Guidelines (section 1). They **replace** the unverified secondary-source table in the first version of this plan (commit `9bbd320`). |
+| Offline parts | **Built**: client, `redact()`, timing guard, merge counters, mocked-transport tests (section 2.5). |
+| Requests to space-track.org | **None made.** |
+| ISS dry run (section 2.6, step 2) | Approved for later; **not run**. |
+| Scheduler | No Space-Track job is wired in yet. |
 
-## 0. Credentials: checks done today (read-only)
+## 0. Credentials
 
 | Check | Result |
 |---|---|
 | `backend/.env` git-ignored | Yes. `.gitignore:2 .env` matches it, and no `.env` file is tracked. |
-| Credential values anywhere in the working tree (logs/, docs/, data/, frontend/, backend/, archive/, design_ref/) | **None found.** The scan compared values in memory and printed only key names. |
-| Credential values anywhere in git history (`git log --all -p`) | **None found.** |
-| Code that prints or logs the environment or settings | None. The only env print is the sentence-transformers cache path in `backend/rag.py:167`. |
+| Credential values in the working tree or git history | **None found** (2026-11-26, rechecked after every doc change; only key names are printed). |
+| Code that prints the environment or settings | None. |
 
-Two findings in `backend/.env` need the owner. I will not edit that file myself.
+Two findings in `backend/.env` are for the owner; I will not edit the file.
 
-1. **Duplicate, empty entries.**
-   - Line 20 `SPACETRACK_USERNAME=` and line 21 `SPACETRACK_PASSWORD=` are empty.
-   - The real values are on line 29 `SPACETRACK_USER=` and line 30 `SPACETRACK_PASSWORD=`.
-   - Python-dotenv takes the last `SPACETRACK_PASSWORD`, so it works today, but this is fragile.
-   - `EPHEMERIS_SCHEDULER_ENABLED` also appears twice (lines 23 and 25).
-   - Suggested: delete lines 20–21 and one of 23/25.
-2. **Name mismatch.** The existing `ingestion/config.py` reads `SPACETRACK_USERNAME`, which is empty. The new client will read `SPACETRACK_USER` and fail closed if either value is missing. It will never fall back to another name silently.
+1. **Empty duplicate entries.**
+   - Lines 20–21 hold empty `SPACETRACK_USERNAME` and `SPACETRACK_PASSWORD`.
+   - The values are on lines 29–30, as `SPACETRACK_USER` and `SPACETRACK_PASSWORD`.
+   - `EPHEMERIS_SCHEDULER_ENABLED` appears twice (lines 23 and 25).
+2. **Variable names.** The legacy `ingestion/config.py` reads `SPACETRACK_USERNAME`. The new client reads only `SPACETRACK_USER` and `SPACETRACK_PASSWORD`, and fails closed (naming the missing key, never a value) if either is empty.
 
-How the credentials will be kept out of logs and reports (built and tested with the client, before any live request):
+Built protections (`pipeline/spacetrack_client.py`, tested in `tests/pipeline/test_spacetrack.py`):
 
-- **Sending.** Credentials are read from the environment only when logging in. They go only in the POST form body to `/ajaxauth/login`, never in a URL, a query string, an argument, a file or the database.
+- **Where the credentials go.** Credentials are read from the environment only at login. They travel only in the POST form body to `/ajaxauth/login`, never in a URL, header, file or DB row.
+- **Masking.** `Credentials.__repr__` and `__str__` print `***`.
+- **`redact()`.** It replaces the raw, URL-encoded, form-encoded and JSON-escaped forms of both values before it truncates (300 characters). A value cut in half by truncation therefore cannot survive.
+- **What passes through it.** Every message the client returns goes through `redact()`. That covers HTTP bodies, exception text from httpx, and login failures; for a login failure only the fixed text "login failed" is kept.
+- **Logging.** A `RedactingFilter` is attached to the `httpx`, `httpcore` and `pipeline` loggers for the duration of a call.
 - **Ledger.**
-  - `ingestion_runs.request_url` stores the data-query URL, which contains no credentials.
-  - The login step is recorded as stage `login`, with no URL body and no response body. Only its HTTP status and a fixed message are stored ("login ok" / "login failed").
-- **Error text.** Any exception or response text that could reach a log, the ledger, a report or the UI is passed through one `redact()` function. It replaces both values with `***`, and the text is then cut to 300 characters.
-- **Logging.** httpx's INFO request log prints method and URL only, never form bodies. A logging filter on the `httpx` and `pipeline` loggers applies `redact()` anyway.
-- **Tests (offline, mocked transport)** cover a failed login, a 401, a 500 with a body that echoes the username, and an exception raised mid-request. Each asserts that neither value appears in any of:
-  - captured logs (`assertLogs`);
-  - ledger rows;
-  - the tick's JSON result;
-  - the `/ingestion/status` response.
-- **Pre-commit secret scan.** The scan run before each commit is extended to both Space-Track values, by key name, printing names only.
+  - The login step is **not** a separate ledger row: `ingestion_runs.stage` only allows fetch, validate, normalize and snapshot.
+  - The fetch row's `detail.calls` holds `[{"step": "login", "status": 200}, {"step": "query", ...}, {"step": "logout", ...}]`. It records statuses only, never bodies.
+- **Tests (synthetic credentials).**
+  - The cases: failed login, 401, 403 with a body echoing the username, 429, 500 with rate-limit text, 503 with a body echoing the password, a TLS error raised mid-query, a login exception, httpx's own INFO log lines, and the logging filter.
+  - Each asserts that no form of either value appears.
+- **Pre-commit scan.** It compares every `SPACETRACK_*` value from `.env` against the working tree and git history, printing key names only.
 
-## 1. Space-Track rules
+## 1. Rules (owner-supplied User Agreement and API Use Guidelines)
 
-### 1.1 What I could and could not read
+### 1.1 Transfer clause
 
-I did **not** read the user agreement or the API Use Guidelines on space-track.org:
+The agreement forbids transferring:
 
-- Fetching those pages is a request to Space-Track, and you asked for approval first.
-- The user agreement is shown at registration and login, and the API guidelines page (`/documentation`) renders with JavaScript. An unauthenticated fetch may therefore not return the text in any case.
+> "any data or technical information… including the analysis of data… to any other entity without prior express approval"
 
-What is below comes from secondary sources: client-library documentation and third-party mirrors found by web search, plus my own prior knowledge. **None of it is a quote from space-track.org.** It has to be confirmed before any request.
+(quoted as supplied by the owner; the elision is in the owner's quotation).
 
-One of the following is needed:
+**Consequence for Ephemeris:** anything **derived** from Space-Track data is for the **account holder's own use only**. That covers:
 
-- **(a)** You paste the current User Agreement and the "API Use Guidelines" section of `https://www.space-track.org/documentation`, as shown when logged in. This is preferred: it needs no automated request.
-- **(b)** You approve one unauthenticated GET of `https://www.space-track.org/documentation`, with no login, an honest User-Agent and no retry.
+- element sets;
+- positions, the globe and the time scrubber;
+- Plan screens and their verdicts;
+- alerts;
+- charts;
+- reports, PDF and JSON exports;
+- assistant answers.
 
-### 1.2 Rules as reported by secondary sources (UNVERIFIED)
+It must be:
+- **not public**: no anonymous page or API response;
+- **not shown to other signed-in users**: analysts, viewers and every other account;
+- **not in exported reports**: no PDF or JSON download, including the owner's own (an export is a file that leaves the system).
 
-| Topic | What secondary sources say | Source | Confidence |
-|---|---|---|---|
-| API rate limit | "less than 30 requests per 1 minute(s) / 300 requests per 1 hour(s)". Older versions said 20/min; a library changelog records the increase to 30 "as documented by Space-Track". | spacetrack (Python) library docs | Medium. Consistent across two libraries. |
-| Exceeding limits | "results in temporary account suspension" | brahe library docs | Medium |
-| Per-class download frequency | Libraries note that their throttling "cannot help you with the other limits outlined in the API Use Guidelines such as how often you download certain data". The specific figures were not found. | spacetrack library docs | **The existence of per-class limits is confirmed; the figures are unknown.** |
-| Full GP catalogue | My recollection, not verified: the guidelines recommend one query for the whole current catalogue (`class/gp`, `decay_date/null-val`, `epoch/>now-30`), **no more than once per hour**, instead of many per-object queries. | prior knowledge | Low until read |
-| Query timing | My recollection, not verified: scheduled scripts should **avoid the top and bottom of the hour** (:00 and :30). | prior knowledge | Low until read. **Affects us**: our task fires at :00 and :30. |
-| SATCAT class | My recollection, not verified: updated about once a day; query at most once a day. | prior knowledge | Low |
-| GP history | My recollection, not verified: bulk history is to be taken from the published bulk files, not by repeated `gp_history` API queries. | prior knowledge | Low |
-| Deprecated classes | `tle`, `tle_latest`, `tle_publish` and `omm` are deprecated in favour of `gp` / `gp_history`. | spacetrack changelog; MCP project | Medium |
-| Login/session | Login is a POST to `/ajaxauth/login` and returns a session cookie, which is used for queries; logout is `/ajaxauth/logout`. Specs mirrored on apis.io describe cookie-session security. | apis.io mirrored specs; library docs | Medium. Session lifetime unknown. |
-| Account sharing | Accounts are individual. Credentials must not be shared, and automated use is under the account holder's responsibility. | prior knowledge | Low until read |
-| Redistribution | Secondary sources say the agreement **limits redistribution of the data to third parties**. A 2026 glossary describes it as "a US-government data-use agreement that limits redistribution of the raw catalogue". A library's documentation says users must abide by restrictions that include "not making the data available to a third party". Historically (2005 reporting), redistribution needed DoD approval. Some organisations redistribute under separate agreements: CelesTrak, and SatNOGS under a US Space Command agreement. | orbitalradar.com glossary; Astro::SpaceTrack docs; Spaceflight Now 2005; Libre Space forum | **Medium, and the most important item** |
+There is one more consequence. **External services are "another entity".** No Space-Track-derived value may be sent to an external API. That includes the LLM provider (Gemini), so the assistant never sees owner-only data (2.7).
 
-### 1.3 What affects a public deployment of Ephemeris (flags)
+### 1.2 Timing and frequency
 
-1. **Redistribution: blocking until read.**
-   - If the agreement forbids passing Space-Track data to third parties without approval, a public Ephemeris must not serve Space-Track element sets, or anything that lets a visitor reconstruct them.
-   - Today these endpoints are **unauthenticated** and return element data:
-     - `/entities/{id}/orbit_details` returns mean motion, eccentricity, inclination, B\*, the drift rate, and line1/line2/OMM read at `entities.py:909`;
-     - `/entities/{id}/history` returns epoch, inclination, eccentricity, apogee/perigee and mean motion per element set;
-     - `/entities/positions/compact` returns derived positions.
-   - Proposed default until the terms are read:
-     - Space-Track element sets are used **internally only**: screening, and positions for signed-in users.
-     - Every public response keeps using CelesTrak sets only. This is a per-request filter on `tle_history.source`.
-     - A public visitor sees the same numbers as today.
-2. **Derived products.** Whether positions, conjunction results and screen reports computed from Space-Track data may be shown publicly is a separate question. It needs the agreement's exact wording. Until then, treat derived products as restricted the same way.
-3. **Timing.** If the "avoid :00/:30" rule is real, Space-Track jobs must start at an offset minute (for example :17 and :47). That needs a second Windows trigger or an in-tick delay. The CelesTrak jobs are unaffected.
-4. **One account, one machine.** The credentials belong to one registered user. A public deployment running from a server would make that server act under the owner's account. Check whether the agreement allows that or requires an organisational account.
-5. **Attribution.** CelesTrak attribution already appears in the data-sources text. Space-Track data would add its own attribution line wherever it is shown. Wording to follow the agreement.
+| Rule | Enforcement (built) |
+|---|---|
+| GP queries only at **UTC minutes 10–20 or 40–50** | `check_timing()` refuses before any connection is opened |
+| **At most once per hour** | `check_timing(now, last_gp_query_at)`. The last attempt comes from the ledger (any outcome counts once a connection was attempted). |
+| Documented full-catalogue query | `GP_FULL_PATH = /basicspacedata/query/class/gp/decay_date/null-val/epoch/%3Enow-10/format/json` |
 
-## 2. Fetch design (follows section 1 once verified)
+The guard applies to **every** GP query, including the one-object ISS test.
 
-### 2.1 One request per tick, same scheduler
+### 1.3 Conjunction-assessment warning
 
-- A new job, `Job("spacetrack-gp", "spacetrack", every=<interval>)`, in `pipeline/scheduler.py`.
-- One tick still runs **at most one job**, as today (`ready[0]`). A Space-Track tick makes:
-  1. `POST /ajaxauth/login`;
-  2. **one** data query: `GET /basicspacedata/query/class/gp/decay_date/null-val/epoch/%3Enow-30/orderby/norad_cat_id/format/json`;
-  3. `GET /ajaxauth/logout`.
+The agreement warns that public TLEs must not be used for conjunction assessment, and that operators should contact the 18th Space Defense Squadron (18 SDS). Ephemeris screens with public element sets, so it must carry this warning (section 4).
 
-  That is three HTTP calls for one data request, far under 30/min and 300/h. **Approval point:** you asked for one request per tick; the login and logout are unavoidable extras, and I'd count them as part of that one request.
-- Interval: the published full-catalogue minimum, if any, or **12 h**, whichever is longer.
-- The failure rules are the same as CelesTrak's, plus a stricter rule for login:
+## 2. Design
 
-  | Response | Action |
+### 2.1 Private-data boundary
+
+**Principle.** Every read of element data names a **data scope**:
+
+| Scope | Who | What it reads |
+|---|---|---|
+| `shared` | default; everyone, including the public | Element sets that are not Space-Track-only |
+| `owner` | only the single account named in `EPHEMERIS_OWNER_USER_ID` | Everything |
+
+The scope is resolved once per request from the authenticated user. It is never taken from a query parameter. If it is missing or unknown, it is `shared` (fail-safe).
+
+**Database (migration 010, to be written and shown before any live apply).**
+
+- **Views.**
+  - `tle_history_shared`: `tle_history_usable` where `source <> 'space-track' OR celestrak_confirmed_at IS NOT NULL`.
+  - `tle_history_owner`: equal to `tle_history_usable`.
+- **New column.** `tle_history.celestrak_confirmed_at timestamptz NULL`, needed because of `UNIQUE (entity_id, epoch)`:
+  - If a Space-Track row is stored first and CelesTrak later delivers the *same* element set, CelesTrak's insert is skipped by `ON CONFLICT`.
+  - The CelesTrak writer then sets `celestrak_confirmed_at` on that row. This is the only update it may make: one nullable timestamp, never the elements or `source`.
+  - The set was then independently obtained from CelesTrak and is shareable.
+- **Plan screens.** New columns:
+  - `data_scope text NOT NULL DEFAULT 'shared'` (`shared` / `owner`);
+  - `element_sources jsonb`, for example `{"celestrak": 19480, "space-track": 812}`.
+
+  A screen that read even one Space-Track-only set is `owner`.
+
+**Every API path.**
+
+- **One helper** owns the view name: `backend/data_scope.py: elements_view(scope) -> "tle_history_shared" | "tle_history_owner"`. All SQL that reads element sets takes the view name from it.
+  - Today that is 15 backend files; `db_health_check` and `maneuver_provenance` read `tle_history` directly.
+  - Admin and health tools that only count rows may keep reading `tle_history`, but print counts by source, never values.
+- **Lint test.** It fails if any backend SQL string names `tle_history` or `tle_history_usable` outside an allow-list (the helper, the pipeline writers, the count-only tools).
+- **Positions caches** (warm cache, compact positions, time scrubber) are keyed by scope, so an owner-scope result is never served to a shared request.
+- **Responses that include owner-scope data** carry `"data_scope": "owner"` and the header `Cache-Control: private, no-store`.
+
+**Per area.**
+
+| Area | Rule |
+|---|---|
+| Public pages (landing globe, `/public/*`, `/entities/positions/compact` unauthenticated) | Always `shared` |
+| Signed-in non-owner users | Always `shared` |
+| Owner | `owner`. The UI shows a persistent "Includes Space-Track data: owner only" badge wherever owner-scope data is displayed. |
+| Plan screens | A screen run in owner scope that used Space-Track sets is stored with `data_scope='owner'`. It is listed and opened only for the owner; it returns 404 to everyone else, not 403, so its existence is not disclosed. PDF/JSON export of an owner screen is refused, with the message "This screen used Space-Track data and cannot be exported (User Agreement)". Re-running it in shared scope is offered instead. |
+| Alerts (conjunction job, when ever enabled) | Computed from `shared` only, because alerts are visible to every analyst. Space-Track data never creates an alert. |
+| Assistant | Tools always use `shared`, including for the owner, because the answer path calls an external LLM (1.1). |
+| Reports, case reports, charts | `shared` only. Charts in the owner's own UI may use `owner` scope, with the badge, and are not exportable. |
+| Logs, ledger, `/ingestion/status` | Counts and statuses only; no element values |
+
+**Oracle rule (the deployed system).**
+
+- The deployed database (Oracle Cloud) and every dump made for or from it must contain **no `source='space-track'` rows**, and no `data_scope='owner'` screens.
+- `SPACETRACK_ENABLED=false` there. Space-Track ingestion runs only on the owner's machine.
+- **Enforced by:**
+  - **A startup check.** If `EPHEMERIS_DEPLOYMENT=public` (set on Oracle), the API refuses to start when `SPACETRACK_ENABLED` is true, when `SPACETRACK_USER` is set, or when `SELECT count(*) FROM tle_history WHERE source='space-track'` or the owner-screen count is above 0. It exits with a one-line reason.
+  - **A deploy check, `tools/check_private_data.py`.** Run against a dump before it is restored to the deployment, it refuses if any `space-track` row or owner screen is present.
+- **The laptop DB's dumps** in `D:\Downloads\backups\` will contain Space-Track rows once ingestion starts. They are therefore **private** and must never be restored to the deployment. The deployment builds its own data from CelesTrak.
+- If a laptop dump is ever needed for deployment, it is made from a scratch copy. Removing rows from that copy needs a separate owner decision, because the standing rule says database rows are never deleted.
+
+### 2.2 Scheduler fit
+
+- **The job.** A new job, `Job("spacetrack-gp", "spacetrack", every=12 h)`. It is not wired in yet.
+  - One tick still runs at most one job.
+  - A Space-Track tick is login, **one** GP query, then logout: one data request.
+- **Time guards.**
+  - The timing guard (1.2) applies on top of the 2-hour `MIN_GAP` and the job interval.
+  - If a tick falls outside a window, the job is skipped as `refused`. Nothing is sent, and nothing counts as an attempt.
+- **Halt rules.**
+
+  | Outcome | Action |
   |---|---|
-  | 5xx | ends the tick, no halt |
-  | 403 or 429 | **halts** the scheduler (`halted_reason`) |
-  | 401 or a failed login | **halts** at once and never retries (repeated failed logins risk locking the account) |
-  | any other error | ends the tick |
+  | Login failure, 401, 403, 429, or rate-limit text in any body | **Halt.** Never retried, so a bad password cannot lock the account. |
+  | 5xx, network or TLS error | End the tick, no halt |
+  | Missing credentials | Halt |
 
-  There is no retry inside a tick and no silent fallback to cached data.
-- Guards:
-  - the 2-hour `MIN_GAP` applies after any incomplete attempt;
-  - stuck-run recovery applies unchanged.
-- Kill switches:
-  - `EPHEMERIS_SCHEDULER_ENABLED` and `ingestion_scheduler.enabled`, both existing;
-  - a new **`SPACETRACK_ENABLED`** (default false). While it is false the job is reported as `disabled` and makes no request.
-- User-Agent: `Ephemeris/<version> (ingestion; Space-Track account holder)`. It contains no personal details.
-- The full response (~30–40 MB of JSON, an estimate) is held in memory only. It is never written to `logs/`.
-- Optionally the raw file is kept under `data/raw/spacetrack/`, which is git-ignored, with its sha256 recorded, the same as the SATCAT `--keep-raw`. This is **only if the agreement allows keeping copies**; default off.
+  There is no retry inside a tick and no cache fallback.
+- **Kill switches.**
+  - `EPHEMERIS_SCHEDULER_ENABLED` and `ingestion_scheduler.enabled`, both existing.
+  - `SPACETRACK_ENABLED`, which must be exactly `true` (built). While it is not, the job returns `disabled` and opens no connection.
+- **Task timing proposal (not applied).**
+  - `\Ephemeris\IngestionTick` fires today at :00 and :30 local time (IST). Those are UTC :30 and :00, which are outside both windows.
+  - Proposed: fire at **IST :17 and :47**, which is **UTC :47 and :17**, inside 40–50 and 10–20.
+  - CelesTrak jobs simply shift by 17 minutes; nothing else changes.
+  - Exact command, run in an elevated or owner `cmd`; it changes only the start minute and keeps the 30-minute repetition:
 
-### 2.2 Ledger
+    ```
+    schtasks /Change /TN "\Ephemeris\IngestionTick" /ST 23:47
+    ```
 
-- `ingestion_runs.source = 'space-track'`, which the existing check constraint already allows.
-- Stages:
-  - `login`: status only;
-  - `fetch`: URL, HTTP status, bytes, sha256;
-  - `validate`: received, valid and rejected, with a rejected sample of NORAD ids and reasons only;
-  - `normalize`: rows inserted, duplicates, and the merge counts in 2.3.
+  - If `schtasks` asks for the account password (it can for S4U tasks), use the PowerShell equivalent, which keeps the principal:
 
-### 2.3 Merge with CelesTrak
+    ```
+    powershell -NoProfile -Command "$t = New-ScheduledTaskTrigger -Once -At ([datetime]::Today.AddHours(23).AddMinutes(47)) -RepetitionInterval (New-TimeSpan -Minutes 30) -RepetitionDuration ([TimeSpan]::FromDays(3650)); Set-ScheduledTask -TaskPath '\Ephemeris\' -TaskName 'IngestionTick' -Trigger $t"
+    ```
 
-- Both sources publish the same 18 SDS general-perturbations element sets, so most incoming sets will be **identical** (same object, same epoch) to sets we already hold from CelesTrak.
-- `tle_history` has `UNIQUE (entity_id, epoch)`, and `source` already allows `'space-track'`.
-- Rules:
-  1. **Newest epoch wins.** The usable "latest" for an object is the newest-epoch set in `tle_history_usable`, whichever source it came from. This needs no change.
-  2. **Same object, same epoch:** keep the existing row with `ON CONFLICT DO NOTHING`. The row is never overwritten and never deleted. Count it as `duplicate_same_epoch`.
-     - Compare the mean elements with the stored ones. A difference beyond rounding is counted as `same_epoch_mismatch`, with five examples in the ledger detail. This is a data-quality signal and is never resolved automatically.
-  3. **A new epoch for a known object:** insert it with `source = 'space-track'`. The existing validation and quarantine rules apply unchanged.
-  4. **An object not in `entities`:** do **not** create an entity from GP data. Count it as `not_in_entities`, with up to 20 NORAD ids in the detail. Entities still come only from SATCAT.
-  5. **An object we have marked decayed:** skip it and count it as `decayed_in_entities`. Decay status is never changed from GP data.
-- Each element set's source stays recorded per row (`tle_history.source`). The public-response filter in 1.3 depends on that column.
-- Existing indexes are expected to suffice; to be checked with `EXPLAIN` on a scratch copy.
-- **No migration is expected** for the core merge. If one turns out to be needed (for example a `source` index), it follows the usual sequence: dry run, scratch DB, pg_dump, then you see the SQL before live.
+  - Check afterwards with `schtasks /Query /TN "\Ephemeris\IngestionTick" /V /FO LIST`: Next Run Time should end in :17 or :47.
+  - `tools/scheduler/install_task.ps1` would get the same change, so a re-install keeps the offset.
 
-### 2.4 What does not change
+### 2.3 Query: `epoch>now-10` instead of `epoch>now-30`
+
+The documented query returns current, not-decayed objects whose newest GP epoch is within 10 days.
+
+Effect, measured on our own data today for the 19,648 in-orbit objects that have a usable set:
+
+| Newest epoch | Objects | What the change means |
+|---|---:|---|
+| ≤ 10 d | 19,480 | returned by both queries |
+| 10–14 d | 64 | **not refreshed** by the Space-Track pull, but still screenable under our 14-day rule using the set we already hold |
+| 14–30 d | 44 | would have come back with `now-30`, but are beyond our 14-day rule anyway |
+| > 30 d | 58 | not returned by either query |
+
+So the change costs essentially nothing for screening. It makes the response smaller and stops stale or lost objects being re-delivered.
+
+### 2.4 Merge with CelesTrak (built: `pipeline/spacetrack_gp.py`)
+
+The five rules:
+
+1. **Newest epoch wins.** No code is needed; "latest" is the newest-epoch row in the scope's view.
+2. **Same object and epoch already stored.** Keep the existing row and count `duplicate_same_epoch`. If the mean elements differ beyond rounding (tolerances in `TOLERANCE`, with angles compared modulo 360°), also count `same_epoch_mismatch`, with 5 examples. It is never resolved automatically.
+3. **New epoch for a known, not-decayed object.** Insert with `source='space-track'` and `ON CONFLICT DO NOTHING`. A conflict that appears concurrently is recounted as a duplicate.
+4. **NORAD id not in `entities`.** Nothing is created. Count `not_in_entities`, with a sample of 20 ids.
+5. **Marked decayed in `entities`.** Skipped; count `decayed_in_entities`.
+
+Validation is the existing `validate_records` (it rejects, never repairs).
+
+The writer's SQL contains no UPDATE, no DELETE and no `INTO entities`; a test enforces this.
+
+### 2.5 Built in this step (offline only)
+
+| File | What |
+|---|---|
+| `pipeline/spacetrack_client.py` | Credentials, `redact`, `RedactingFilter`, `enabled`, `check_timing`, `fetch_gp` (login, one GET, logout; outcome classes), `gp_single_path` |
+| `pipeline/spacetrack_gp.py` | `plan_merge` (pure), `elements_differ`, `load_merge_inputs`, `write_merge` |
+| `tests/pipeline/test_spacetrack.py` | 20 tests on `httpx.MockTransport`. No network, no DB. |
+
+**Not built, waiting for review:**
+- the scheduler job;
+- `pipeline/run.py --spacetrack-gp`;
+- migration 010;
+- the scope helper and lint test;
+- the startup and deploy checks;
+- the UI badge and the warning text.
+
+### 2.6 Test sequence (each step needs approval)
+
+1. **Offline tests.** Done.
+2. **ISS dry run.** Approved for later. Login, then `class/gp/NORAD_CAT_ID/25544/format/json`, then logout, inside a UTC window. It is recorded in `ingestion_runs` (`source='space-track'`), with no `tle_history` write. Afterwards: check the parse, compare the epoch with our CelesTrak ISS set, and scan logs and ledger for the credential values. This needs the `run.py` entry point built first.
+3. **Same query, writing.** One row or one duplicate. This needs migration 010 and the scope helper live first, so the row is private from the moment it exists.
+4. **One full pull, run by hand** in a window. Report the counts before enabling the job.
+5. **`SPACETRACK_ENABLED=true` for the scheduler**, after review.
+
+### 2.7 What does not change
 
 - Alerts are never touched by ingestion.
 - Legacy loaders are never used.
-- The 14-day screening rule and all validation rules are unchanged.
+- The 14-day rule and the validation rules are unchanged.
 - `audit_log` is untouched.
-- `ENABLE_BACKGROUND_JOBS=false` stays as it is for tests and API runs.
-
-### 2.5 Code layout (to build after approval)
-
-- `pipeline/spacetrack_client.py`: login, a single query and logout, plus `redact()`. No retries. It takes an injected `httpx` transport so tests never reach the network.
-- `pipeline/spacetrack_gp.py`: validate and normalise through the existing `backend/elements.py` OMM path, plus the merge counters.
-- `pipeline/run.py --spacetrack-gp [--dry-run] [--norad 25544]`.
-- Tests: the credential-leak tests (section 0), merge rules 1–5, halt on 401/403/429, end the tick on 5xx, and `SPACETRACK_ENABLED=false` makes no request.
-
-### 2.6 Testing with a tiny query first
-
-Each stage needs your approval:
-
-1. **Offline:** run all tests against a mocked transport.
-2. **One tiny live query, dry run, no DB write:**
-   - `python -m pipeline.run --spacetrack-gp --norad 25544 --dry-run`;
-   - this is login + `class/gp/NORAD_CAT_ID/25544/format/json` + logout, recorded in `ingestion_runs`;
-   - check that the response parses, that the epoch matches or is newer than our CelesTrak ISS set, and that the duplicate/mismatch logic classifies it correctly;
-   - grep logs and ledger for the credential values (names only printed).
-3. **Same query, writing.** At most one row is inserted, or one `duplicate_same_epoch` is counted.
-4. **One full-catalogue pull, run by hand** at an offset minute. Report the counts (section 3) before the scheduler job is enabled.
-5. **Scheduler:** enable `SPACETRACK_ENABLED=true` only after step 4 has been reviewed.
+- `ENABLE_BACKGROUND_JOBS=false` stays for tests and the API.
 
 ## 3. What changes in the numbers
 
-Live baseline today (read-only query, 2026-11-26):
+Baseline today (live, read-only):
 
 | Measure | Now |
 |---|---:|
 | Entities | 71,294 |
-| In orbit (no decay date) with a usable element set | 19,648 |
-| … of which epoch ≤ 3 d ("current", Global tab) | 18,483 |
-| … of which epoch ≤ 14 d (screenable) | 19,532 |
-| In orbit with **no** element set ("unscreened" line) | **15,821** |
-| … NORAD > 99,999 | 201 |
-| … "USA n" names | 682 (592 of them in the Step 13 USA bucket) |
-| Element sets by source | celestrak 696,509 · space-track 0 |
+| In orbit with a usable set | 19,648 |
+| … of which ≤ 3 d ("current") | 18,483 |
+| … of which ≤ 14 d (screenable) | 19,532 |
+| In orbit with **no** element set | **15,821** |
 
-Expected after one full GP pull. This is an estimate; the real count comes from step 2.6/4, or more precisely from the CelesTrak SATCAT gap report still pending from Step 14:
+After one full pull (estimate; it will be measured at step 2.6/4):
 
-- **GP rows received:** roughly the public on-orbit catalogue, **about 28,000–33,000** (estimate; not checked).
-- **In orbit with a usable element set:** rises from 19,648 towards the GP count. Most of the 14,854 "outside our feeds" objects (mainly debris and rocket bodies in groups we don't fetch) should gain one.
-- **These will not gain elements:**
-  - objects whose orbits are not published (the US "USA n" payloads);
-  - lost objects (SATCAT NCE);
-  - NEA/NIE objects;
-  - objects not in Earth orbit;
-  - most of the 201 above 99,999.
+| Who / what | Change |
+|---|---|
+| Public and other users | **No change.** They stay on `shared`. |
+| Owner | Usable in-orbit objects rise towards the GP count, about 28,000–33,000 (estimate). |
+| Owner: Global tab | More points, with the "Includes Space-Track data: owner only" badge. Positions payload and compute roughly double for the owner scope; `docs/perf_budget.md` to be rechecked for that scope. |
+| Owner: Plan screening | More objects screened, so verdicts may change. Those screens are owner-only and cannot be exported. |
+| Owner: "Not screened" line | Falls from 15,821 to the residual: classified, lost, NEA/NIE, not Earth orbit, most NORAD > 99,999. |
+| Shared screens and alerts | Unchanged, because they never use Space-Track-only sets. |
 
-  These stay in the unscreened line.
-- **Global tab:**
-  - The "current" count and the globe point count rise by roughly the same amount.
-  - The compact positions payload (113 KB gzip for 16,585 points today) would roughly double, and the positions computation and warm-up time with it. `docs/perf_budget.md` and `tests/test_landing_budget.py` need re-checking.
-  - The public landing globe would stay on CelesTrak sets under the 1.3 default, so its numbers would **differ** from the signed-in Global tab. Both labels must say which data they use.
-- **Plan screening:**
-  - More objects are screened, so more conjunction candidates. Some verdicts that are CLEAR today could change.
-  - Stored screens keep the counts recorded at the time. They are never recomputed silently.
-- **"Not screened: N objects have no element set" line:**
-  - It falls from 15,821 to the residual: classified, lost, NEA/NIE, not Earth orbit, and the 5-digit-limit cases. My estimate is in the low thousands; it will be measured, not assumed.
-  - The sentence stays, and gains a breakdown by reason once the SATCAT status columns (migration 009) are live.
-- **Alerts:** no change. Ingestion never touches alerts. The conjunction job is off (`ENABLE_BACKGROUND_JOBS=false`).
+## 4. Conjunction-assessment warning: proposed wording and placement
 
-## 4. Other Space-Track data we could use later (not building)
+**Wording:**
 
-All terms below are **unverified** and are to be read together with section 1.
+> **Not for conjunction assessment.** Ephemeris screens against public general-perturbations element sets (TLE/OMM). Their accuracy is not sufficient for conjunction assessment or collision-avoidance decisions. Spacecraft operators should contact the 18th Space Defense Squadron (18 SDS) through Space-Track.org for conjunction assessment. Not for safety-of-life use.
 
-| Class | What it is | Possible use in Ephemeris | Terms to confirm |
-|---|---|---|---|
-| `cdm_public` | Public subset of conjunction data messages: TCA, miss distance, probability of collision, the two objects | A "published conjunctions" overlay next to our own screening, clearly labelled as from 18 SDS | Query frequency; whether CDM content may be displayed publicly (the full `cdm` class is restricted to owner/operators under separate agreements); attribution |
-| `tip` | Tracking and Impact Prediction messages for re-entering objects | Re-entry window and location on the object popup; a "re-entries this week" list | Frequency; public display of predicted impact locations |
-| `decay` | Observed and predicted decays | Set decay dates faster than the daily SATCAT. This would need a rule change (today only SATCAT sets decay) and your approval. | Frequency |
-| `satcat` | Space-Track's SATCAT | An alternative or cross-check to the CelesTrak SATCAT. Also a source for the status information planned in migration 009. | At most once a day (to confirm) |
-| `gp_history` / bulk history files | Historical element sets | Fill history gaps; supports the breakup replay (section 5) | Use the bulk files, not repeated API queries (to confirm) |
-| `boxscore`, `launch_site` | Counts by country, and launch sites | Reference tables | Low risk; to confirm |
+**Placement:**
 
-## 5. Parked ideas
+| Where | How |
+|---|---|
+| Plan tab | A fixed notice at the top of the Plan tab, above the trajectory input. It is not dismissible, and is in body text, not small print. |
+| Every screen result | Repeated directly above the verdict, so a screenshot of the result carries it. |
+| Saved screens | At the top of the saved-screen view. Stored with the screen as `warning_text`, so old screens keep the wording they were shown with. |
+| PDF report | First page under the title, and a one-line footer on every page: "Not for conjunction assessment; operators contact 18 SDS." |
+| JSON export | A top-level `"warning"` field |
+| Alert pills (backlog) | Keep the wording "inside screening radius", never a probability (already in `PLAN_AND_STATE` § 7) |
 
-These are appended to `docs/PLAN_AND_STATE.md` § 5 ("Open items"):
+## 5. Other Space-Track data (not building)
 
-- filter chips: All / Active / Debris / Rocket bodies / Constellations;
-- breakup-event replay with a time slider, labelled as a reconstruction;
-- a "fragment of …" popup;
-- a data-sources panel with the line "Not for safety-of-life use";
-- live position refresh on a timer.
+The transfer clause (1.1) applies to every class. Anything below would be **owner-only**, under the same boundary.
 
-## Sources consulted (secondary; space-track.org itself not accessed)
+| Class | Possible use | Constraint |
+|---|---|---|
+| `cdm_public` | Published conjunctions, shown next to our screening | Owner-only; never alerts or exports |
+| `tip` | Re-entry windows | Owner-only |
+| `decay` | Faster decay dates | Owner-only. Would need a rule change: decay comes from SATCAT. Shared decay must stay CelesTrak SATCAT. |
+| `satcat` | Cross-check against CelesTrak SATCAT | Owner-only; entities stay CelesTrak-sourced |
+| `gp_history` / bulk files | Fill history gaps; breakup replay | Owner-only |
+| `boxscore`, `launch_site` | Reference tables | Owner-only |
 
-- [spacetrack Python library: usage and rate limits](https://spacetrack.readthedocs.io/en/stable/usage.html)
-- [spacetrack changelog (30/min increase, deprecated classes)](https://spacetrack.readthedocs.io/en/1.4.0/changelog.html)
-- [brahe: Space-Track rate limiting](https://duncaneddy.github.io/brahe/latest/learn/ephemeris/spacetrack/rate_limiting.html)
-- [apis.io mirrored Space-Track API specs (decay, tip, cdm_public)](https://apis.io/providers/spacetrack/)
-- [Astro::SpaceTrack documentation (third-party restriction)](https://metacpan.org/pod/Astro::SpaceTrack)
-- [orbitalradar.com glossary: Space-Track](https://orbitalradar.com/glossary/space-track)
-- [Libre Space: agreement with US Space Command](https://community.libre.space/t/libre-space-signs-agreement-with-us-space-command/8175?page=2)
-- [Spaceflight Now, 2005: redistribution restrictions](https://spaceflightnow.com/news/n0503/02observing/index2.html)
+## 6. CelesTrak groups for the debris and rocket bodies we don't fetch (plan only)
+
+One owner-approved page request, `https://celestrak.org/NORAD/elements/`:
+
+| Field | Value |
+|---|---|
+| Time | 2026-11-26 06:34 UTC |
+| Result | HTTP 200, 25,302 bytes |
+| sha256 | `7c2a2ece…` |
+| Ledger | `ingestion_runs` id 83, `feed_group='reference:group-list'` |
+| Raw page | Saved to `data/raw/celestrak/group_list_20261126T063405Z.html` (git-ignored) |
+
+**What the page lists.**
+
+- **Debris groups.** Only three: Fengyun 1C, Iridium 33 and Cosmos 2251. **All three are already fetched.**
+  - The Cosmos 1408 debris group is no longer listed.
+  - There is **no rocket-body group** and no general debris group.
+- **All groups:** 49 distinct GROUP/SPECIAL links. The others are payload-oriented:
+  - stations, active, analyst, last-30-days;
+  - constellations: Starlink, OneWeb, Qianfan, Kuiper, …;
+  - GNSS, weather, science and similar;
+  - plus "100 brightest" (`visual`) and the GEO Protected Zone queries (`SPECIAL=gpz`, `gpz-plus`).
+- **Notice on the page:** CelesTrak ran out of 5-digit catalogue numbers on 2026-07-11, and the official SATCAT is at 101,513. New objects get 6-digit numbers, so GP data for them is available only in OMM/JSON/CSV, not TLE. We already use OMM JSON.
+
+**The 14,854 objects "outside our feeds"** (live, read-only):
+
+| Measure | Count |
+|---|---:|
+| debris | 9,545 |
+| payload | 2,937 |
+| rocket body | 2,330 |
+| unknown | 42 |
+| Still without any element set today | 14,853 |
+| Owner: CIS | 5,640 |
+| Owner: US | 5,054 |
+| Owner: PRC | 2,522 |
+| Owner: FR | 575 |
+
+**What the listed groups could cover:**
+
+| Group | Could cover | Count |
+|---|---|---:|
+| Debris groups | **Nothing new.** We fetch all three. 347 of the 14,854 belong to those launches but are not in the groups: 318 from 1999-025 (e.g. CZ-4B DEB), 21 from 1993-036, 8 from 1997-051. | 0 |
+| `visual` ("100 (or so) brightest") | Some bright rocket bodies. Small; membership unknown without fetching. | small |
+| `gpz` / `gpz-plus` | Objects in or near the GEO protected zone, including dead payloads and rocket bodies. Membership unknown without fetching; GEO is a small share of the 14,854. | small |
+| `last-30-days`, `analyst` | Not relevant: new launches are already in `active`, and analyst objects have no SATCAT entity. | 0 |
+
+**Conclusion.** No CelesTrak group covers the bulk. The objects are old debris and rocket bodies spread over hundreds of launches. The largest clusters:
+
+| Launch | Example object | Objects |
+|---|---|---:|
+| 2022-151 | CZ-6A DEB | 611 |
+| 2024-140 | CZ-6A DEB | 574 |
+| 1981-053 | COSMOS 1275 | 401 |
+| 2000-055 | NOAA 16 | 354 |
+| 1999-025 | — | 318 |
+| 1970-025 | NIMBUS 4 | 265 |
+| … | … | … |
+
+The top 15 launches hold 4,225 objects. Two routes for the rest:
+
+- **Space-Track's full GP pull** (owner-only data, section 2). This covers nearly all of them for the owner.
+- **CelesTrak per-launch queries** (`gp.php?INTDES=yyyy-nnn`). This is shareable data, but it would be one request per launch: 15 requests for the top 4,225, many more for the long tail. It needs its own approval, and a check against CelesTrak's usage policy.
+
+The precise "has public elements" count per object still needs the SATCAT status columns (Step 14 item 1).

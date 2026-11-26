@@ -263,3 +263,24 @@ class StuckRunRecovery(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DatabaseUnreachable(unittest.TestCase):
+    """A tick that cannot reach the database prints one line and exits 3: no traceback, no request."""
+
+    def test_short_message_and_exit_code(self):
+        import contextlib
+        import io
+        from unittest import mock
+
+        async def refuse(*a, **k):
+            raise ConnectionRefusedError("[WinError 1225] connect call failed ('127.0.0.1', 5435)")
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch("asyncpg.connect", refuse), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = asyncio.run(sch._main(["--once"]))
+        self.assertEqual(code, sch.EXIT_DB_UNREACHABLE)
+        line = out.getvalue().strip()
+        self.assertEqual(len(line.splitlines()), 1)
+        self.assertIn("database unreachable (ConnectionRefusedError)", line)
+        self.assertNotIn("Traceback", out.getvalue() + err.getvalue())
+        self.assertNotIn("5435", line)                     # no connection parameters echoed

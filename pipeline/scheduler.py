@@ -38,6 +38,17 @@ from typing import Any
 ENV_SWITCH = "EPHEMERIS_SCHEDULER_ENABLED"
 MIN_GAP = timedelta(hours=2)
 STUCK_AFTER = timedelta(minutes=30)
+DB_CONNECT_TIMEOUT_SEC = 15
+EXIT_DB_UNREACHABLE = 3
+
+
+def db_unreachable_message(exc: BaseException, now: datetime) -> str:
+    """One line for the tick log when the database cannot be reached. No traceback, no DSN
+    (asyncpg errors can echo connection parameters), so only the exception type is shown."""
+    return (f"tick skipped {now:%Y-%m-%d %H:%M:%S} UTC: database unreachable ({type(exc).__name__}); "
+            "no request made, nothing recorded. Is Docker / the ephemeris1-db container running?")
+
+
 INTERRUPTED_MESSAGE = ("interrupted: stage still 'running' {minutes} min after it started (process ended "
                        "before completion); marked failed by the scheduler's stuck-run recovery")
 
@@ -223,7 +234,11 @@ async def _main(argv: list[str]) -> int:
 
     import asyncpg
     from backend.config import load_settings
-    conn = await asyncpg.connect(load_settings().database_url)
+    try:
+        conn = await asyncio.wait_for(asyncpg.connect(load_settings().database_url), timeout=DB_CONNECT_TIMEOUT_SEC)
+    except Exception as exc:                       # DB down (e.g. Docker not started yet after a boot)
+        print(db_unreachable_message(exc, datetime.now(timezone.utc)))
+        return EXIT_DB_UNREACHABLE
     try:
         now = datetime.now(timezone.utc)
         if args.status:
