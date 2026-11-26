@@ -76,3 +76,26 @@ class RawAndStaging(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RawRetention(unittest.TestCase):
+    """Step 16: the scheduler keeps the raw SATCAT file; only the newest 3 are kept."""
+
+    def test_keeps_newest_three_and_ignores_other_files(self):
+        from datetime import timedelta
+        from pipeline.celestrak_satcat import RAW_KEEP
+        with tempfile.TemporaryDirectory() as d:
+            raw = Path(d)
+            (raw / "notes.txt").write_text("keep me")
+            (raw / "satcat_manual_copy.csv").write_text("keep me too")
+            t0 = datetime(2026, 11, 20, 6, 25, tzinfo=timezone.utc)
+            infos = [keep_raw(CSV, t0 + timedelta(days=i), raw) for i in range(5)]
+            names = sorted(p.name for p in raw.glob("satcat_2*.csv"))
+            self.assertEqual(RAW_KEEP, 3)
+            self.assertEqual(names, [Path(i["path"]).name for i in infos[-3:]])
+            self.assertEqual(infos[3]["pruned"], ["satcat_20261120T062500Z.csv"])
+            self.assertTrue((raw / "notes.txt").exists() and (raw / "satcat_manual_copy.csv").exists())
+
+    def test_scheduler_passes_raw_dir(self):
+        src = (Path(__file__).resolve().parents[2] / "pipeline" / "scheduler.py").read_text(encoding="utf-8")
+        self.assertIn("run_satcat(conn, http_client, now=now, raw_dir=celestrak_satcat.RAW_DIR)", src)

@@ -34,6 +34,10 @@ class FakeLedgerConn:
         self.sql_log.append(sql)
         if "to_regclass" in sql:
             return self.ledger_exists
+        if "information_schema.columns" in sql:          # Step 16: migration 010 column probe
+            return getattr(self, "confirm_column", 0)
+        if "pg_views" in sql:
+            return getattr(self, "boundary_views", 0)
         if "INSERT INTO ingestion_runs" in sql:
             rid = next(self._ids)
             run_id, stage, source, group, fmt, url = args
@@ -104,6 +108,9 @@ class FakeLedgerConn:
             self.tle_rows.append({"entity_id": entity_id, "epoch": epoch, "omm_json": args[2],
                                   "sql": sql})
             return "INSERT 0 1"
+        if "SET celestrak_confirmed_at" in sql:            # Step 16 confirm stamp
+            self.confirmed = getattr(self, "confirmed", []) + list(zip(args[0], args[1]))
+            return f"UPDATE {len(args[0])}"
         raise AssertionError(f"unexpected execute: {sql[:80]}")
 
     def stages(self):

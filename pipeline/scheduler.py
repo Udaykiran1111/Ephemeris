@@ -194,7 +194,7 @@ async def run_tick(conn: Any, http_client: Any, *, now: datetime | None = None,
 
     job = decision["job"]
     if decision["kind"] == "satcat":
-        out = await celestrak_satcat.run_satcat(conn, http_client, now=now)
+        out = await celestrak_satcat.run_satcat(conn, http_client, now=now, raw_dir=celestrak_satcat.RAW_DIR)
         status, http_status = out.get("status"), out.get("http_status")
         outcome = {k: v for k, v in out.items() if k != "newly_decayed_norads"}
     else:

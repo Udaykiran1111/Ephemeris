@@ -5,6 +5,7 @@ from pydantic import BaseModel
 from backend.db import get_pool
 from backend.propagation import propagate_record, _gmst_from_jd
 from backend.lookangle import eci_to_topocentric
+from backend.data_scope import SHARED, scoped
 
 router = APIRouter(prefix="/lookangle", tags=["lookangle"])
 
@@ -32,12 +33,12 @@ async def what_is_overhead(
     """
     pool = get_pool()
     async with pool.acquire() as conn:
-        rows = await conn.fetch(
+        rows = await scoped(conn, SHARED).fetch(
             """
             SELECT DISTINCT ON (e.id)
                 e.id AS entity_id, e.norad_id, e.name, e.object_type, t.line1, t.line2, t.element_format, t.omm
             FROM entities e
-            JOIN tle_history_usable t ON t.entity_id = e.id
+            JOIN __ELEMENTS__ t ON t.entity_id = e.id
             ORDER BY e.id, t.epoch DESC
             LIMIT $1
             """,

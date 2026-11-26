@@ -39,6 +39,7 @@ from backend.plan.conjunction import (
     get_sat_epoch_dt_from_rec,
     prefilter_catalog_by_altitude,
 )
+from backend.data_scope import SHARED, scoped
 from backend.plan.models import LaunchPlanRequest, ProvidedTrajectory
 from backend.plan.trajectory import build_trajectory
 
@@ -58,14 +59,14 @@ STATE_LABELS = {"OK": "Ingestion current", "DEGRADED": "Ingestion degraded", "ST
 _SWEEP_NOTE_PREFIX = "Candidate launch times shift only the screening timestamps"
 
 
-async def fetch_screening_catalog(conn: Any) -> list[dict]:
+async def fetch_screening_catalog(conn: Any, scope: str = SHARED) -> list[dict]:
     """Newest usable element set per object, with decay_date so decayed objects can be excluded."""
-    rows = await conn.fetch(
+    rows = await scoped(conn, scope).fetch(
         """
         SELECT DISTINCT ON (e.id) e.id AS entity_id, e.norad_id, e.name, e.object_type, e.decay_date,
-               e.last_seen, th.line1, th.line2, th.element_format, th.omm
+               e.last_seen, th.line1, th.line2, th.element_format, th.omm, th.source AS element_source
         FROM entities e
-        JOIN tle_history_usable th ON th.entity_id = e.id
+        JOIN __ELEMENTS__ th ON th.entity_id = e.id
         WHERE (th.line1 IS NOT NULL AND th.line2 IS NOT NULL) OR th.omm IS NOT NULL
         ORDER BY e.id, th.epoch DESC
         """
@@ -76,14 +77,14 @@ async def fetch_screening_catalog(conn: Any) -> list[dict]:
 NO_ELEMENTS_SQL = """
 SELECT count(*) FROM entities e
 WHERE (e.decay_date IS NULL OR e.decay_date >= $1::date)
-  AND NOT EXISTS (SELECT 1 FROM tle_history_usable t WHERE t.entity_id = e.id)
+  AND NOT EXISTS (SELECT 1 FROM __ELEMENTS__ t WHERE t.entity_id = e.id)
 """
 
 
-async def fetch_no_element_count(conn: Any, at: datetime) -> int:
+async def fetch_no_element_count(conn: Any, at: datetime, scope: str = SHARED) -> int:
     """Catalogued objects not decayed before `at` that have no usable element set: they cannot be
     propagated, so no screen can include them (Step 14)."""
-    return int(await conn.fetchval(NO_ELEMENTS_SQL, at.astimezone(timezone.utc).date()))
+    return int(await scoped(conn, scope).fetchval(NO_ELEMENTS_SQL, at.astimezone(timezone.utc).date()))
 
 
 def no_elements_sentence(n: int | None) -> str | None:

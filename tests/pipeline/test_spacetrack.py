@@ -3,6 +3,7 @@ The credentials below are synthetic test values, not the owner's."""
 import asyncio
 import json
 import logging
+import re
 import unittest
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote_plus
@@ -234,6 +235,9 @@ class Merge(unittest.TestCase):
             async def execute(self, sql, *args):
                 self.sql.append(sql)
                 return "INSERT 0 1"
+
+            async def fetchval(self, sql, *args):
+                return 2                                    # migration 010 views present
         conn = Conn()
         self.assertEqual(asyncio.run(write_merge(conn, p)), 1)
         self.assertEqual(len(conn.sql), 1)
@@ -254,9 +258,129 @@ class Merge(unittest.TestCase):
 
             async def execute(self, sql, *args):
                 return "INSERT 0 0"
+
+            async def fetchval(self, sql, *args):
+                return 2
         self.assertEqual(asyncio.run(write_merge(Conn(), p)), 0)
         self.assertEqual((p.counts["new_epoch"], p.counts["duplicate_same_epoch"]), (0, 3))
 
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WriterNeedsBoundary(unittest.TestCase):
+    def test_refuses_before_migration_010(self):
+        valid = validate_records([omm()], now=FIXTURE_NOW).valid
+        p = plan_merge(valid, {25544: KnownEntity(1, False)}, {})
+
+        class Conn:
+            async def fetchval(self, sql, *a):
+                return 0
+
+            async def execute(self, sql, *a):
+                raise AssertionError("no write before 010")
+        with self.assertRaises(RuntimeError):
+            asyncio.run(write_merge(Conn(), p))
+
+
+class DryRun(unittest.TestCase):
+    """pipeline.spacetrack_run: ledger rows only; never tle_history/entities; refusals write nothing."""
+
+    class Conn:
+        def __init__(self, last=None):
+            self.rows, self.sql, self.last = [], [], last
+
+        async def fetchval(self, sql, *a):
+            self.sql.append(sql)
+            if "max(started_at)" in sql:
+                return self.last
+            if "INSERT INTO ingestion_runs" in sql:
+                self.rows.append({"id": len(self.rows) + 1, "args": a})
+                return len(self.rows)
+            raise AssertionError(sql)
+
+        async def execute(self, sql, *a):
+            self.sql.append(sql)
+            row = self.rows[a[0] - 1]
+            row.update({"status": a[2], "http_status": a[3], "message": a[9], "detail": a[10]})
+            return "UPDATE 1"
+
+        async def fetch(self, sql, *a):
+            self.sql.append(sql)
+            return [{"norad_id": 25544, "id": 7, "decayed": False}] if "FROM entities" in sql else []
+
+        async def fetchrow(self, sql, *a):
+            self.sql.append(sql)
+            return {"epoch": datetime(2019, 12, 9, 12, tzinfo=timezone.utc), "source": "celestrak"}
+
+    def go(self, conn, handler, **kw):
+        from pipeline.spacetrack_run import run_spacetrack_gp
+
+        async def g():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
+                return await run_spacetrack_gp(c and conn, c, norad_id=kw.get("norad", 25544),
+                                               dry_run=kw.get("dry", True), now=kw.get("now", FIXTURE_NOW.replace(minute=15)),
+                                               environ=kw.get("env", ENV))
+        return asyncio.run(g())
+
+    def test_dry_run_writes_only_ledger_and_reports_plan(self):
+        conn = self.Conn()
+        out = self.go(conn, ok_login_then(httpx.Response(200, json=[omm()])))
+        self.assertEqual(out["status"], "success")
+        self.assertEqual(out["tle_history_rows_written"], 0)
+        self.assertEqual(out["would_write"]["merge"]["new_epoch"], 1)
+        self.assertEqual(out["object"]["our_latest_source"], "celestrak")
+        writes = [s for s in conn.sql if re.search(r"\b(INSERT|UPDATE|DELETE)\b", s)]
+        self.assertTrue(writes)
+        self.assertTrue(all("ingestion_runs" in s for s in writes), writes)
+        self.assertFalse(leaks([r for r in conn.rows]) or leaks(out))
+        self.assertEqual([r["args"][2] for r in conn.rows], ["space-track", "space-track"])
+
+    def test_refusals_write_no_ledger_row(self):
+        def boom(_):
+            raise AssertionError("no request")
+        for kw in ({"env": {**ENV, st.ENV_ENABLED: ""}}, {"now": FIXTURE_NOW.replace(minute=30)},
+                   {"dry": False}, {"norad": None}):
+            conn = self.Conn()
+            out = self.go(conn, boom, **kw)
+            self.assertIn(out["status"], ("disabled", "refused"), kw)
+            self.assertEqual(conn.rows, [], kw)
+
+    def test_hourly_guard_uses_ledger(self):
+        def boom(_):
+            raise AssertionError("no request")
+        conn = self.Conn(last=FIXTURE_NOW.replace(minute=15) - timedelta(minutes=40))
+        self.assertEqual(self.go(conn, boom)["status"], "refused")
+
+    def test_failed_login_is_recorded_redacted(self):
+        conn = self.Conn()
+        out = self.go(conn, lambda r: httpx.Response(200, json={"Login": "Failed"}))
+        self.assertEqual((out["status"], out["halt"]), ("login_failed", True))
+        self.assertEqual(conn.rows[0]["status"], "http_error")
+        self.assertFalse(leaks(conn.rows) or leaks(out))
+
+
+class CelesTrakConfirmsSpaceTrackRows(unittest.TestCase):
+    """After 010: a CelesTrak set identical (entity, epoch) to a stored row is stamped celestrak_confirmed_at;
+    before 010 (no column) nothing extra is sent; new rows are never stamped."""
+
+    def run_write(self, column):
+        from pipeline.normalize_omm import write_validated
+        from tests.fakes import FakeLedgerConn
+        conn = FakeLedgerConn()
+        conn.confirm_column = column
+        valid = validate_records([omm()], now=FIXTURE_NOW).valid
+        asyncio.run(write_validated(conn, valid))            # first: inserted
+        asyncio.run(write_validated(conn, valid))            # second: conflict -> candidate for the stamp
+        return conn
+
+    def test_stamp_only_with_column(self):
+        conn = self.run_write(1)
+        self.assertEqual(len(getattr(conn, "confirmed", [])), 1)
+        from pipeline.normalize_omm import CONFIRM_SQL
+        self.assertIn("t.source = 'space-track'", CONFIRM_SQL)
+        self.assertIn("celestrak_confirmed_at IS NULL", CONFIRM_SQL)
+        for word in ("DELETE", "inclination", "source ="):
+            self.assertNotIn(f"SET {word}", CONFIRM_SQL)
+        self.assertFalse(hasattr(self.run_write(0), "confirmed"))

@@ -113,6 +113,10 @@ ON CONFLICT (entity_id, epoch) DO NOTHING
 """
 
 
+BOUNDARY_VIEWS_SQL = ("SELECT count(*) FROM pg_views WHERE schemaname = 'public' "
+                      "AND viewname IN ('tle_history_shared', 'tle_history_owner')")
+
+
 async def load_merge_inputs(conn: Any, valid: list[ValidatedRecord]):
     known = {r["norad_id"]: KnownEntity(r["id"], r["decayed"])
              for r in await conn.fetch(KNOWN_SQL, sorted({v.norad_id for v in valid}))}
@@ -127,6 +131,10 @@ async def load_merge_inputs(conn: Any, valid: list[ValidatedRecord]):
 async def write_merge(conn: Any, plan: MergePlan) -> int:
     """Insert plan.inserts only. Never updates or deletes; never creates entities. Returns rows inserted
     (a row that appeared concurrently is skipped by ON CONFLICT and counted as a duplicate)."""
+    if not plan.inserts:
+        return 0
+    if await conn.fetchval(BOUNDARY_VIEWS_SQL) != 2:
+        raise RuntimeError("Space-Track rows may only be written after migration 010 (private-data views)")
     inserted = 0
     async with conn.transaction():
         for entity_id, r in plan.inserts:

@@ -112,19 +112,38 @@ async def catalogue_snapshot(conn: Any, ingestion: dict) -> dict:
     }
 
 
-async def save_screen(conn: Any, sha: str, result: dict, snapshot: dict, created_by: str | None) -> dict:
-    row = await conn.fetchrow(
-        """
+# Step 16: the screen's data scope is always in result JSON (works before and after migration 010); with
+# 010 applied it is also written to the data_scope / element_sources columns.
+SCOPE_COLUMNS_SQL = ("SELECT count(*) FROM information_schema.columns WHERE table_name = 'plan_screen_results' "
+                     "AND column_name IN ('data_scope', 'element_sources')")
+SCOPE_OF = "COALESCE(s.result->>'data_scope', 'shared')"
+INSERT_BASE = """
         INSERT INTO plan_screen_results (trajectory_sha256, verdict, launch_time_utc, catalogue_snapshot,
                                          unresolved, unresolved_total, result, screening_model, created_by)
         VALUES ($1, $2, $3::timestamptz, $4::jsonb, $5::jsonb, $6, $7::jsonb, $8, $9)
         RETURNING id, created_at
-        """,
-        sha, result["outcome"], _parse_ts(result["launch_time_utc"]),
-        json.dumps(snapshot, default=str), json.dumps(result.get("unresolved") or [], default=str),
-        int(result.get("unresolved_total") or 0), json.dumps(result, default=str), SCREENING_MODEL, created_by,
-    )
-    return {"screen_id": row["id"], "created_at": row["created_at"]}
+        """
+INSERT_SCOPED = """
+        INSERT INTO plan_screen_results (trajectory_sha256, verdict, launch_time_utc, catalogue_snapshot,
+                                         unresolved, unresolved_total, result, screening_model, created_by,
+                                         data_scope, element_sources)
+        VALUES ($1, $2, $3::timestamptz, $4::jsonb, $5::jsonb, $6, $7::jsonb, $8, $9, $10, $11::jsonb)
+        RETURNING id, created_at
+        """
+
+
+async def save_screen(conn: Any, sha: str, result: dict, snapshot: dict, created_by: str | None) -> dict:
+    scope = result.get("data_scope") or "shared"
+    args = [sha, result["outcome"], _parse_ts(result["launch_time_utc"]),
+            json.dumps(snapshot, default=str), json.dumps(result.get("unresolved") or [], default=str),
+            int(result.get("unresolved_total") or 0), json.dumps(result, default=str), SCREENING_MODEL, created_by]
+    if await conn.fetchval(SCOPE_COLUMNS_SQL) == 2:
+        row = await conn.fetchrow(INSERT_SCOPED, *args, scope, json.dumps(result.get("element_sources") or {}))
+    else:
+        if scope != "shared":
+            raise RuntimeError("an owner-only screen cannot be stored before migration 010")
+        row = await conn.fetchrow(INSERT_BASE, *args)
+    return {"screen_id": row["id"], "created_at": row["created_at"], "data_scope": scope}
 
 
 def _parse_ts(text: str) -> datetime:
@@ -139,20 +158,24 @@ def _screen_row(row) -> dict:
     return d
 
 
-async def get_screen(conn: Any, screen_id: int) -> dict | None:
+async def get_screen(conn: Any, screen_id: int, scope: str = "shared") -> dict | None:
+    """Owner-only screens are invisible (None -> 404, not 403) to every scope but owner."""
     row = await conn.fetchrow(
         """SELECT s.id AS screen_id, s.trajectory_sha256, s.verdict, s.launch_time_utc, s.catalogue_snapshot,
                   s.unresolved_total, s.result, s.screening_model, s.created_at, s.created_by,
                   t.source_format, t.size_bytes, t.state_count, t.source_metadata->>'OBJECT_NAME' AS object_name
            FROM plan_screen_results s JOIN plan_trajectories t ON t.sha256 = s.trajectory_sha256
-           WHERE s.id = $1""", screen_id)
+           WHERE s.id = $1 AND ($2::text = 'owner' OR """ + SCOPE_OF + """ = 'shared')""", screen_id,
+        "owner" if scope == "owner" else "shared")
     return _screen_row(row) if row else None
 
 
-async def list_screens(conn: Any, limit: int = 20) -> list[dict]:
+async def list_screens(conn: Any, limit: int = 20, scope: str = "shared") -> list[dict]:
     rows = await conn.fetch(
         """SELECT s.id AS screen_id, s.trajectory_sha256, s.verdict, s.launch_time_utc, s.unresolved_total,
-                  s.created_at, t.source_format, t.source_metadata->>'OBJECT_NAME' AS object_name
+                  s.created_at, t.source_format, t.source_metadata->>'OBJECT_NAME' AS object_name,
+                  """ + SCOPE_OF + """ AS data_scope
            FROM plan_screen_results s JOIN plan_trajectories t ON t.sha256 = s.trajectory_sha256
-           ORDER BY s.created_at DESC, s.id DESC LIMIT $1""", limit)
+           WHERE ($2::text = 'owner' OR """ + SCOPE_OF + """ = 'shared')
+           ORDER BY s.created_at DESC, s.id DESC LIMIT $1""", limit, "owner" if scope == "owner" else "shared")
     return [dict(r) for r in rows]

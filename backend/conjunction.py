@@ -29,6 +29,7 @@ from backend.alerting.assemblies import STATION_CORE_NORADS, same_assembly_reaso
 from backend.alerting.severity import SCREENING_LABEL, classify
 from backend.elements import ElementSetError, international_designator, satrec_from_record
 from backend.propagation import _propagate_satrec
+from backend.data_scope import SHARED, scoped
 
 CONJUNCTION_DISTANCE_KM_THRESHOLD = 5.0     # closest-approach distance considered risky
 CONJUNCTION_LOOKAHEAD_HOURS = 24
@@ -54,9 +55,9 @@ def watchlist_query() -> tuple[str, list]:
 
 
 async def _latest_tle(conn: asyncpg.Connection, entity_id: int) -> dict | None:
-    row = await conn.fetchrow(
+    row = await scoped(conn, SHARED).fetchrow(
         "SELECT t.line1, t.line2, t.element_format, t.omm, t.epoch, e.norad_id "
-        "FROM tle_history_usable t JOIN entities e ON e.id = t.entity_id "
+        "FROM __ELEMENTS__ t JOIN entities e ON e.id = t.entity_id "
         "WHERE t.entity_id = $1 ORDER BY t.epoch DESC LIMIT 1",
         entity_id,
     )

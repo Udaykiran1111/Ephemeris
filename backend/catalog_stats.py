@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import Any
 
 from backend.alerting.severity import STALE_ELEMENT_AGE_DAYS
+from backend.data_scope import SHARED, scoped
 
 CATALOG_COUNTS_VERSION = "catalog-counts-v1"
 ACTIVE_OPS_STATUS = ("+", "P", "B", "X")
@@ -37,7 +38,7 @@ DEFINITIONS = {
 
 COUNTS_SQL = """
 WITH latest AS (
-    SELECT entity_id, max(epoch) AS epoch FROM tle_history_usable GROUP BY entity_id
+    SELECT entity_id, max(epoch) AS epoch FROM __ELEMENTS__ GROUP BY entity_id
 ), e AS (
     SELECT e.object_type,
            (e.decay_date IS NULL) AS in_orbit,
@@ -86,7 +87,7 @@ async def get_catalog_counts(conn: Any, *, use_cache: bool = True) -> dict:
     now = time.monotonic()
     if use_cache and _cache.get("value") is not None and now - _cache["at"] < CACHE_TTL_SEC:
         return _cache["value"]
-    rows = [dict(r) for r in await conn.fetch(COUNTS_SQL, list(ACTIVE_OPS_STATUS), float(STALE_ELEMENT_AGE_DAYS))]
+    rows = [dict(r) for r in await scoped(conn, SHARED).fetch(COUNTS_SQL, list(ACTIVE_OPS_STATUS), float(STALE_ELEMENT_AGE_DAYS))]
     as_of: datetime | None = rows[0]["as_of"] if rows else None
     value = {
         "version": CATALOG_COUNTS_VERSION,

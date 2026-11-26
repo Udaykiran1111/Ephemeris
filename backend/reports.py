@@ -39,6 +39,7 @@ def _asset_path(filename: str) -> Optional[Path]:
 
 
 from backend.alerting.severity import display_severity  # noqa: E402
+from backend.data_scope import SHARED, scoped
 
 
 def _compute_severity(trigger: float, threshold: float) -> tuple[str, float]:
@@ -442,7 +443,7 @@ async def build_situation_report(conn: asyncpg.Connection, hours: int = 24) -> b
     }
 
     # 4. Orbit class distribution
-    orbit_rows = await conn.fetch(
+    orbit_rows = await scoped(conn, SHARED).fetch(
         """
         SELECT 
             CASE 
@@ -454,7 +455,7 @@ async def build_situation_report(conn: asyncpg.Connection, hours: int = 24) -> b
             count(*) as cnt
         FROM (
             SELECT DISTINCT ON (entity_id) eccentricity, perigee_km, apogee_km
-            FROM tle_history_usable
+            FROM __ELEMENTS__
             ORDER BY entity_id, epoch DESC
         ) sub
         GROUP BY orbit_class

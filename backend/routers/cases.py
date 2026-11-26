@@ -3,6 +3,7 @@ from backend.db import get_pool
 from backend.schemas import CaseOut, CaseCreate, CaseUpdate, AlertOut
 from backend.auth import require_role, get_current_user
 from backend.audit import log_action
+from backend.data_scope import SHARED, scoped
 
 router = APIRouter(prefix="/cases", tags=["cases"])
 
@@ -145,11 +146,11 @@ async def get_case_tracking(case_id: int, user: dict = Depends(get_current_user)
             entity_id = ent["id"]
 
             # Latest TLE
-            tle_row = await conn.fetchrow(
+            tle_row = await scoped(conn, SHARED).fetchrow(
                 """
                 SELECT line1, line2, element_format, omm, epoch, inclination_deg, eccentricity,
                        perigee_km, apogee_km, mean_motion_rev_per_day
-                FROM tle_history_usable
+                FROM __ELEMENTS__
                 WHERE entity_id = $1
                 ORDER BY epoch DESC LIMIT 1
                 """,

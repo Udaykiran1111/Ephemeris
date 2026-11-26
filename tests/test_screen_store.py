@@ -27,6 +27,8 @@ class FakeConn:
         self.db = db
 
     async def fetchval(self, sql, *a):
+        if "information_schema.columns" in sql:      # Step 16 probe: migration 010 columns absent
+            return 0
         assert "INSERT INTO plan_trajectories" in sql
         if a[0] in self.db.trajectories:
             return None

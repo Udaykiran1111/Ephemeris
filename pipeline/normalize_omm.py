@@ -70,6 +70,16 @@ def validate_records(records: list[dict], *, now: datetime | None = None,
     return report
 
 
+CONFIRM_COLUMN_SQL = ("SELECT count(*) FROM information_schema.columns WHERE table_name = 'tle_history' "
+                      "AND column_name = 'celestrak_confirmed_at'")
+CONFIRM_SQL = """
+UPDATE tle_history t SET celestrak_confirmed_at = now()
+FROM unnest($1::bigint[], $2::timestamptz[]) AS k(entity_id, epoch)
+WHERE t.entity_id = k.entity_id AND t.epoch = k.epoch
+  AND t.source = 'space-track' AND t.celestrak_confirmed_at IS NULL
+"""
+
+
 async def write_validated(conn: Any, valid: list[ValidatedRecord], *, source: str = "celestrak") -> int:
     """Upsert entities, then insert OMM rows; (entity_id, epoch) duplicates are skipped.
 
@@ -81,6 +91,7 @@ async def write_validated(conn: Any, valid: list[ValidatedRecord], *, source: st
         return 0
     from ingestion.normalize import _classify_object_type
 
+    skipped: list[tuple[int, datetime]] = []
     async with conn.transaction():
         entity_rows = await conn.fetch(
             """
@@ -120,4 +131,11 @@ async def write_validated(conn: Any, valid: list[ValidatedRecord], *, source: st
             )
             if status.endswith(" 1"):
                 inserted += 1
+            elif source == "celestrak":
+                skipped.append((ids[r.norad_id], r.epoch))
+        # Step 16: an identical element set already stored from Space-Track is now also independently
+        # obtained from CelesTrak -> stamp celestrak_confirmed_at (the only update allowed: one nullable
+        # timestamp, never the elements or source). Only after migration 010 added the column.
+        if skipped and await conn.fetchval(CONFIRM_COLUMN_SQL):
+            await conn.execute(CONFIRM_SQL, [k[0] for k in skipped], [k[1] for k in skipped])
     return inserted

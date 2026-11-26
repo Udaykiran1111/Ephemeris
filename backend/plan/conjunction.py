@@ -24,6 +24,7 @@ from backend.elements import epoch_datetime, satrec_from_record
 
 from backend.propagation import propagate_positions_vectorized
 from backend.plan.models import TrajectoryTimeline, ConjunctionReport, ConjunctionMatch
+from backend.data_scope import SHARED, scoped
 
 MU = 398600.4418   # km^3 / s^2
 R_EARTH = 6378.137  # km
@@ -52,16 +53,16 @@ CONFIDENCE_SCREENING_MULTIPLIER = {
 }
 
 
-async def fetch_catalog_tles(conn: Any) -> list[dict]:
+async def fetch_catalog_tles(conn: Any, scope: str = SHARED) -> list[dict]:
     """Fetches entities with active TLE data from PostgreSQL (using latest epoch in tle_history)."""
     if conn is None:
         return []
-    rows = await conn.fetch(
+    rows = await scoped(conn, scope).fetch(
         """
         SELECT DISTINCT ON (e.id) e.id as entity_id, e.norad_id, e.name, e.object_type,
                th.line1, th.line2, th.element_format, th.omm
         FROM entities e
-        JOIN tle_history_usable th ON th.entity_id = e.id
+        JOIN __ELEMENTS__ th ON th.entity_id = e.id
         WHERE (th.line1 IS NOT NULL AND th.line2 IS NOT NULL) OR th.omm IS NOT NULL
         ORDER BY e.id, th.epoch DESC
         """

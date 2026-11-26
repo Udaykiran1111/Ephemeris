@@ -36,13 +36,29 @@ STATUS_COLUMNS = ("DATA_STATUS_CODE", "ORBIT_CENTER", "ORBIT_TYPE")
 RAW_DIR = Path(__file__).resolve().parents[1] / "data" / "raw" / "satcat"
 
 
-def keep_raw(text: str, when: datetime, raw_dir: Path = RAW_DIR) -> dict:
-    """Write the fetched CSV unchanged (UTF-8) and return {path, bytes, sha256}."""
+RAW_KEEP = 3          # owner rule (Step 16): keep the newest 3 raw SATCAT files
+
+
+def prune_raw(raw_dir: Path, keep: int = RAW_KEEP) -> list[str]:
+    """Remove all but the newest `keep` satcat_*.csv files (names sort by UTC timestamp). Returns removed names.
+    Only files matching the exact pattern written by keep_raw are touched."""
+    files = sorted(p for p in raw_dir.glob("satcat_*.csv")
+                   if len(p.stem) == len("satcat_20260101T000000Z") and p.stem[7:].replace("T", "").rstrip("Z").isdigit())
+    removed = []
+    for p in files[:-keep] if keep > 0 else files:
+        p.unlink()
+        removed.append(p.name)
+    return removed
+
+
+def keep_raw(text: str, when: datetime, raw_dir: Path = RAW_DIR, keep: int = RAW_KEEP) -> dict:
+    """Write the fetched CSV unchanged (UTF-8), prune to the newest `keep`, return {path, bytes, sha256, pruned}."""
     raw_dir.mkdir(parents=True, exist_ok=True)
     data = text.encode("utf-8")
     path = raw_dir / f"satcat_{when:%Y%m%dT%H%M%SZ}.csv"
     path.write_bytes(data)
-    return {"path": str(path), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    pruned = prune_raw(raw_dir, keep)
+    return {"path": str(path), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), "pruned": pruned}
 
 
 def parse_status_columns(text: str) -> dict[int, dict[str, str]]:

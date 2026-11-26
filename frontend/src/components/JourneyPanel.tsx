@@ -2,7 +2,14 @@ import { useEffect, useState } from "react";
 import ElementHistoryCharts from "./charts/ElementHistoryCharts";
 import { fetchEntityHistory, fetchOrbitDetails, TleHistoryPoint, EntityOrbitDetails } from "../api";
 
-export default function JourneyPanel({ entityId }: { entityId: number }) {
+export default function JourneyPanel({
+  entityId,
+  onOpenAlertCount,
+}: {
+  entityId: number;
+  /** Reports details.open_alert_count (null when unknown) so the panel header can show alert status. */
+  onOpenAlertCount?: (n: number | null) => void;
+}) {
   const [history, setHistory] = useState<TleHistoryPoint[]>([]);
   const [details, setDetails] = useState<EntityOrbitDetails | null>(null);
   const [loading, setLoading] = useState(true);
@@ -26,6 +33,7 @@ export default function JourneyPanel({ entityId }: { entityId: number }) {
       .then(([historyData, detailsData]) => {
         setHistory(historyData);
         setDetails(detailsData);
+        onOpenAlertCount?.(detailsData ? detailsData.open_alert_count : null);
       })
       .catch((err) => {
         setError(err.message || "Failed to load telemetry");

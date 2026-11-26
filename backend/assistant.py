@@ -91,7 +91,9 @@ SYSTEM_PROMPT = (
     "Base your answer EXCLUSIVELY on the data returned by the tools. If a tool returns no data or an empty list, state clearly that no matching records were found in the system. "
     "If the tools return nothing relevant to the question, answer exactly: 'Not found in Ephemeris records.' "
     "Never add background knowledge, history, or narrative that is not in the tool results. "
-    "Cite the record ids you used (NORAD ids, alert ids, case ids, incident ids)."
+    "Cite the record ids you used (NORAD ids, alert ids, case ids, incident ids). "
+    "If the only matching records are curated incident records, begin with 'The records I have match these:' "
+    "and never write 'Ephemeris records show': the incident corpus is a small curated set, not a complete record."
 )
 
 from typing import Any
@@ -155,6 +157,29 @@ def _unverified_identifiers(answer: str, trace: ToolTrace) -> list[str]:
     return [n for n in found if n not in evidence]
 
 
+INCIDENT_ONLY_LEAD = "The records I have match these:"
+_COMPLETE_CLAIM = re.compile(
+    r"(?i)\b(?:according to (?:the )?ephemeris (?:records|data)|(?:the )?ephemeris (?:records|data|incident corpus) "
+    r"(?:show|shows|indicate|indicates|confirm|confirms|state|states)(?: that)?)\b[,:]?\s*")
+
+
+def incident_only(trace: ToolTrace) -> bool:
+    """True when every record returned came from the curated incident corpus (no catalogue/alert/case rows)."""
+    with_records = [c for c in trace.calls if c["count"]]
+    return bool(with_records) and all(c["name"] == SEARCH_TOOL_NAME for c in with_records)
+
+
+def incident_only_wording(text: str) -> str:
+    """Step 16 wording rule: an answer resting only on curated incidents says 'The records I have match
+    these', never 'Ephemeris records show'. Pure."""
+    body = _COMPLETE_CLAIM.sub("", text or "").strip()
+    if body[:1].islower():
+        body = body[0].upper() + body[1:]
+    if body.lower().startswith(INCIDENT_ONLY_LEAD.lower()):
+        return body
+    return f"{INCIDENT_ONLY_LEAD} {body}" if body else INCIDENT_ONLY_LEAD
+
+
 def finalize_answer(answer: str, queries: list[str], incidents: list[dict], trace: ToolTrace) -> dict:
     """Apply the grounding contract to any provider's final text.
 
@@ -169,6 +194,8 @@ def finalize_answer(answer: str, queries: list[str], incidents: list[dict], trac
         return {**base, "answer": NOT_FOUND, "grounded": False, "sources": []}
     sources = trace.sources()
     text = (answer or "").strip() or NOT_FOUND
+    if text != NOT_FOUND and incident_only(trace):
+        text = incident_only_wording(text)
     unverified = _unverified_identifiers(text, trace)
     if unverified:
         text += ("\n\nNote: these identifiers in the answer were not found in the retrieved records: "
@@ -448,7 +475,7 @@ async def _ask_mock(conn: Any, question: str) -> dict:
     hits = await run(SEARCH_TOOL_NAME, {"query": question})
     incidents.extend(h for h in hits if isinstance(h, dict))
     if hits:
-        parts.append("Matching records in the Ephemeris incident corpus: "
+        parts.append(("The records I have match these: " if not parts else "Matching curated incident records: ")
                      + " ".join(f"[{h.get('id')}] {_first_sentence(h.get('text', ''))}" for h in hits))
     if parts:
         return finalize_answer(" ".join(parts), queries, incidents, trace)

@@ -91,9 +91,13 @@ async def _main(argv: list[str]) -> int:
                     help="one SATCAT request; updates entities.decay_date only (owner-approved runs only)")
     ap.add_argument("--keep-raw", action="store_true",
                     help="with --satcat: also save the fetched CSV under data/raw/satcat/ (sha256 in ingestion_runs)")
+    ap.add_argument("--spacetrack-gp", action="store_true",
+                    help="Space-Track GP for one object (needs --norad and --dry-run; see pipeline/spacetrack_run.py)")
+    ap.add_argument("--norad", type=int, help="with --spacetrack-gp: the one NORAD id to query")
+    ap.add_argument("--dry-run", action="store_true", help="with --spacetrack-gp: ledger rows only, no element writes")
     args = ap.parse_args(argv)
-    if sum(bool(x) for x in (args.group, args.status, args.satcat)) != 1:
-        ap.error("give exactly one of --group, --satcat or --status")
+    if sum(bool(x) for x in (args.group, args.status, args.satcat, args.spacetrack_gp)) != 1:
+        ap.error("give exactly one of --group, --satcat, --spacetrack-gp or --status")
 
     import asyncpg
     from backend.config import load_settings
@@ -106,6 +110,13 @@ async def _main(argv: list[str]) -> int:
                 print(f"  - {r}")
             return 0
         import httpx
+        if args.spacetrack_gp:
+            import json
+            from pipeline.spacetrack_run import run_spacetrack_gp
+            async with httpx.AsyncClient() as http_client:
+                res = await run_spacetrack_gp(conn, http_client, norad_id=args.norad, dry_run=args.dry_run)
+            print(json.dumps(res, indent=1, default=str))
+            return 0 if res["status"] == "success" else 2
         if args.satcat:
             from pipeline import celestrak_satcat
             async with httpx.AsyncClient() as http_client:

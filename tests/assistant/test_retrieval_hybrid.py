@@ -196,3 +196,42 @@ class Step14Aliases(unittest.TestCase):
         b.take(); b.take()
         with self.assertRaises(RuntimeError):
             b.take()
+
+
+class Step16IncidentWording(unittest.TestCase):
+    """An answer resting only on curated incidents says 'The records I have match these', never
+    'Ephemeris records show'."""
+
+    def trace(self, *calls):
+        t = A.ToolTrace()
+        for name, payload in calls:
+            t.record(name, {}, json.dumps(payload))
+        return t
+
+    def test_incident_only_answers_are_reworded(self):
+        t = self.trace((A.SEARCH_TOOL_NAME, [{"id": "nudol-2021", "text": "x"}]))
+        out = A.finalize_answer("Ephemeris records show that Russia destroyed Kosmos 1408 in 2021.", [], [], t)
+        self.assertTrue(out["answer"].startswith("The records I have match these: Russia destroyed"))
+        self.assertNotIn("Ephemeris records show", out["answer"])
+        out = A.finalize_answer("According to Ephemeris records, the debris forced ISS shelter.", [], [], t)
+        self.assertTrue(out["answer"].startswith("The records I have match these: The debris"))
+
+    def test_catalogue_answers_keep_their_wording(self):
+        t = self.trace((A.SEARCH_TOOL_NAME, [{"id": "nudol-2021", "text": "x"}]),
+                       (A.TOOL_ENTITY_NAME, [{"norad_id": 25544, "name": "ISS (ZARYA)"}]))
+        out = A.finalize_answer("Ephemeris records show NORAD 25544 is ISS (ZARYA).", [], [], t)
+        self.assertTrue(out["answer"].startswith("Ephemeris records show NORAD 25544"))
+
+    def test_not_found_is_untouched(self):
+        t = self.trace((A.SEARCH_TOOL_NAME, []))
+        self.assertEqual(A.finalize_answer("x", [], [], t)["answer"], A.NOT_FOUND)
+
+    def test_offline_path_uses_the_wording(self):
+        class Conn:
+            async def fetch(self, sql, *args):
+                return []
+        hit = {"id": "nudol-2021", "text": "Russia tested a Nudol ASAT. More.", "distance": 0.4}
+        with mock.patch.object(A, "retrieve_relevant", return_value=[hit]), \
+             mock.patch.object(A, "get_chroma_client", return_value=object()):
+            out = asyncio.run(A._ask_mock(Conn(), "did russia shoot down a satellite in 2021"))
+        self.assertTrue(out["answer"].startswith("The records I have match these:"), out["answer"])

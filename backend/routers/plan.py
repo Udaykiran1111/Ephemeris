@@ -42,7 +42,7 @@ touching the database in this file, and it's the one that can't race.
 import asyncio
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from fastapi.responses import StreamingResponse
 
 from backend.auth import require_role
@@ -244,6 +244,11 @@ async def export_machine_pdf(body: MachinePdfRequest) -> StreamingResponse:
         run_record = store.get_batch_run(body.machine_id, body.run_id)
     except (MachineNotFoundError, RunNotFoundError) as exc:
         raise _not_found(exc)
+    try:
+        from backend.data_scope import ensure_exportable as _ensure_exportable
+        _ensure_exportable(run_record.result, run_record.best_hour_result)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
 
     buffer = generate_machine_pdf(
         config=machine.config,
@@ -266,6 +271,11 @@ async def export_plan_pdf(body: PlanPdfRequest) -> StreamingResponse:
         run_record = store.get_batch_run(body.machine_id, body.run_id)
     except (MachineNotFoundError, RunNotFoundError) as exc:
         raise _not_found(exc)
+    try:
+        from backend.data_scope import ensure_exportable as _ensure_exportable
+        _ensure_exportable(run_record.result)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
 
     try:
         buffer = generate_plan_pdf(
@@ -302,26 +312,35 @@ class ProvidedScreenRequest(BaseModel):
 
 
 @router.post("/provided-trajectory/screen")
-async def screen_provided(body: ProvidedScreenRequest) -> dict:
+async def screen_provided(body: ProvidedScreenRequest, response: Response,
+                          authorization: str | None = Header(None)) -> dict:
     """Screen one Provided Trajectory V1 (TEME JSON) at its reference epoch.
 
     Read-only: freshness check first, then a sampled screen at the supplied states.
     Invalid trajectories are rejected with 422 by the ProvidedTrajectory contract.
     """
+    scope = scope_from_authorization(authorization)
     pool = get_pool()
     async with pool.acquire() as conn:
         ingestion = await get_ingestion_status(conn)
-        catalog = await fetch_screening_catalog(conn)   # also needed for the freshness figures
+        catalog = await fetch_screening_catalog(conn, scope)   # also needed for the freshness figures
         feeds = await fetch_feed_context(conn)
-        no_elements = await fetch_no_element_count(conn, body.trajectory.reference_epoch_utc)
-    return await screen_provided_trajectory(body.trajectory, catalog, ingestion, name=body.name, feeds=feeds,
-                                            no_elements=no_elements)
+        no_elements = await fetch_no_element_count(conn, body.trajectory.reference_epoch_utc, scope)
+    result = await screen_provided_trajectory(body.trajectory, catalog, ingestion, name=body.name, feeds=feeds,
+                                              no_elements=no_elements)
+    result.update(screen_scope_fields(catalog))
+    response.headers.update(response_headers(result["data_scope"]))
+    return result
 
 
 # ─── Step 7: OEM upload, immutable trajectory storage, persisted screens ─────────
 from fastapi import Header, Query, Request  # noqa: E402
 
 from backend.plan import screen_store  # noqa: E402
+from fastapi import Response  # noqa: E402
+from backend.data_scope import (  # noqa: E402
+    ensure_exportable, response_headers, scope_from_authorization, screen_scope_fields,
+)
 from backend.plan.oem import MAX_FILE_BYTES  # noqa: E402
 
 
@@ -382,22 +401,25 @@ class ScreenRequest(BaseModel):
 
 
 @router.post("/screens")
-async def create_screen(body: ScreenRequest, authorization: str | None = Header(None)) -> dict:
+async def create_screen(body: ScreenRequest, response: Response, authorization: str | None = Header(None)) -> dict:
     """Screen a stored trajectory at its reference epoch and persist the result (read-only for the catalogue)."""
+    scope = scope_from_authorization(authorization)
     pool = get_pool()
     async with pool.acquire() as conn:
         stored = await screen_store.load_trajectory(conn, body.trajectory_sha256)
         if stored is None:
             raise HTTPException(404, "No stored trajectory with that SHA-256; upload it first.")
         ingestion = await get_ingestion_status(conn)
-        catalog = await fetch_screening_catalog(conn)
+        catalog = await fetch_screening_catalog(conn, scope)
         feeds = await fetch_feed_context(conn)
         snapshot = await screen_store.catalogue_snapshot(conn, ingestion)
         trajectory = ProvidedTrajectory.model_validate(stored["normalized"])
-        no_elements = await fetch_no_element_count(conn, trajectory.reference_epoch_utc)
+        no_elements = await fetch_no_element_count(conn, trajectory.reference_epoch_utc, scope)
     name = (stored["source_metadata"] or {}).get("OBJECT_NAME") or "provided-trajectory"
     result = await screen_provided_trajectory(trajectory, catalog, ingestion, name=name, feeds=feeds,
                                               no_elements=no_elements)
+    result.update(screen_scope_fields(catalog))
+    response.headers.update(response_headers(result["data_scope"]))
     async with pool.acquire() as conn:
         saved = await screen_store.save_screen(conn, body.trajectory_sha256, result, snapshot, _actor(authorization))
     return {**saved, "trajectory_sha256": body.trajectory_sha256, "catalogue_snapshot": snapshot,
@@ -405,17 +427,23 @@ async def create_screen(body: ScreenRequest, authorization: str | None = Header(
 
 
 @router.get("/screens")
-async def list_saved_screens(limit: int = Query(20, ge=1, le=100)) -> list[dict]:
+async def list_saved_screens(response: Response, limit: int = Query(20, ge=1, le=100),
+                             authorization: str | None = Header(None)) -> list[dict]:
+    scope = scope_from_authorization(authorization)
+    response.headers.update(response_headers(scope))
     pool = get_pool()
     async with pool.acquire() as conn:
-        return await screen_store.list_screens(conn, limit)
+        return await screen_store.list_screens(conn, limit, scope)
 
 
 @router.get("/screens/{screen_id}")
-async def get_saved_screen(screen_id: int) -> dict:
+async def get_saved_screen(screen_id: int, response: Response, authorization: str | None = Header(None)) -> dict:
+    scope = scope_from_authorization(authorization)
     pool = get_pool()
     async with pool.acquire() as conn:
-        row = await screen_store.get_screen(conn, screen_id)
+        row = await screen_store.get_screen(conn, screen_id, scope)     # owner-only screens: 404 for others
+    if row is not None:
+        response.headers.update(response_headers((row.get("result") or {}).get("data_scope") or "shared"))
     if row is None:
         raise HTTPException(404, "Screen not found.")
     return row

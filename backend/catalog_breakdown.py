@@ -32,6 +32,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from backend.data_scope import SHARED, scoped
+
 ROOT = Path(__file__).resolve().parents[1]
 SATCAT_CACHE = ROOT / "data" / "cache" / "satcat_bulk_cache.csv"
 CURRENT_DAYS = 3.0
@@ -126,12 +128,12 @@ def sgp4_status(rec: dict, when: datetime) -> tuple[str, float | None]:
 
 ENTITY_SQL = """
 SELECT e.id, e.norad_id, e.name, e.object_type, e.ops_status_code, e.country, e.launch_date, e.decay_date,
-       EXISTS (SELECT 1 FROM tle_history t WHERE t.entity_id = e.id) AS any_elements
+       EXISTS (SELECT 1 FROM tle_history t WHERE t.entity_id = e.id AND t.source <> 'space-track') AS any_elements  -- data-scope: count-only, shared
 FROM entities e
 """
 LATEST_SQL = """
 SELECT DISTINCT ON (t.entity_id) t.entity_id, t.epoch, t.line1, t.line2, t.omm, t.element_format
-FROM tle_history_usable t JOIN entities e ON e.id = t.entity_id
+FROM __ELEMENTS__ t JOIN entities e ON e.id = t.entity_id
 WHERE e.decay_date IS NULL
 ORDER BY t.entity_id, t.epoch DESC
 """
@@ -139,7 +141,7 @@ ORDER BY t.entity_id, t.epoch DESC
 
 async def collect(conn: Any, when: datetime, satcat: dict[int, dict]) -> dict:
     ents = [dict(r) for r in await conn.fetch(ENTITY_SQL)]
-    latest = {r["entity_id"]: dict(r) for r in await conn.fetch(LATEST_SQL)}
+    latest = {r["entity_id"]: dict(r) for r in await scoped(conn, SHARED).fetch(LATEST_SQL)}
     today = when.date()
     top: Counter = Counter()
     sub: dict[str, Counter] = defaultdict(Counter)

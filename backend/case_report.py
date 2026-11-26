@@ -17,6 +17,7 @@ from typing import Any, Dict, List
 
 import asyncpg
 from fastapi import HTTPException
+from backend.data_scope import SHARED, scoped
 
 
 def _compute_severity(trigger: float, threshold: float) -> tuple[str, float]:
@@ -99,7 +100,7 @@ async def _fetch_case_data(conn: asyncpg.Connection, case_id: int) -> dict:
     # Orbital summary for each unique entity
     entity_summaries = []
     if entity_ids_seen:
-        ent_rows = await conn.fetch(
+        ent_rows = await scoped(conn, SHARED).fetch(
             """
             SELECT
                 e.id, e.norad_id, e.name, e.object_type, e.country, e.launch_date,
@@ -108,7 +109,7 @@ async def _fetch_case_data(conn: asyncpg.Connection, case_id: int) -> dict:
                 t.mean_motion_rev_per_day
             FROM entities e
             LEFT JOIN LATERAL (
-                SELECT * FROM tle_history_usable
+                SELECT * FROM __ELEMENTS__
                 WHERE entity_id = e.id
                 ORDER BY epoch DESC LIMIT 1
             ) t ON true

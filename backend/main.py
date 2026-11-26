@@ -189,7 +189,17 @@ async def lifespan(app: FastAPI):
     if dev_jwt_allowed():
         print("[main] WARNING: EPHEMERIS_ALLOW_DEV_JWT_SECRET is set; dev JWT secret may be in use.")
     await init_pool()
-    
+
+    # Step 16: private-data boundary. Refuse to start when it cannot be guaranteed (Space-Track rows without
+    # the migration 010 views) or, on a public deployment, when any Space-Track data or setting is present.
+    from backend import data_scope
+    async with get_pool().acquire() as conn:
+        scope_state = await data_scope.initialise(conn)        # raises PrivateDataError
+        refusals = await data_scope.deployment_check(conn)
+    if refusals:
+        raise data_scope.PrivateDataError("public deployment refused: " + "; ".join(refusals))
+    print(f"[main] data scope: {scope_state['mode']} (Space-Track rows: {scope_state['space_track_rows']})")
+
     # Run DB pruning and seeding
     pool = get_pool()
     async with pool.acquire() as conn:

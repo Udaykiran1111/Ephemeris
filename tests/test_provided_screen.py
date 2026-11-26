@@ -127,6 +127,7 @@ class NoElementSetLine(unittest.TestCase):
                 return 42
         conn = Conn()
         self.assertEqual(asyncio.run(fetch_no_element_count(conn, EPOCH)), 42)
-        self.assertEqual(conn.args, (NO_ELEMENTS_SQL, date(2026, 11, 24)))
+        from backend.data_scope import SHARED, scoped_sql
+        self.assertEqual(conn.args, (scoped_sql(NO_ELEMENTS_SQL, SHARED), date(2026, 11, 24)))
         self.assertIn("decay_date >= $1::date", NO_ELEMENTS_SQL)
-        self.assertIn("tle_history_usable", NO_ELEMENTS_SQL)
+        self.assertIn("__ELEMENTS__", NO_ELEMENTS_SQL)                 # Step 16: scoped view, never a raw table

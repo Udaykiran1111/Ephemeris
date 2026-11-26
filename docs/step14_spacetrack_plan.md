@@ -6,8 +6,9 @@
 |---|---|
 | Rules | From the owner-supplied User Agreement and API Use Guidelines (section 1). They **replace** the unverified secondary-source table in the first version of this plan (commit `9bbd320`). |
 | Offline parts | **Built**: client, `redact()`, timing guard, merge counters, mocked-transport tests (section 2.5). |
-| Requests to space-track.org | **None made.** |
-| ISS dry run (section 2.6, step 2) | Approved for later; **not run**. |
+| Private-data boundary | **Built** (Step 16): scope helper, lint test, per-scope caches, owner-only screens, export guard, Oracle refusal. Migration 010 written and scratch-tested, **not applied**. |
+| Requests to space-track.org | One: the approved ISS dry run (login, one GP query, logout). |
+| ISS dry run (section 2.6, step 2) | **Done** 2026-11-26 07:10 UTC, ledger 84–85, no element write (`docs/step16_report.md`). |
 | Scheduler | No Space-Track job is wired in yet. |
 
 ## 0. Credentials

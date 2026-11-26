@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Alert, CatalogEntity, fetchRecentAlerts, LivePosition } from "../../api";
+import { Alert, AlertMonitorStatus, CatalogEntity, fetchAlertMonitorStatus, fetchRecentAlerts, LivePosition } from "../../api";
 import JourneyPanel from "../JourneyPanel";
 import AssistantPanel from "../AssistantPanel";
 import { PANEL } from "./glass";
@@ -87,6 +87,30 @@ function AlertsView({ nameFor, onOpen }: { nameFor: (id: number) => string | nul
   );
 }
 
+/**
+ * Alert status for the selected object. Never the bare word "clear": with the alert monitors inactive,
+ * "no open alerts" says nothing about safety, so the state of the monitors is always part of the label.
+ * Pure; unit-tested via the build (exported for reuse).
+ */
+export function objectAlertLabel(openAlerts: number | null, monitor: AlertMonitorStatus | null): string | null {
+  if (openAlerts == null) return null;
+  const off = monitor == null ? " (monitor status unknown)" : monitor.inactive ? " (monitors off)" : "";
+  if (openAlerts === 0) return `no open alerts${off}`;
+  return `${openAlerts.toLocaleString()} open alert${openAlerts === 1 ? "" : "s"}${off}`;
+}
+
+function useAlertMonitor(): AlertMonitorStatus | null {
+  const [m, setM] = useState<AlertMonitorStatus | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetchAlertMonitorStatus().then((x) => live && setM(x)).catch(() => live && setM(null));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return m;
+}
+
 export default function SidePanel({
   view,
   onClose,
@@ -106,6 +130,11 @@ export default function SidePanel({
   isGuest: boolean;
   bottomClass?: string;
 }) {
+  const monitor = useAlertMonitor();
+  const [openAlerts, setOpenAlerts] = useState<number | null>(null);
+  const selectedId = selected?.entity.id ?? null;
+  useEffect(() => setOpenAlerts(null), [selectedId]);
+  const alertLabel = objectAlertLabel(openAlerts, monitor);
   return (
     <aside
       aria-label="Side panel"
@@ -117,14 +146,23 @@ export default function SidePanel({
             <Header title={selected.entity.name} onClose={onClose}>
               <p className="text-[10.5px] text-gray-400 font-mono mt-0.5">
                 NORAD #{selected.entity.norad_id} · {selected.entity.object_type.replace("_", " ")}
-                <button onClick={onClearSelection} className="ml-2 text-gray-500 hover:text-white underline-offset-2 hover:underline">
-                  clear
+                {alertLabel && (
+                  <span data-testid="object-alert-status" className="ml-2 text-gray-300">
+                    · {alertLabel}
+                  </span>
+                )}
+                <button
+                  onClick={onClearSelection}
+                  aria-label="Deselect object"
+                  className="ml-2 text-gray-500 hover:text-white underline-offset-2 hover:underline"
+                >
+                  deselect
                 </button>
               </p>
             </Header>
             <div className="flex-1 min-h-0 overflow-y-auto panel-scroll px-4 py-3">
               {selected.position ? (
-                <JourneyPanel entityId={selected.entity.id} />
+                <JourneyPanel entityId={selected.entity.id} onOpenAlertCount={setOpenAlerts} />
               ) : (
                 <p className="text-[11px] text-amber-100/80 leading-relaxed">
                   This catalogue object has no valid current orbital state, so it is not plotted.

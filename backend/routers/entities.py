@@ -4,7 +4,8 @@ import concurrent.futures
 import json
 import math
 import httpx
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from backend.data_scope import SHARED, response_headers, scope_from_request, scoped
 from backend.db import get_pool
 from backend.schemas import EntityOut, LivePositionOut, TleHistoryPointOut
 from backend.propagation import propagate_position, propagate_record, propagate_positions_vectorized, eci_to_geodetic, _gmst_from_jd, EARTH_RADIUS_KM_VAL, MU_EARTH, elements_from_tle, elements_from_record
@@ -21,9 +22,9 @@ router = APIRouter(prefix="/entities", tags=["entities"])
 async def debug_db_check_unrouted():
     pool = get_pool()
     async with pool.acquire() as conn:
-        iss_rows = await conn.fetch(
+        iss_rows = await scoped(conn, SHARED).fetch(
             """
-            SELECT t.epoch, t.line1, t.line2 FROM tle_history t
+            SELECT t.epoch, t.line1, t.line2 FROM __ELEMENTS__ t
             JOIN entities e ON e.id = t.entity_id
             WHERE e.norad_id = 25544
             ORDER BY t.epoch DESC
@@ -267,15 +268,18 @@ async def get_bulk_positions(
                     "accuracy falls with distance from that epoch.",
     ),
     actor: str = Query("anonymous"),
+    request: Request = None,
 ):
     """Positions for up to `limit` objects (live, or at a scrubbed `at`). Identical concurrent requests
-    share one computation (response header `X-Shared-Computation: joined` on followers)."""
+    share one computation (response header `X-Shared-Computation: joined` on followers).
+    Data scope (Step 16) comes from the authenticated user only; every cache key includes it."""
+    scope = scope_from_request(request)
     q_clean = q.strip() if q else None
     try:
         scrub_at = resolve_scrub_time(at, datetime.now(timezone.utc))
     except ScrubTimeError as exc:
         raise HTTPException(422, str(exc))
-    key = (filter, object_type, limit, q_clean, scrub_at.isoformat() if scrub_at else "live")
+    key = (scope, filter, object_type, limit, q_clean, scrub_at.isoformat() if scrub_at else "live")
 
     leader = _INFLIGHT.get(key)
     if leader is not None:
@@ -283,14 +287,16 @@ async def get_bulk_positions(
         asyncio.create_task(log_action(actor, "view", "bulk_positions", None,
                                        {"filter": object_type, "q": q, "cached": True, "shared": True}))
         return Response(content=body, media_type="application/json",
-                        headers={**headers, "X-Shared-Computation": "joined"})
+                        headers={**headers, **response_headers(scope), "X-Shared-Computation": "joined"})
 
     fut: asyncio.Future = asyncio.get_running_loop().create_future()
     fut.add_done_callback(_consume_exception)
     _INFLIGHT[key] = fut
     try:
-        resp = await _bulk_positions_impl(object_type=object_type, filter=filter, limit=limit, q=q, at=at, actor=actor)
+        resp = await _bulk_positions_impl(object_type=object_type, filter=filter, limit=limit, q=q, at=at, actor=actor,
+                                          scope=scope)
         fut.set_result((resp.body, {k: v for k, v in resp.headers.items() if k.lower().startswith("x-")}))
+        resp.headers.update(response_headers(scope))
         return resp
     except BaseException as exc:
         if not fut.done():
@@ -328,7 +334,9 @@ async def get_compact_positions(
 ):
     """Display-only positions for the landing hero (Step 12): same cached computation as
     /positions/bulk (warmed, shared), returned as rounded coordinates + type letters (~6x smaller)."""
-    resp = await get_bulk_positions(object_type=None, filter=filter, limit=limit, q=None, at=None, actor="anonymous")
+    # Public landing page: always the shared scope (never an Authorization header).
+    resp = await get_bulk_positions(object_type=None, filter=filter, limit=limit, q=None, at=None, actor="anonymous",
+                                    request=None)
     key = (filter, limit)
     hit = _COMPACT_CACHE.get(key)
     if hit is None or hit[0] is not resp.body:            # recompute only when the source body changed
@@ -350,7 +358,7 @@ async def warm_positions_cache() -> None:
         t0 = _time.perf_counter()
         try:
             await get_bulk_positions(object_type=None, filter=f, limit=limit, q=None, at=None,
-                                     actor="system:cache-warm")
+                                     actor="system:cache-warm", request=None)      # shared scope only
             print(f"[POSITIONS_CACHE] warmed '{f}' (limit {limit}) in {int((_time.perf_counter() - t0) * 1000)} ms")
         except Exception as exc:          # warming must never break startup
             print(f"[POSITIONS_CACHE] warm-up for '{f}' failed: {type(exc).__name__}: {exc}")
@@ -368,6 +376,7 @@ async def _bulk_positions_impl(
                     "accuracy falls with distance from that epoch.",
     ),
     actor: str = Query("anonymous"),
+    scope: str = SHARED,
 ):
     """
     Computes positions for up to `limit` objects: live (now) by default, or at a
@@ -385,7 +394,7 @@ async def _bulk_positions_impl(
     except ScrubTimeError as exc:
         raise HTTPException(422, str(exc))
 
-    cache_key = (filter, object_type, limit, q_clean)
+    cache_key = (scope, filter, object_type, limit, q_clean)
     now_ts = time.time()
     if scrub_at is not None:
         scrub_key = (*cache_key, scrub_at.isoformat())
@@ -408,7 +417,8 @@ async def _bulk_positions_impl(
         is_iss = q_clean.upper() == "ISS"
         q_starts = f"{q_clean}%"
 
-    async with pool.acquire() as conn:
+    async with pool.acquire() as raw_conn:
+        conn = scoped(raw_conn, scope)
         if filter == "active":
             active_cond = "AND (e.object_type = 'payload' AND e.ops_status_code IN ('+', 'P', 'B', 'X') AND e.decay_date IS NULL)"
         elif filter == "in_orbit":
@@ -436,7 +446,7 @@ async def _bulk_positions_impl(
                             ELSE 10
                         END as rank
                     FROM entities e
-                    JOIN tle_history_usable t ON t.entity_id = e.id
+                    JOIN __ELEMENTS__ t ON t.entity_id = e.id
                     WHERE ($1::text IS NULL OR e.object_type = $1)
                       {active_cond}
                       AND (
@@ -463,7 +473,7 @@ async def _bulk_positions_impl(
                     e.id AS entity_id, e.norad_id, e.name, e.object_type,
                     t.line1, t.line2, t.element_format, t.omm, e.metadata
                 FROM entities e
-                JOIN tle_history_usable t ON t.entity_id = e.id
+                JOIN __ELEMENTS__ t ON t.entity_id = e.id
                 WHERE ($1::text IS NULL OR e.object_type = $1)
                   {active_cond}
                 ORDER BY e.id, t.epoch DESC
@@ -547,9 +557,13 @@ async def get_entity(entity_id: int, actor: str = Query("anonymous")):
 
 
 @router.get("/{entity_id}/position", response_model=LivePositionOut)
-async def get_live_position(entity_id: int, actor: str = Query("anonymous")):
+async def get_live_position(entity_id: int, response: Response, actor: str = Query("anonymous"),
+                            request: Request = None):
+    scope = scope_from_request(request)
+    response.headers.update(response_headers(scope))
     pool = get_pool()
-    async with pool.acquire() as conn:
+    async with pool.acquire() as raw_conn:
+        conn = scoped(raw_conn, scope)
         entity = await conn.fetchrow(
             "SELECT id, norad_id, name, object_type FROM entities WHERE id = $1", entity_id
         )
@@ -558,7 +572,7 @@ async def get_live_position(entity_id: int, actor: str = Query("anonymous")):
 
         tle = await conn.fetchrow(
             """
-            SELECT line1, line2, element_format, omm FROM tle_history_usable
+            SELECT line1, line2, element_format, omm FROM __ELEMENTS__
             WHERE entity_id = $1
             ORDER BY epoch DESC
             LIMIT 1
@@ -596,13 +610,19 @@ async def get_tle_history(
                                                    "the latest 50 element sets are returned instead; clients must label "
                                                    "the chart from the returned epochs, not from this parameter."),
     actor: str = Query("anonymous"),
+    request: Request = None,
+    response: Response = None,
 ):
+    scope = scope_from_request(request)
+    if response is not None:
+        response.headers.update(response_headers(scope))
     pool = get_pool()
-    async with pool.acquire() as conn:
+    async with pool.acquire() as raw_conn:
+        conn = scoped(raw_conn, scope)
         rows = await conn.fetch(
             """
             SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day, element_format
-            FROM tle_history_usable
+            FROM __ELEMENTS__
             WHERE entity_id = $1
               AND epoch > now() - ($2 * interval '1 day')
             ORDER BY epoch ASC
@@ -613,7 +633,7 @@ async def get_tle_history(
             rows = await conn.fetch(
                 """
                 SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day, element_format
-                FROM tle_history_usable
+                FROM __ELEMENTS__
                 WHERE entity_id = $1
                 ORDER BY epoch DESC
                 LIMIT 50
@@ -719,9 +739,14 @@ async def get_or_fetch_satcat_metadata(norad_id: int, conn) -> dict:
 
 
 @router.get("/{entity_id}/orbit_details")
-async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
+async def get_orbit_details(entity_id: int, actor: str = "anonymous", request: Request = None,
+                            response: Response = None):
+    scope = scope_from_request(request)
+    if response is not None:
+        response.headers.update(response_headers(scope))
     pool = get_pool()
-    async with pool.acquire() as conn:
+    async with pool.acquire() as raw_conn:
+        conn = scoped(raw_conn, scope)
         entity = await conn.fetchrow(
             "SELECT id, norad_id, name, object_type, country, launch_date FROM entities WHERE id = $1",
             entity_id
@@ -730,14 +755,14 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
             raise HTTPException(404, "Entity not found")
 
         tle_rec = await conn.fetchrow(
-            "SELECT line1, line2, element_format, omm, epoch, apogee_km, perigee_km FROM tle_history_usable WHERE entity_id = $1 ORDER BY epoch DESC LIMIT 1",
+            "SELECT line1, line2, element_format, omm, epoch, apogee_km, perigee_km FROM __ELEMENTS__ WHERE entity_id = $1 ORDER BY epoch DESC LIMIT 1",
             entity_id
         )
         if not tle_rec:
             raise HTTPException(404, "No TLE data available for this entity")
 
         history = await conn.fetch(
-            "SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day, bstar FROM tle_history_usable WHERE entity_id = $1 ORDER BY epoch ASC",
+            "SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day, bstar FROM __ELEMENTS__ WHERE entity_id = $1 ORDER BY epoch ASC",
             entity_id
         )
 
@@ -901,14 +926,15 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
 
     # 5. Nearby objects (under 1500km threshold)
     nearby_entities = []
-    async with pool.acquire() as conn:
+    async with pool.acquire() as raw_conn:
+        conn = scoped(raw_conn, scope)
         all_tles = await conn.fetch(
             """
             SELECT DISTINCT ON (e.id)
                 e.id AS entity_id, e.name, e.object_type, e.norad_id,
                 t.line1, t.line2, t.element_format, t.omm
             FROM entities e
-            JOIN tle_history_usable t ON t.entity_id = e.id
+            JOIN __ELEMENTS__ t ON t.entity_id = e.id
             WHERE e.id != $1
               AND t.apogee_km >= $2
               AND t.perigee_km <= $3
@@ -1000,11 +1026,12 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous"):
 
 
 @router.get("/norad/{norad_id}/orbit_details")
-async def get_orbit_details_by_norad(norad_id: int, actor: str = Query("anonymous")):
+async def get_orbit_details_by_norad(norad_id: int, response: Response, actor: str = Query("anonymous"),
+                                     request: Request = None):
     pool = get_pool()
     async with pool.acquire() as conn:
         row = await conn.fetchrow("SELECT id FROM entities WHERE norad_id = $1", norad_id)
         if not row:
             raise HTTPException(404, f"NORAD ID {norad_id} not found in catalog")
         entity_id = row["id"]
-    return await get_orbit_details(entity_id, actor=actor)
+    return await get_orbit_details(entity_id, actor=actor, request=request, response=response)

@@ -36,6 +36,7 @@ from backend.maneuver_provenance import (
     canonical_configuration,
     compose_maneuver_alert_detail,
 )
+from backend.data_scope import SHARED, scoped
 
 # ─── Thresholds (named, physically justified) ──────────────────────────────
 # INCLINATION MANEUVER: 0.1 deg/day
@@ -104,7 +105,7 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
     # Using DISTINCT ON entity_id × epoch rank to get only the pair of
     # (latest TLE, second-latest TLE) — avoids inflating alert count from
     # comparing every pair in a 14-day window.
-    rows = await conn.fetch(
+    rows = await scoped(conn, SHARED).fetch(
         """
         WITH ranked AS (
             SELECT
@@ -114,7 +115,7 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
                 inclination_deg,
                 perigee_km, line1, line2, omm, element_format, source, fetched_at,
                 ROW_NUMBER() OVER (PARTITION BY entity_id ORDER BY epoch DESC) AS rn
-            FROM tle_history_usable
+            FROM __ELEMENTS__
             WHERE epoch > now() - interval '14 days'
         ),
         latest  AS (SELECT * FROM ranked WHERE rn = 1),
@@ -284,11 +285,11 @@ async def check_catalog_gaps(conn: asyncpg.Connection) -> int:
 
     Per-entity deduplication: one gap alert per entity per last_epoch value.
     """
-    stale_entities = await conn.fetch(
+    stale_entities = await scoped(conn, SHARED).fetch(
         """
         SELECT e.id AS entity_id, MAX(t.epoch) AS last_epoch
         FROM entities e
-        JOIN tle_history_usable t ON t.entity_id = e.id
+        JOIN __ELEMENTS__ t ON t.entity_id = e.id
         WHERE t.epoch > now() - interval '60 days'
         GROUP BY e.id
         HAVING MAX(t.epoch) < now() - ($1 || ' days')::interval
