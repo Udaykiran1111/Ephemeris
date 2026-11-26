@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  SweepJob, V2ValidationResult, cancelSweepV2, getSweepV2, startSweepV2, sweepDetailV2, validateTrajectoryV2,
+  SavedSweepRow, SweepJob, SweepSummary, V2ValidationResult, cancelSweepV2, exportSavedSweepV2, getSavedSweepV2,
+  getSweepV2, listSavedSweepsV2, startSweepV2, sweepDetailV2, validateTrajectoryV2,
 } from "../../api";
 import SweepResults, { WarningBox } from "./SweepResults";
 import { formatIst, formatUtc } from "./sweepStripModel";
@@ -24,8 +25,40 @@ export default function SweepPanel() {
   const [job, setJob] = useState<SweepJob | null>(null);
   const [error, setError] = useState<string | null>(null);
   const poll = useRef<number | null>(null);
+  const [saved, setSaved] = useState<SavedSweepRow[]>([]);
+  const [savedNote, setSavedNote] = useState<string | null>(null);
+  const [opened, setOpened] = useState<{ id: number; summary: SweepSummary } | null>(null);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
 
+  const refreshSaved = () =>
+    listSavedSweepsV2().then((r) => { setSaved(r.sweeps); setSavedNote(r.note); }).catch(() => setSaved([]));
+  useEffect(() => { refreshSaved(); }, []);
   useEffect(() => () => { if (poll.current) window.clearInterval(poll.current); }, []);
+
+  const openSaved = async (id: number) => {
+    setExportMsg(null);
+    try {
+      const row = await getSavedSweepV2(id);
+      if (row.summary && row.kind === "window") setOpened({ id, summary: row.summary });
+      else setExportMsg(`Saved sweep #${id} has no window summary (${row.status.toLowerCase()}).`);
+    } catch (e: any) {
+      setExportMsg(e.message || "Could not open the saved sweep");
+    }
+  };
+
+  const exportSaved = async (id: number) => {
+    setExportMsg(null);
+    try {
+      const blob = await exportSavedSweepV2(id);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `ephemeris_sweep_${id}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (e: any) {
+      setExportMsg(e.message || "Export failed");
+    }
+  };
 
   const runCheck = async (text: string) => {
     setChecking(true);
@@ -54,6 +87,7 @@ export default function SweepPanel() {
     if (!check?.ok) return;
     setError(null);
     setJob(null);
+    setOpened(null);
     try {
       const started = await startSweepV2({ name: fileName ?? "provided-trajectory-v2", trajectory: JSON.parse(raw),
                                            window_start_utc: fromInput(start), window_end_utc: fromInput(end) });
@@ -64,6 +98,7 @@ export default function SweepPanel() {
           if (!["QUEUED", "RUNNING"].includes(j.status) && poll.current) {
             window.clearInterval(poll.current);
             poll.current = null;
+            refreshSaved();
           }
         } catch (e: any) {
           setError(e.message || "Could not read the sweep status");
@@ -160,12 +195,46 @@ export default function SweepPanel() {
             <p className="text-[11px] text-amber-200">{job.status.toLowerCase()}: {job.error}</p>
           )}
           {error && <p className="text-[11px] text-amber-200">{error}</p>}
+          {job?.saved && (
+            <p className="text-[10.5px] text-gray-400">
+              {job.saved.saved ? `Saved as sweep #${job.saved.id}.` : job.saved.reason}
+            </p>
+          )}
+        </section>
+
+        <section className="rounded-xl border border-white/10 bg-black px-4 py-3 space-y-1.5">
+          <h3 className="text-[11px] uppercase tracking-[0.14em] text-gray-400">C · Saved sweeps (yours only, newest 20 kept)</h3>
+          {savedNote && <p className="text-[10.5px] text-gray-400">{savedNote}</p>}
+          {!savedNote && saved.length === 0 && <p className="text-[10.5px] text-gray-400">None yet.</p>}
+          <ul className="space-y-1">
+            {saved.map((s) => (
+              <li key={s.id} className="flex items-center justify-between gap-2 text-[10.5px]">
+                <button onClick={() => openSaved(s.id)} className="text-left text-gray-200 hover:text-white min-w-0 truncate">
+                  #{s.id} · {formatUtc(s.window_start_utc).slice(0, 16)} UTC · {s.status.toLowerCase()}
+                  {s.liftoff_seconds ? ` · ${s.liftoff_seconds.CLOSE_APPROACH ?? 0}/${s.liftoff_seconds.CANNOT_SCREEN ?? 0}/${s.liftoff_seconds.CLEAR ?? 0} s` : ""}
+                  {` · ${s.radius_model_name}`}{s.synthetic ? " · SYNTHETIC" : ""}{s.data_scope === "owner" ? " · owner only" : ""}
+                </button>
+                {s.status === "COMPLETED" && (
+                  <button onClick={() => exportSaved(s.id)} className="shrink-0 text-gray-400 underline underline-offset-2 hover:text-white"
+                          title={s.data_scope === "owner" ? "Owner-only sweeps cannot be exported (Space-Track User Agreement)" : "Download JSON"}>
+                    Export
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          {exportMsg && <p className="text-[10.5px] text-amber-200">{exportMsg}</p>}
         </section>
       </div>
 
       <div className="min-h-0 overflow-y-auto panel-scroll pr-1 space-y-3">
         {summary ? (
           <SweepResults summary={summary} loadDetail={(iso) => sweepDetailV2(job!.job_id, iso)} />
+        ) : opened ? (
+          <>
+            <p className="text-[10.5px] text-gray-400">Saved sweep #{opened.id}. Per-second detail needs a live sweep; re-run to open a second.</p>
+            <SweepResults summary={opened.summary} />
+          </>
         ) : (
           <SweepEmpty />
         )}

@@ -446,14 +446,15 @@ class V2SweepRequest(BaseModel):
     trajectory: dict
 
 
-async def _load_screen_inputs(scope: str, at: datetime) -> tuple[dict, list[dict], dict, int]:
+async def _load_screen_inputs(scope: str, at: datetime) -> tuple[dict, list[dict], dict, int, dict]:
     pool = get_pool()
     async with pool.acquire() as conn:
         ingestion = await get_ingestion_status(conn)
         catalog = await fetch_screening_catalog(conn, scope)
         feeds = await fetch_feed_context(conn)
         no_elements = await fetch_no_element_count(conn, at, scope)
-    return ingestion, catalog, feeds, no_elements
+        snapshot = await screen_store.catalogue_snapshot(conn, ingestion)
+    return ingestion, catalog, feeds, no_elements, snapshot
 
 
 async def _start_v2_job(name: str, trajectory_doc: dict, start: datetime, end: datetime, kind: str,
@@ -476,16 +477,32 @@ async def _start_v2_job(name: str, trajectory_doc: dict, start: datetime, end: d
     except V2ScreenRefused as exc:
         raise HTTPException(422, {"errors": [str(exc)]})
     scope = scope_from_authorization(authorization)
-    ingestion, catalog, feeds, no_elements = await _load_screen_inputs(scope, start)
+    ingestion, catalog, feeds, no_elements, snapshot = await _load_screen_inputs(scope, start)
     try:
         check_window(traj, start, end, ingestion)           # adds the 7-day lead limit
     except V2ScreenRefused as exc:
         raise HTTPException(422, {"errors": [str(exc)]})
+    owner = _actor(authorization)
     try:
-        job = tracker.create(_actor(authorization), scope, kind)
+        job = tracker.create(owner, scope, kind)
     except SweepBusy as exc:
         raise HTTPException(409, str(exc))
     scope_fields = screen_scope_fields(catalog)
+    from backend.plan import sweep_store
+    from backend.plan.conjunction import MAX_SCREENABLE_TLE_AGE_DAYS
+    from backend.plan.radius_model import radius_v3
+    meta = {
+        "owner_user_id": owner, "name": name, "trajectory_sha256": sweep_store.canonical_sha256(trajectory_doc),
+        "synthetic": traj.source.synthetic, "window_start_utc": start, "window_end_utc": end,
+        "liftoff_times": int((end - start).total_seconds()) + 1, "radius_model_name": radius_v3().name,
+        "radius_model": radius_v3().label, "max_element_age_days": MAX_SCREENABLE_TLE_AGE_DAYS,
+        "element_snapshot_utc": ingestion.get("last_success_at"), "catalogue_snapshot": snapshot,
+        "element_sources": scope_fields.get("element_sources"),
+    }
+
+    async def on_finish(finished) -> dict:
+        async with get_pool().acquire() as conn:
+            return await sweep_store.save_sweep(conn, job=finished, meta=meta)
 
     def build():
         return SweepEngine(traj, start, end, catalog, ingestion, feeds=feeds, no_elements=no_elements, name=name)
@@ -500,7 +517,7 @@ async def _start_v2_job(name: str, trajectory_doc: dict, start: datetime, end: d
         return out
 
     asyncio.get_running_loop().create_task(
-        tracker.run(job, build, default_workers(), max_sweep_seconds(), finalize))
+        tracker.run(job, build, default_workers(), max_sweep_seconds(), finalize, on_finish))
     return {"job_id": job.job_id, "status": job.status, "kind": kind,
             "status_url": f"/plan/v2/sweeps/{job.job_id}", "data_scope": scope}
 
@@ -545,6 +562,54 @@ async def cancel_sweep_v2(job_id: str, authorization: str | None = Header(None))
     from backend.plan.sweep_jobs import tracker
     job = _job_or_404(job_id, authorization)
     return tracker.cancel(job).public()
+
+
+# ─── B6: saved sweeps (migration 011) ─────────────────────────────────────────────
+
+@router.get("/v2/saved-sweeps")
+async def list_saved_sweeps_v2(response: Response, authorization: str | None = Header(None)) -> dict:
+    """The requester's own saved sweeps, newest first (at most 20 are kept per user)."""
+    from backend.plan import sweep_store
+    scope = scope_from_authorization(authorization)
+    async with get_pool().acquire() as conn:
+        applied = await sweep_store.table_exists(conn)
+        rows = await sweep_store.list_sweeps(conn, _actor(authorization), scope)
+    response.headers.update(response_headers(scope))
+    return {"sweeps": rows, "retention_per_user": sweep_store.RETENTION_PER_USER,
+            "note": None if applied else sweep_store.NOT_APPLIED}
+
+
+async def _saved_or_404(sweep_id: int, authorization: str | None) -> dict:
+    from backend.plan import sweep_store
+    async with get_pool().acquire() as conn:
+        row = await sweep_store.get_sweep(conn, sweep_id, _actor(authorization), scope_from_authorization(authorization))
+    if row is None:
+        raise HTTPException(404, "No such saved sweep.")
+    return row
+
+
+@router.get("/v2/saved-sweeps/{sweep_id}")
+async def get_saved_sweep_v2(sweep_id: int, response: Response, authorization: str | None = Header(None)) -> dict:
+    """One saved sweep with its summary. 404 unless the requester started it (owner-scope: owner scope only)."""
+    row = await _saved_or_404(sweep_id, authorization)
+    response.headers.update(response_headers(row["data_scope"]))
+    return row
+
+
+@router.get("/v2/saved-sweeps/{sweep_id}/export")
+async def export_saved_sweep_v2(sweep_id: int, authorization: str | None = Header(None)):
+    """JSON download of a saved sweep, with the conjunction-assessment warning. Refused (403) for owner-scope
+    sweeps (Space-Track User Agreement), as for screens."""
+    from fastapi.responses import JSONResponse
+
+    from backend.plan.screen_v2 import CONJUNCTION_ASSESSMENT_WARNING
+    row = await _saved_or_404(sweep_id, authorization)
+    try:
+        ensure_exportable(row)
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc))
+    body = {"warning": CONJUNCTION_ASSESSMENT_WARNING, "sweep": row}
+    return JSONResponse(body, headers={"Content-Disposition": f'attachment; filename="ephemeris_sweep_{sweep_id}.json"'})
 
 
 @router.get("/v2/sweeps/{job_id}/at")

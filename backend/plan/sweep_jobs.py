@@ -56,13 +56,14 @@ class SweepJob:
     error: str | None = None
     engine: Any = None
     cancel_requested: bool = False
+    saved: dict | None = None               # B6: {"saved": True, "id": …} or {"saved": False, "reason": …}
 
     def public(self) -> dict:
         out = {"job_id": self.job_id, "kind": self.kind, "status": self.status, "phase": self.phase,
                "progress": {"done": self.done, "total": self.total,
                             "fraction": round(self.done / self.total, 4) if self.total else (1.0 if self.status == "COMPLETED" else 0.0)},
                "created_at": self.created_at, "started_at": self.started_at, "finished_at": self.finished_at,
-               "data_scope": self.scope, "error": self.error}
+               "data_scope": self.scope, "error": self.error, "saved": self.saved}
         if self.status == "COMPLETED":
             out["result"] = self.result
         return out
@@ -120,7 +121,7 @@ class SweepTracker:
                 self._queued = None
 
     async def run(self, job: SweepJob, build_engine: Callable[[], Any], workers: int, max_seconds: float,
-                  finalize: Callable[[Any], dict]) -> None:
+                  finalize: Callable[[Any], dict], on_finish: Callable[[SweepJob], Any] | None = None) -> None:
         """Wait for the slot, then run the engine in a thread (workers are separate processes)."""
         while self._running != job.job_id:                # queued behind the running sweep
             if job.status in FINAL:                       # cancelled while queued
@@ -158,6 +159,11 @@ class SweepTracker:
             self._finish(job, "CANCELLED" if job.cancel_requested else "STOPPED", str(exc))
         except Exception as exc:                       # reported, never silently dropped
             self._finish(job, "FAILED", f"{type(exc).__name__}: {exc}")
+        if on_finish is not None:                         # B6: persist the finished job (any final status)
+            try:
+                job.saved = await on_finish(job)
+            except Exception as exc:
+                job.saved = {"saved": False, "reason": f"Could not save the sweep ({type(exc).__name__})."}
 
 
 tracker = SweepTracker()

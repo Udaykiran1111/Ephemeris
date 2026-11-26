@@ -129,6 +129,10 @@ async def deployment_check(conn: Any, environ: Mapping[str, str] | None = None) 
         m = await conn.fetchval("SELECT count(*) FROM plan_screen_results WHERE data_scope = 'owner'")
         if m:
             reasons.append(f"{m} owner-only Plan screen(s)")
+    if await conn.fetchval("SELECT to_regclass('public.plan_sweep_runs') IS NOT NULL"):
+        k = await conn.fetchval("SELECT count(*) FROM plan_sweep_runs WHERE data_scope = 'owner'")
+        if k:
+            reasons.append(f"{k} owner-only Plan sweep(s)")
     return reasons
 
 

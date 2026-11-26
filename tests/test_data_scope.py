@@ -117,6 +117,8 @@ class Views(unittest.TestCase):
                 return 1 if self.c else 0
             if "plan_screen_results" in sql:
                 return self.o
+            if "plan_sweep_runs" in sql:
+                return 0
             return self.n
 
     def test_initialise(self):

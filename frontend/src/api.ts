@@ -1211,6 +1211,7 @@ export interface SweepJob {
   error: string | null;
   data_scope: string;
   result?: SweepSummary;
+  saved?: { saved: boolean; id?: number; reason?: string } | null;
 }
 
 // POST /plan/v2/validate — raw V2 JSON body; stores nothing.
@@ -1234,4 +1235,38 @@ export async function cancelSweepV2(jobId: string): Promise<SweepJob> {
 // GET /plan/v2/sweeps/{id}/at — the V1-shaped result for one liftoff second.
 export async function sweepDetailV2(jobId: string, liftoffUtc: string): Promise<ProvidedScreenResult & { liftoff_utc: string }> {
   return planRequest(`/plan/v2/sweeps/${jobId}/at?liftoff_utc=${encodeURIComponent(liftoffUtc)}`);
+}
+
+// ─── Plan V2: saved sweeps (B6, migration 011) ─────────────────────────────────────
+
+export interface SavedSweepRow {
+  id: number;
+  created_at: string;
+  data_scope: string;
+  status: SweepJob["status"];
+  kind: "window" | "single";
+  name: string | null;
+  synthetic: boolean;
+  window_start_utc: string;
+  window_end_utc: string;
+  liftoff_times: number | null;
+  radius_model_name: string;
+  window_outcome: SweepVerdict | null;
+  liftoff_seconds: Record<SweepVerdict, number> | null;
+  unresolved_total: number | null;
+  stored_bytes: number | null;
+  error: string | null;
+}
+
+export async function listSavedSweepsV2(): Promise<{ sweeps: SavedSweepRow[]; retention_per_user: number; note: string | null }> {
+  return planRequest("/plan/v2/saved-sweeps");
+}
+
+export async function getSavedSweepV2(id: number): Promise<SavedSweepRow & { summary: SweepSummary | null }> {
+  return planRequest(`/plan/v2/saved-sweeps/${id}`);
+}
+
+// Refused (403) for owner-scope sweeps: Space-Track-derived data is never exported.
+export async function exportSavedSweepV2(id: number): Promise<Blob> {
+  return planRequestBlob(`/plan/v2/saved-sweeps/${id}/export`, { method: "GET" });
 }
