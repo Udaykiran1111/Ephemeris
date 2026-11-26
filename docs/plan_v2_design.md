@@ -191,7 +191,9 @@ V2 proposal:
 
 If the owner prefers no interpolation (V1's principle), the alternative is to **require 1-s sampling in V2 files**. The same guarantee then holds without our interpolating anything.
 
-### 3.4 Cost estimate (to be measured in B4; nothing was run for this doc)
+### 3.4 Cost estimate (measured in B4: see `docs/plan_v2_b4_report.md`)
+
+> **B4 measured (2026-11-26):** SGP4 0.20 µs per object-time (estimate below: 1–2 µs). 2-h window, 14,831 objects: 12.8 s on 10 workers, 19.9 s on 2 performance cores, 40.5 s on 2 efficiency cores; 6 h: 39.4 s on 10 workers. Worker working set 163 MB each; set `OPENBLAS_NUM_THREADS=1`. The estimates below are kept for comparison; the proposed final limits are in the B4 report § 7.
 
 Assumptions:
 - in-band objects N = 20,000 (shared scope; the LEO band today has about 13–15k after the altitude prefilter);
