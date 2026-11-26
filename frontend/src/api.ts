@@ -1133,3 +1133,105 @@ export async function fetchCompactPositions(filter: "active" | "in_orbit" = "act
   if (!res.ok) throw new Error(`Failed to fetch positions (HTTP ${res.status})`);
   return res.json();
 }
+
+// ─── Plan V2: launch-window sweep (B5/B7) ────────────────────────────────────────
+
+export interface V2ValidationResult {
+  ok: boolean;
+  format: string;
+  errors: string[];
+  notes: string[];
+  sha256: string | null;
+  summary: {
+    states?: number; duration_s?: number; max_gap_s?: number; max_altitude_km?: number;
+    start_offset_from_site_m?: number; start_speed_m_s?: number;
+    window_start_utc?: string; window_end_utc?: string; window_hours?: number; window_limit_hours?: number;
+    synthetic?: boolean;
+  } | null;
+}
+
+export interface SweepObjectEntry {
+  norad_id: number; name: string | null; object_type: string | null; min_miss_km: number;
+  at_liftoff_utc: string; at_t_sec: number; relative_velocity_km_s: number | null;
+  element_age_days: number; radius_km: number; liftoff_seconds: number;
+}
+
+export interface SweepInterval {
+  start_utc: string; end_utc: string; liftoff_seconds: number; objects_total: number; objects: SweepObjectEntry[];
+}
+
+export interface PerSecondSeries {
+  note: string;
+  km: (number | null)[];
+  norad_id: (number | null)[];
+  tiers: Record<string, number>;
+}
+
+export type SweepVerdict = "CLOSE_APPROACH" | "CANNOT_SCREEN" | "CLEAR";
+
+export interface SweepSummary {
+  format: "v2-sweep";
+  label: string;
+  warning: string;
+  synthetic: boolean;
+  synthetic_banner: string | null;
+  fixed_azimuth_assumption: string;
+  window_utc: { start: string; end: string };
+  liftoff_times: number;
+  radius_model: string;
+  radius_model_name: string;
+  max_element_age_days: number;
+  frame_conversion: { statement: string; position_bound_m: number };
+  window_outcome: SweepVerdict;
+  window_statement: string;
+  liftoff_seconds: Record<SweepVerdict, number>;
+  blocked_intervals_total: number;
+  blocked_intervals: SweepInterval[];
+  low_confidence_intervals_total: number;
+  low_confidence_intervals: SweepInterval[];
+  top_close_approach_objects: SweepObjectEntry[];
+  closest_approach_per_second: PerSecondSeries;
+  low_confidence_closest_per_second: PerSecondSeries;
+  verdict_runs: [SweepVerdict, number][];
+  objects_lookup: Record<string, { name: string | null; object_type: string | null; unbounded: string | null }>;
+  unresolved_total: number;
+  unresolved_banner: string | null;
+  unresolved_by_category?: Record<string, number>;
+  not_screened_note: string | null;
+  objects_screened: number;
+  data_scope?: string;
+}
+
+export interface SweepJob {
+  job_id: string;
+  kind: "window" | "single";
+  status: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED" | "STOPPED";
+  phase: string;
+  progress: { done: number; total: number; fraction: number };
+  error: string | null;
+  data_scope: string;
+  result?: SweepSummary;
+}
+
+// POST /plan/v2/validate — raw V2 JSON body; stores nothing.
+export async function validateTrajectoryV2(raw: string): Promise<V2ValidationResult> {
+  return planRequest("/plan/v2/validate", { method: "POST", body: raw });
+}
+
+// POST /plan/v2/sweeps — 202 with a job id.
+export async function startSweepV2(body: { name: string; trajectory: unknown; window_start_utc: string; window_end_utc: string }): Promise<{ job_id: string; status: string }> {
+  return planRequest("/plan/v2/sweeps", { method: "POST", body: JSON.stringify(body) });
+}
+
+export async function getSweepV2(jobId: string): Promise<SweepJob> {
+  return planRequest(`/plan/v2/sweeps/${jobId}`);
+}
+
+export async function cancelSweepV2(jobId: string): Promise<SweepJob> {
+  return planRequest(`/plan/v2/sweeps/${jobId}/cancel`, { method: "POST" });
+}
+
+// GET /plan/v2/sweeps/{id}/at — the V1-shaped result for one liftoff second.
+export async function sweepDetailV2(jobId: string, liftoffUtc: string): Promise<ProvidedScreenResult & { liftoff_utc: string }> {
+  return planRequest(`/plan/v2/sweeps/${jobId}/at?liftoff_utc=${encodeURIComponent(liftoffUtc)}`);
+}

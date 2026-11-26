@@ -561,11 +561,12 @@ class SweepEngine:
         stats.sort(key=lambda s: (-s[0], s[1]))
         return [self._object_entry(b, d, k, j, n) for n, d, b, k, j in stats[:TOP_OBJECTS_CAP]]
 
-    def closest_per_second(self) -> tuple[list, list, dict]:
-        """Per liftoff second: the closest sampled approach by a resolved object inside its radius (km, engine
-        distance), the NORAD id of that object, and counts per strip tier. None where no resolved object is inside."""
+    def closest_per_second(self, resolved: bool = True) -> tuple[list, list, dict]:
+        """Per liftoff second: the closest sampled approach (km, engine distance) and its NORAD id, by resolved
+        objects inside their radius (resolved=True) or by unresolved objects within the listing radius
+        (resolved=False, the low-confidence row), and counts per strip tier. None where nothing is inside."""
         r = self.rows
-        res = ~r["unresolved"]
+        res = ~r["unresolved"] if resolved else r["unresolved"]
         k, d, b = r["k"][res], r["d"][res], r["b"][res]
         dist: list = [None] * (self.K + 1)
         norad: list = [None] * (self.K + 1)
@@ -592,6 +593,19 @@ class SweepEngine:
     def summary(self) -> dict:
         total = self.K + 1
         closest_km, closest_norad, closest_tiers = self.closest_per_second()
+        low_km, low_norad, low_tiers = self.closest_per_second(resolved=False)
+        runs: list = []
+        for v in self.verdict:
+            if runs and runs[-1][0] == v:
+                runs[-1][1] += 1
+            else:
+                runs.append([v, 1])
+        lookup: dict = {}
+        by_norad = {rec["norad_id"]: (b, rec) for b, rec in enumerate(self.band)}
+        for n in {x for x in closest_norad + low_norad if x is not None}:
+            b, rec = by_norad[n]
+            lookup[str(n)] = {"name": rec.get("name"), "object_type": rec.get("object_type"),
+                              "unbounded": self.info[b].unbounded}
         counts = {v: int((self.verdict == v).sum()) for v in ("CLOSE_APPROACH", "CANNOT_SCREEN", "CLEAR")}
         res_rows = ~self.rows["unresolved"]
         blocked, blocked_total = self._intervals(self.close & (self.verdict == "CLOSE_APPROACH"), res_rows)
@@ -665,6 +679,13 @@ class SweepEngine:
                          "element set ≤ 14 days old, inside its screening radius; null where none is inside. Engine "
                          "distance; the per-liftoff detail gives the V1 value."),
                 "km": closest_km, "norad_id": closest_norad, "tiers": closest_tiers},
+            "low_confidence_closest_per_second": {
+                "note": ("Per liftoff second: closest sampled approach (km) by an UNRESOLVED object (stale, manoeuvring "
+                         "or drag-affected, or radius over 300 km) within the 75 km listing radius; low confidence, "
+                         "never blocking; null where none."),
+                "km": low_km, "norad_id": low_norad, "tiers": low_tiers},
+            "verdict_runs": runs,
+            "objects_lookup": lookup,
             "unresolved_total": len(unresolved), "unresolved": unresolved[:500],
             "unresolved_banner": cannot_be_clear_banner(unresolved, self.max_age),
             "unresolved_by_category": category_counts(unresolved),

@@ -38,3 +38,7 @@ data/raw/
 
 # --- Owner design references (never committed) ---
 design_ref/
+
+# Plan V2 frontend checks and dev-only screenshot fixtures
+frontend/.check-build/
+frontend/dev-fixtures/

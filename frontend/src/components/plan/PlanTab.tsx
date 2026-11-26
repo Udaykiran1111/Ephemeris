@@ -13,6 +13,7 @@ import {
   validateOemFile,
 } from "../../api";
 import LaunchPlanPanel from "../LaunchPlanPanel";
+import SweepPanel from "./SweepPanel";
 import { exampleTrajectory, validateProvidedText } from "./providedValidation";
 
 /**
@@ -68,6 +69,7 @@ function Row({ k, v, title }: { k: string; v: React.ReactNode; title?: string })
 }
 
 export default function PlanTab() {
+  const [mode, setMode] = useState<"locked" | "sliding">("locked");
   const [text, setText] = useState("");
   const [result, setResult] = useState<ProvidedScreenResult | null>(null);
   const [serverIssues, setServerIssues] = useState<string[]>([]);
@@ -167,14 +169,25 @@ export default function PlanTab() {
         <div>
           <h2 className="text-[16px] font-semibold text-white">Launch screening · provided trajectory</h2>
           <p className="text-[11.5px] text-gray-400 mt-0.5">
-            Screen one supplied TEME trajectory against the public catalogue at its reference epoch.
+            {mode === "locked"
+              ? "Screen one supplied TEME trajectory against the public catalogue at its reference epoch."
+              : "Planning pre-check: sweep every liftoff second of a window for an Earth-fixed, launch-relative trajectory."}
           </p>
+          <div className="mt-2 inline-flex rounded-md border border-white/15 overflow-hidden text-[11px]" role="tablist" aria-label="Input mode">
+            {([["locked", "Locked time (V1 TEME / OEM)"], ["sliding", "Sliding window (V2 Earth-fixed)"]] as const).map(([m, label]) => (
+              <button key={m} role="tab" aria-selected={mode === m} onClick={() => setMode(m)}
+                      className={`px-2.5 py-1 ${mode === m ? "bg-white/15 text-white" : "text-gray-400 hover:text-white"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
         <span className="text-[10.5px] text-gray-400 border border-white/15 rounded-md px-2 py-1 shrink-0">
           TLE-based screening, not operational
         </span>
       </header>
 
+      {mode === "sliding" ? <SweepPanel /> : (
       <div className="flex-1 min-h-0 grid grid-cols-[440px_1fr] gap-5 pt-4">
         {/* ── Input column ── */}
         <div className="min-h-0 overflow-y-auto panel-scroll pr-1 pt-0.5 pb-2 space-y-3">
@@ -550,6 +563,7 @@ export default function PlanTab() {
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

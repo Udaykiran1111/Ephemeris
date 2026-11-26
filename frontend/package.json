@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "build": "npm run check && tsc -b && vite build",
+    "preview": "vite preview",
+    "check": "tsc -p tsconfig.check.json && node scripts/run-checks.cjs"
   },
   "dependencies": {
     "three": "^0.164.0",

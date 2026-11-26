@@ -10,6 +10,8 @@ const Docs = lazy(() => import("./pages/Docs"));
 const Status = lazy(() => import("./pages/Status"));
 const Changelog = lazy(() => import("./pages/Changelog"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
+// Development only: Plan V2 strip preview for screenshots (removed from production builds).
+const SweepPreview = import.meta.env.DEV ? lazy(() => import("./dev/SweepPreview")) : null;
 
 function AppShell() {
   const token = localStorage.getItem("ephemeris_token");
@@ -37,6 +39,7 @@ export default function App() {
           <Route path="/status" element={<Status />} />
           <Route path="/changelog" element={<Changelog />} />
           <Route path="/app" element={<AppShell />} />
+          {SweepPreview && <Route path="/dev/sweep-preview" element={<SweepPreview />} />}
         </Routes>
       </Suspense>
     </BrowserRouter>

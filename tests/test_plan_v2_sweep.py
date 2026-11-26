@@ -263,6 +263,19 @@ class Summary(unittest.TestCase):
                 self.assertIsNone(v)                           # unresolved (low-confidence) objects never count
         self.assertEqual(c["tiers"]["none_inside_radius"], 601 - self.s["liftoff_seconds"]["CLOSE_APPROACH"])
 
+    def test_ui_fields(self):
+        runs = self.s["verdict_runs"]
+        self.assertEqual(sum(n for _, n in runs), 601)
+        expanded = [v for v, n in runs for _ in range(n)]
+        self.assertEqual(expanded, list(self.eng.verdict))
+        low = self.s["low_confidence_closest_per_second"]
+        self.assertEqual(len(low["km"]), 601)
+        for k, v in enumerate(low["km"]):
+            if v is not None:
+                self.assertTrue(self.eng.low[k])
+        for n in [x for x in self.s["closest_approach_per_second"]["norad_id"] + low["norad_id"] if x is not None]:
+            self.assertIn(str(n), self.s["objects_lookup"])
+
     def test_wording_lint(self):
         texts = list(strings(self.s)) + list(strings(self.eng.detail(110))) + list(strings(self.eng.detail(0)))
         offending = [t for t in texts if FORBIDDEN.search(t)]
