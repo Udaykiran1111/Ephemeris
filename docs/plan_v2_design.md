@@ -1,6 +1,6 @@
 # Plan V2: launch-time sliding (design, not built)
 
-Status: **decisions D1–D9 taken by the owner on 2026-11-26** (section 8.2). B1 (V2 input) and B2 (frame conversion) are being built; B3 onward wait for review. Written 2026-11-26 on branch `remediation/audit-2026-11`, after migrations 009 and 010 were applied on live.
+Status: **decisions D1–D9 taken by the owner on 2026-11-26** (section 8.2). B1 (V2 input) and B2 (frame conversion) are built; B3 onward wait for review. Written 2026-11-26 on branch `remediation/audit-2026-11`, after migrations 009 and 010 were applied on live.
 
 Inputs read: `docs/PLAN_AND_STATE.md` (standing rules), `docs/step14_spacetrack_plan.md`, `docs/step16_report.md`, `docs/step9_final_report.md`, plus the current Plan code (`backend/plan/provided_screen.py`, `conjunction.py`, `models.py`, `backend/propagation.py`, migration 007).
 
@@ -111,7 +111,7 @@ v_TEME = R3(−θ) · (v_PEF + ω⊕ × r_PEF)            ω⊕ = 7.292115146706
 
 **EOP source (open decision D1):**
 
-- **Option A, no EOP. Chosen (D1).** DUT1 = 0, xp = yp = 0. The conversion error is then bounded by **≤ 0.5 km in LEO** from DUT1, plus ≤ 15 m from polar motion. **Every V2 result states this bound.**
+- **Option A, no EOP. Chosen (D1).** DUT1 = 0, xp = yp = 0. The bound is 0.9 s × ω⊕ × r plus 0.6″ × r, where r is the trajectory's largest distance from the Earth's centre. It is **about 0.48 km at r = 7,000 km (about 620 km altitude) and 0.57 km at 2,000 km altitude.** **Every V2 result states the computed bound** (`frames.no_eop_bound`). *Correction found in B2:* the earlier wording "≤ 0.5 km in LEO" holds only below about 900 km altitude; see `docs/plan_v2_b2_frames_report.md`.
 - **Option B (not chosen), one approved download of IERS `finals2000A.all` (Bulletin A, including predictions).**
   - Stored under `data/raw/iers/` and recorded in `ingestion_runs` like any other fetch.
   - Refreshed weekly by the scheduler, only after separate approval.
@@ -124,7 +124,7 @@ v_TEME = R3(−θ) · (v_PEF + ω⊕ × r_PEF)            ω⊕ = 7.292115146706
 
 | Check | Reference | Tolerance |
 |---|---|---|
-| **Published test vector** | Vallado 2006, the ITRF ↔ TEME worked example (2004-04-06 07:51:28.386 UTC, with the paper's xp, yp and DUT1). The values will be transcribed from the paper at build step B2 and cited with page number; they are not quoted here from memory. | position ≤ **1 m**, velocity ≤ **1 mm/s** |
+| **Published test vector** | Vallado 2006, the ITRF ↔ TEME worked example (2004-04-06 07:51:28.386 UTC, with the paper's xp, yp and DUT1). Done in B2: the state vectors were transcribed from astropy's copy of the paper's Appendix C example (the paper itself was not opened, no network), and the example's EOP values were recalled from Vallado's Example 3-15; the 6-mm match is the evidence they are right (`docs/plan_v2_b2_frames_report.md`). | position ≤ **1 m**, velocity ≤ **1 mm/s** |
 | **Second implementation** | astropy `ITRS → TEME` (dev-only, offline, bundled IERS-B), 1,000 random states between 0 and 3,000 km altitude, with times spread over 2020–2026 | ≤ **1 m** and ≤ 1 mm/s with the same EOP fed to both |
 | **Round trip** | ITRF → TEME → ITRF | ≤ 1 mm |
 | **Physical sanity** | A point fixed on the pad: its TEME speed must equal ω⊕ × r × cos φ (about 0.408 km/s at Cape Canaveral) and turn through 360° in one sidereal day | ≤ 1 mm/s; ≤ 1 m after 1 day |
@@ -133,7 +133,7 @@ v_TEME = R3(−θ) · (v_PEF + ω⊕ × r_PEF)            ω⊕ = 7.292115146706
 
 ### 2.5 What accuracy we can honestly claim
 
-- **The conversion:** < 1 m with EOP (Option B), ≤ 0.5 km in LEO without it (Option A). Both are verified against the references above.
+- **The conversion:** < 1 m with EOP (Option B, not chosen). Without EOP (Option A, chosen) it is within the computed bound: about 0.48 km at 7,000 km from the Earth's centre, 0.57 km at 2,000 km altitude. Both are verified against the references above (B2: measured worst case 94 % of the bound).
 - **The conversion is not the limiting error, by a wide margin.**
   - SGP4 catalogue positions carry errors of the order of 1 km at epoch, growing by kilometres per day in LEO, and more for low-perigee debris. These are literature orders of magnitude; section 4 replaces them with our own measured numbers.
   - The supplier's trajectory has dispersions we know nothing about.
@@ -237,7 +237,7 @@ B4 reports **both** estimated and measured times for this machine (12 cores) and
   "warning": "<18 SDS wording from docs/step14_spacetrack_plan.md §4>",
   "trajectory_sha256": "…", "synthetic": false,
   "window_utc": {"start": "…", "end": "…"}, "liftoff_step_s": 1, "screen_step_s": 1,
-  "frame_conversion": {"eop": "none", "bound_m": 460},
+  "frame_conversion": {"eop": "none", "position_bound_m": 480, "statement": "…"},
   "radius_model": "radius-v3 (floor 75 km; age term …)",
   "data_scope": "shared", "element_sources": {"celestrak": 19480},
   "window_outcome": "CANNOT_SCREEN",
@@ -370,7 +370,7 @@ The Plan tab gets an input toggle: **"Locked time (V1 TEME / OEM)"** or **"Slidi
 │ Liftoff time inspector: [14:22:18] → V1-style result for that liftoff               │
 │ Not screened: 15,816 catalogued object(s) … have no element set in Ephemeris …      │
 │ Screened at 1-s steps (Hermite-interpolated); frame conversion without EOP          │
-│ (≤ 0.5 km); radius-v3; catalogue as of 2026-11-26 06:25 UTC.                        │
+│ (≤ 480 m here); radius-v3; catalogue as of 2026-11-26 06:25 UTC.                    │
 └─────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -431,7 +431,7 @@ The Plan tab gets an input toggle: **"Locked time (V1 TEME / OEM)"** or **"Slidi
   - real altitude profiles against the band prefilter;
   - whether real providers can actually state a validity window.
 - **A past launch with published states**, compared with the first catalogued element set of the launched object, would give an **end-to-end check** of the frame, time and liftoff handling. Agreement within a few km at insertion would catch sign or rotation errors that unit tests share with the code. Public sources are rare; the owner may have one.
-- **Real EOP (Option B)** would remove the ≤ 0.5 km bound.
+- **Real EOP (Option B)** would remove the no-EOP bound (about 0.5 km).
 - **Historical element sets around a known event** (Iridium/Cosmos) would give the only "known case" check of the radius that uses real objects.
 
 ---
@@ -445,7 +445,7 @@ The Plan tab gets an input toggle: **"Locked time (V1 TEME / OEM)"** or **"Slidi
 | An open interval is read as permission to launch | Wording rules, no green, cannot-be-CLEAR banner, 18 SDS warning above every result, "planning pre-check" label |
 | Fixed-azimuth assumption is wrong for the supplier's mission | `trajectory_kind` must be stated; the window is limited to the supplier's declared validity; the assumption is printed on input and result |
 | Frame mislabelled by the supplier | Site-distance and \|v₀\| checks; strict frame labels |
-| No EOP | Bound stated in every result (≤ 0.5 km LEO); Option B on approval |
+| No EOP | Computed bound stated in every result (about 0.48 km at 7,000 km); Option B on approval |
 | Fast passes missed between samples | 1-s grid (interpolated or required); step stated in the result |
 | Compute or memory runaway (24 h windows, owner scope 30k+) | Limits, one sweep at a time, blocked τ processing, cancellation, B4 measurement before limits are fixed |
 | Future windows with ageing elements | 7-day lead limit; the 14-day rule is evaluated at window end + duration; re-run advice in the result |
@@ -458,7 +458,7 @@ The Plan tab gets an input toggle: **"Locked time (V1 TEME / OEM)"** or **"Slidi
 
 | # | Decision | Owner's decision |
 |---|---|---|
-| D1 | EOP: none (≤ 0.5 km bound) or one approved IERS `finals2000A.all` download + weekly refresh | **None.** The ≤ 0.5 km bound is stated in every result. |
+| D1 | EOP: none (≤ 0.5 km bound) or one approved IERS `finals2000A.all` download + weekly refresh | **None.** The bound is stated in every result: the computed figure for the trajectory, not a flat 0.5 km (B2 correction). |
 | D2 | astropy as a **dev-only, offline** test reference (`requirements-dev.txt`, `auto_download` off) | **Yes**: test-only, offline, `auto_download` off. pip is the only network use. |
 | D3 | Hermite interpolation to 1 s, or require suppliers to send 1-s samples | **Interpolate to 1 s**, with the self-check. |
 | D4 | Limits: window ≤ 6 h, duration ≤ 3,600 s, lead ≤ 7 d, step 1 s | **As proposed.** Added: the window limit is configurable per deployment; B4 also reports a 2-core, 12 GB machine (workers = 2). |

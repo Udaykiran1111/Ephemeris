@@ -6,9 +6,10 @@ liftoff) from a deterministic *kinematic* profile. It exists only to exercise th
 format, the frame conversion and (later) the window sweep. It is not physics:
 
   * the Earth-fixed path is a great circle from the site along a fixed azimuth;
-  * altitude rises with a smoothstep from the site height to `target_alt_km` by
-    `insertion_s`, then stays constant (coast);
-  * the downrange angular rate rises with the same smoothstep from 0 to a final rate
+  * altitude rises with a smootherstep (6x^5 - 15x^4 + 10x^3: velocity and acceleration
+    continuous, so there is no jump at insertion) from the site height to
+    `target_alt_km` by `insertion_s`, then stays constant (coast);
+  * the downrange angular rate rises with the same smootherstep from 0 to a final rate
     chosen so that the inertial speed at insertion is roughly circular, then stays
     constant. A real orbit is not a great circle in the rotating frame.
 
@@ -39,18 +40,9 @@ def _norm(v):
     return [c / n for c in v]
 
 
-def synthetic_ascent(
-    *,
-    site: dict | None = None,
-    azimuth_deg: float = 90.0,
-    target_alt_km: float = 550.0,
-    insertion_s: float = 540.0,
-    duration_s: float = 900.0,
-    step_s: float = 1.0,
-    window_start: datetime = datetime(2027, 1, 10, 14, 0, tzinfo=timezone.utc),
-    window_hours: float = 2.0,
-) -> dict:
-    """Return a V2 document (a dict). SYNTHETIC: see the module docstring."""
+def make_profile(*, site: dict | None = None, azimuth_deg: float = 90.0, target_alt_km: float = 550.0,
+                 insertion_s: float = 540.0):
+    """The analytic SYNTHETIC state function t -> (pos_ecef_km, vel_ecef_kms), and the site's ECEF position."""
     site = dict(site or DEFAULT_SITE)
     r0 = geodetic_to_ecef_km(site["lat_deg"], site["lon_deg"], site["alt_m"])
     r0_mag = math.sqrt(sum(c * c for c in r0))
@@ -69,12 +61,12 @@ def synthetic_ascent(
 
     def profile(t: float):
         x = min(t / insertion_s, 1.0)
-        smooth = 3 * x * x - 2 * x ** 3
-        dsmooth = (6 * x - 6 * x * x) / insertion_s if t < insertion_s else 0.0
+        smooth = 6 * x ** 5 - 15 * x ** 4 + 10 * x ** 3
+        dsmooth = 30 * x * x * (x - 1.0) ** 2 / insertion_s if t < insertion_s else 0.0
         R = r0_mag + target_alt_km * smooth
         dR = target_alt_km * dsmooth
         if t < insertion_s:
-            s = rate_final * insertion_s * (x ** 3 - x ** 4 / 2.0)
+            s = rate_final * insertion_s * (x ** 6 - 3 * x ** 5 + 2.5 * x ** 4)
             ds = rate_final * smooth
         else:
             s = rate_final * insertion_s * 0.5 + rate_final * (t - insertion_s)
@@ -86,6 +78,24 @@ def synthetic_ascent(
         vel = [dR * c + R * dc for c, dc in zip(u, du)]
         return pos, vel
 
+    return profile, r0
+
+
+def synthetic_ascent(
+    *,
+    site: dict | None = None,
+    azimuth_deg: float = 90.0,
+    target_alt_km: float = 550.0,
+    insertion_s: float = 540.0,
+    duration_s: float = 900.0,
+    step_s: float = 1.0,
+    window_start: datetime = datetime(2027, 1, 10, 14, 0, tzinfo=timezone.utc),
+    window_hours: float = 2.0,
+) -> dict:
+    """Return a V2 document (a dict). SYNTHETIC: see the module docstring."""
+    site = dict(site or DEFAULT_SITE)
+    profile, r0 = make_profile(site=site, azimuth_deg=azimuth_deg, target_alt_km=target_alt_km,
+                               insertion_s=insertion_s)
     points = []
     n = int(round(duration_s / step_s))
     for i in range(n + 1):

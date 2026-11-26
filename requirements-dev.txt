@@ -1,0 +1,7 @@
+# Development and test-only dependencies (never installed in the API image or the deployment).
+# astropy: offline reference for the Plan V2 frame-conversion tests (owner decision D2).
+# Tests set astropy.utils.iers.conf.auto_download = False and refuse sockets while it runs;
+# it uses only the IERS tables bundled in astropy-iers-data (pinned so results are reproducible).
+-r requirements.txt
+astropy==8.0.3
+astropy-iers-data==0.2026.11.23.0.35.53
