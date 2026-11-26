@@ -364,21 +364,10 @@ class Endpoint(unittest.TestCase):
     def test_requires_token(self):
         self.assertEqual(self.post({"liftoff_utc": "2027-01-10T14:30:00Z", "trajectory": DOC_15S}, auth=False).status_code, 401)
 
-    def test_invalid_trajectory_422(self):
-        bad = copy.deepcopy(DOC_15S)
-        bad["reference_frame"] = "TEME"
-        r = self.post({"liftoff_utc": "2027-01-10T14:30:00Z", "trajectory": bad})
-        self.assertEqual(r.status_code, 422)
-        self.assertIn("reference_frame", json.dumps(r.json()))
-
-    def test_liftoff_outside_window_refused_before_any_db_read(self):
-        r = self.post({"liftoff_utc": "2027-01-10T18:00:00Z", "trajectory": DOC_15S})
-        self.assertEqual(r.status_code, 422)                    # the DB pool is not started: no read happened
-        self.assertIn("outside the supplier's declared window", json.dumps(r.json()))
-
-    def test_naive_liftoff_refused(self):
-        r = self.post({"liftoff_utc": "2027-01-10T14:30:00", "trajectory": DOC_15S})
-        self.assertEqual(r.status_code, 422)
+    def test_disabled_with_503(self):
+        r = self.post({"liftoff_utc": "2027-01-10T14:30:00Z", "trajectory": DOC_15S})
+        self.assertEqual(r.status_code, 503)
+        self.assertIn("sweep engine", json.dumps(r.json()))
 
 
 if __name__ == "__main__":

@@ -403,6 +403,11 @@ async def validate_trajectory_v2(request: Request) -> dict:
 from datetime import datetime  # noqa: E402
 
 
+V2_SCREEN_DISABLED = (
+    "The single-liftoff V2 screen is temporarily disabled: it would block the API for several minutes. "
+    "It will run through the sweep engine in worker processes after Plan V2 step B5.")
+
+
 class V2ScreenRequest(BaseModel):
     name: str = _Field(default="provided-trajectory-v2", max_length=120)
     liftoff_utc: datetime
@@ -417,7 +422,12 @@ async def screen_trajectory_v2(body: V2ScreenRequest, response: Response,
     Converts the Earth-fixed states to TEME at that liftoff (1-s Hermite grid, no EOP: the bound is
     stated) and runs the unchanged V1 screen. Read-only; nothing is stored. 422 with reasons when the
     file is invalid or cannot be screened at that time.
+
+    DISABLED (owner decision 2026-11-26): the V1 path runs on the API event loop and a 1-s V2 screen
+    blocks the whole API for minutes (docs/plan_v2_b4_report.md section 0). Returns 503 until B5 routes
+    the single-liftoff screen through the sweep engine in worker processes.
     """
+    raise HTTPException(503, V2_SCREEN_DISABLED)
     from backend.plan.screen_v2 import V2ScreenRefused, check_liftoff, screen_v2_at_liftoff
     from backend.plan.trajectory_v2 import V2Result, validate_v2_document
 
