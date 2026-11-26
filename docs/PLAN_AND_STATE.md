@@ -1,6 +1,6 @@
 # Ephemeris remediation — plan and current state
 
-Last updated: 2026-11-24 (Asia/Kolkata), after Step 9. Branch: `remediation/audit-2026-11`.
+Last updated: 2026-11-24 (Asia/Kolkata), after Step 9; § 5 and § 7 edited 2026-11-26 (object colours, storage trims, leap-second table). Branch: `remediation/audit-2026-11`.
 Read this first when resuming. Background audit: `arectretrue/` (read-only evidence).
 Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `docs/step4b_synthetic_alerts.md`, `docs/step5_assistant_not_found.md`, `docs/step6_catalog_counts.md`, `docs/step8a_charts_pdf_labels.md`, `docs/step8b_shell.md`, `docs/step8b2_shell_all_tabs.md`, `docs/step8c_scrubber_plan.md`, `docs/step8c2_satcat_refresh.md`, `docs/step8c3_targeted_fetch.md`, `docs/step8c4_unresolved_objects.md`, `docs/step7_oem_persistence.md`, `docs/scheduler.md`, `docs/step9_final_report.md`, `docs/earth_textures.md`, `docs/tmp_classification.md`.
 
@@ -111,6 +111,8 @@ Backups (outside the repo, never delete): `D:\Downloads\backups\`
 | Parked: breakup-event replay | Time slider over the Fengyun-1C, Cosmos 2251 and Iridium 33 debris groups we already fetch; labelled **"reconstruction"** (fragments back-propagated from today's element sets, not observed positions at the time). |
 | Parked: "fragment of …" popup | Clicking a debris object shows its parent event/object (from the debris group and international designator). |
 | Parked: data-sources panel | Visible panel listing every source (CelesTrak, Space-Track if used, NASA imagery), freshness and attribution, with the line **"Not for safety-of-life use."** |
+| Parked: storage trims (migration 012, not urgent) | Measured 2026-11-26 (read-only): in all 73,453 OMM rows, `tle_history.raw_payload` is byte-identical to `omm` (545 bytes each, about 44 % of a new row's 1,246 bytes). `idx_tle_entity_epoch (entity_id, epoch DESC)` duplicates the unique `tle_history_entity_id_epoch_key (entity_id, epoch)` (31 MB vs 32 MB; a btree is readable in both directions). Plan for migration 012, with options: (a) stop writing `raw_payload` for new OMM rows (the column is NOT NULL today, so either make it nullable or store `'{}'`), keeping the provenance hash so the original bytes stay verifiable; (b) drop the duplicate index after checking the query plans that use it; (c) leave existing rows untouched (rows are never modified). SQL shown first, scratch-tested, dump before any live apply. Cuts the projected 12-month growth (9–16 GB) by about 40 %. |
+| Leap-second table expires 2027-06-28 | `backend/plan/frames.py` (`TAI_UTC_STEPS`, `LEAP_TABLE_EXPIRES`) comes from IERS `Leap_Second.dat`, which expires on 28 June 2027. After that, V2 conversions for later windows are refused. Update it from the next IERS Bulletin C before then. This is a code change; fetching the bulletin is a network request and needs approval. |
 | Parked: live position refresh | Refresh positions on a timer while the view is visible (Landing already does 30 s; extend to the Global tab), within the perf budget. |
 
 ---
@@ -134,7 +136,12 @@ Nothing here is started. These come after the Space-Track data work (`docs/step1
 | Scrubber | Play/pause button, and speeds 1x / 10x / 100x. |
 | Panels | Hairline borders and a light blur behind panels. |
 | Tool rail | Tooltips that show each tool's keyboard shortcut. |
-| Object colours | Payloads blue, debris amber, rocket bodies grey. Severity colours stay a separate palette and are never reused for object types. Colour is never the only cue: always with an icon or text. |
+| Object colours | **Payloads white, debris red (coral), rocket bodies blue** (replaces blue / amber / grey; owner decision 2026-11-26). Proposed values, to be confirmed on the rendered globe: payload `#ffffff`, debris coral `#ff8fab`, rocket body `#6cb4ff`. Constraints: |
+| … debris red ≠ severity red | The debris coral must be a distinct coral tone, **never the alert-severity red**. Severity keeps its own palette (today critical `#e66767`, high `#ec835a` in `SidePanel.tsx`), its own icons and its hatch pattern, and is never reused for object types. Measured (CIELAB ΔE76): `#ff8fab` is ΔE 24 from critical and 37 from high. Rejected: `#ff8a80` (classic coral) at ΔE 12 from critical, too close. Re-check if either palette changes. |
+| … colour never the only cue | Every object-type colour comes with a legend entry, an icon or text (Objects panel rows, tooltips, selected-object header). |
+| … white on the day side | White dots get a faint dark outline or glow (for example a 1 px rgba(0,0,0,0.6) ring) so they stay visible over clouds and ice on the day side. Check on the 4k/8k day texture over Antarctica and a cloud band. |
+| … one source for the colours | The globe, the legend and the Objects panel dots use the same constants, so they always match. A test or lint should fail if they diverge. |
+| … contrast on pure black | Measured against `#000000` (WCAG relative-luminance ratio): white 21:1, `#ff8fab` 9.8:1, `#6cb4ff` 9.6:1. All above 7:1. Re-measure with the final values and on the night-side texture. |
 | Globe | Atmosphere rim glow and far-side dimming, **only if `docs/perf_budget.md` still passes** with them on. |
 | Scrubber event ticks | Ticks only for real saved screens and real alerts; no placeholder or demo ticks. |
 | Alert pill wording | Never show a collision probability. Use "inside screening radius". |
