@@ -397,6 +397,53 @@ The Plan tab gets an input toggle: **"Locked time (V1 TEME / OEM)"** or **"Slidi
 - **Synthetic input.** A "SYNTHETIC TRAJECTORY" header shows on every view of a synthetic run.
 - **Nothing on the globe in V2.0.** Drawing the swept ground path on the globe is a parked item, because it would need its own performance check.
 
+### 6.1 Window strip with distance tiers (B7 design, owner request 2026-11-26)
+
+**Data source:** the sweep summary's `closest_approach_per_second`. For each liftoff second it holds the closest sampled approach (km) by a **resolved** object inside its radius, plus that object's NORAD id. Unresolved (low-confidence) objects never feed it; they have their own row. It also holds tier counts.
+
+**Tiers inside the radius, one cell per liftoff second:**
+
+| Tier | Closest approach | Pattern (density carries the meaning) | Text label (legend, tooltip, screen reader) |
+|---|---|---|---|
+| A | < 10 km | dense cross-hatch, 2 px spacing | "inside radius: under 10 km" |
+| B | 10–25 km | diagonal hatch, 4 px spacing | "inside radius: 10–25 km" |
+| C | 25 km to the radius (75 km for fresh sets, wider for older) | sparse diagonal hatch, 8 px spacing | "inside radius: 25 km to radius" |
+| — | No resolved object inside the radius, but unresolved objects in band | dotted outline, no fill | "cannot be CLEAR: unresolved objects" |
+| — | CLEAR | plain neutral slate, no pattern | "no qualifying encounter at this sampling resolution" |
+
+**Rules:**
+- **Colour is secondary, and never green.** Tiers A–C use the alert palette's warm tones as an extra cue: A `#e66767`, B `#ec835a`, C a desaturated sand. Every meaning is also carried by the hatch density and the text. The object-type coral `#ff8fab` (§ 7 of PLAN_AND_STATE) is not used here. CLEAR is neutral slate.
+- **Words:** never "safe", "cleared", "go", "no-go" or "window open". The legend title is "Closest approach inside the screening radius, per liftoff second".
+- **Rows:**
+  1. the tier strip;
+  2. a separate **low-confidence** row (sparse dots, labelled "stale elements – low confidence; never blocking");
+  3. a time axis in UTC with tabular numerals and IST as a secondary label.
+- **Scale:** at up to 21,601 seconds (6 h) the strip is drawn on a canvas. Where one pixel covers several seconds, it shows the **closest** of them (the worst tier), and the tooltip says "N seconds in this pixel; closest X km". Zooming to a selection re-renders at one second per pixel or wider.
+- **Interaction:** clicking or keyboard-focusing a cell opens the per-liftoff detail (`GET /plan/v2/sweeps/{id}/at`). It shows the V1-shaped result, the 18 SDS warning repeated above it, and the objects.
+- **Headline** (same text as the summary): the counts per tier and per verdict, with the share of seconds in each. Above the strip: the 18 SDS warning, the "Planning pre-check" label and the cannot-be-CLEAR banner.
+
+```
+Closest approach inside the screening radius, per liftoff second  (00:00–02:00 UTC · 7,201 s)
+▓▓▒▒░░░░▒▓░░░░▒▒░░·░░░▒▒▒░░░░▓░░▒░░░░░░▒▒░░░░░▓▒░░░░░░▒░░░░░▒▒░░░░░░░░░▓░░░░░░▒░░░
+ ▓ under 10 km   ▒ 10–25 km   ░ 25 km to radius   · cannot be CLEAR (unresolved)   (no fill) no qualifying encounter
+  low confidence: ·   ··        ·            ·      ·
+00:00       00:20       00:40       01:00       01:20       01:40       02:00 UTC
+```
+
+**Checked against the live synthetic 550 km sweep** (2026-11-26, read-only, nothing stored):
+
+| Tier | Liftoff seconds | Share |
+|---|---:|---:|
+| A: under 10 km | 427 | 5.9 % |
+| B: 10–25 km | 2,195 | 30.5 % |
+| C: 25 km to radius | 4,566 | 63.4 % |
+| no resolved object inside | 13 | 0.2 % |
+
+- The closest approach per second has a median of 30.2 km (minimum 1.1, 90th percentile 50.4, maximum 74.3 km).
+- Tier-A runs are short: 133 runs, the longest 7 s.
+
+So even when 99.8 % of the window is blocked, the tiers separate the seconds; the strip shows that instead of one solid bar.
+
 ---
 
 ## 7. Test plan

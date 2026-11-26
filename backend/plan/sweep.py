@@ -537,8 +537,37 @@ class SweepEngine:
         stats.sort(key=lambda s: (-s[0], s[1]))
         return [self._object_entry(b, d, k, j, n) for n, d, b, k, j in stats[:TOP_OBJECTS_CAP]]
 
+    def closest_per_second(self) -> tuple[list, list, dict]:
+        """Per liftoff second: the closest sampled approach by a resolved object inside its radius (km, engine
+        distance), the NORAD id of that object, and counts per strip tier. None where no resolved object is inside."""
+        r = self.rows
+        res = ~r["unresolved"]
+        k, d, b = r["k"][res], r["d"][res], r["b"][res]
+        dist: list = [None] * (self.K + 1)
+        norad: list = [None] * (self.K + 1)
+        if len(k):
+            order = np.lexsort((d, k))
+            ks = k[order]
+            first = np.ones(len(ks), dtype=bool)
+            first[1:] = ks[1:] != ks[:-1]
+            for i in order[first]:
+                dist[int(k[i])] = round(float(d[i]), 3)
+                norad[int(k[i])] = self.band[int(b[i])]["norad_id"]
+        tiers = {"under_10_km": 0, "10_to_25_km": 0, "25_km_to_radius": 0, "none_inside_radius": 0}
+        for v in dist:
+            if v is None:
+                tiers["none_inside_radius"] += 1
+            elif v < 10.0:
+                tiers["under_10_km"] += 1
+            elif v < 25.0:
+                tiers["10_to_25_km"] += 1
+            else:
+                tiers["25_km_to_radius"] += 1
+        return dist, norad, tiers
+
     def summary(self) -> dict:
         total = self.K + 1
+        closest_km, closest_norad, closest_tiers = self.closest_per_second()
         counts = {v: int((self.verdict == v).sum()) for v in ("CLOSE_APPROACH", "CANNOT_SCREEN", "CLEAR")}
         res_rows = ~self.rows["unresolved"]
         blocked, blocked_total = self._intervals(self.close & (self.verdict == "CLOSE_APPROACH"), res_rows)
@@ -600,6 +629,11 @@ class SweepEngine:
             "low_confidence_note": ("Approaches by unresolved objects (element sets older than 14 days, or otherwise "
                                     "unresolved): low confidence; they never set a verdict on their own."),
             "top_close_approach_objects": self._top_objects(res_rows),
+            "closest_approach_per_second": {
+                "note": ("Per liftoff second from the window start: closest sampled approach (km) by an object with an "
+                         "element set ≤ 14 days old, inside its screening radius; null where none is inside. Engine "
+                         "distance; the per-liftoff detail gives the V1 value."),
+                "km": closest_km, "norad_id": closest_norad, "tiers": closest_tiers},
             "unresolved_total": len(unresolved), "unresolved": unresolved[:500],
             "unresolved_banner": cannot_be_clear_banner(unresolved),
             "not_screened_note": self.ctx0["result"].get("not_screened_note"),

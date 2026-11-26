@@ -246,6 +246,23 @@ class Summary(unittest.TestCase):
         self.assertEqual(self.s["synthetic_banner"], s2.SYNTHETIC_BANNER)
         self.assertIn("computed for", self.s["frame_conversion"]["statement"])
 
+    def test_closest_approach_per_second(self):
+        c = self.s["closest_approach_per_second"]
+        self.assertEqual(len(c["km"]), 601)
+        self.assertEqual(len(c["norad_id"]), 601)
+        self.assertEqual(sum(c["tiers"].values()), 601)
+        for k in range(601):
+            v = c["km"][k]
+            if self.eng.verdict[k] == "CLOSE_APPROACH":
+                self.assertIsNotNone(v)
+                resolved = [e for e in self.eng.detail(k)["encounters"]] if k % 50 == 0 else None
+                if resolved:
+                    self.assertAlmostEqual(v, resolved[0]["miss_distance_km"], delta=0.002)
+                    self.assertEqual(c["norad_id"][k], resolved[0]["norad_id"])
+            else:
+                self.assertIsNone(v)                           # unresolved (low-confidence) objects never count
+        self.assertEqual(c["tiers"]["none_inside_radius"], 601 - self.s["liftoff_seconds"]["CLOSE_APPROACH"])
+
     def test_wording_lint(self):
         texts = list(strings(self.s)) + list(strings(self.eng.detail(110))) + list(strings(self.eng.detail(0)))
         offending = [t for t in texts if FORBIDDEN.search(t)]
