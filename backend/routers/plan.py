@@ -400,6 +400,51 @@ async def validate_trajectory_v2(request: Request) -> dict:
     return out
 
 
+from datetime import datetime  # noqa: E402
+
+
+class V2ScreenRequest(BaseModel):
+    name: str = _Field(default="provided-trajectory-v2", max_length=120)
+    liftoff_utc: datetime
+    trajectory: dict
+
+
+@router.post("/v2/screen")
+async def screen_trajectory_v2(body: V2ScreenRequest, response: Response,
+                               authorization: str | None = Header(None)) -> dict:
+    """Screen one Provided Trajectory V2 at one liftoff time inside its declared window (Plan V2, B3).
+
+    Converts the Earth-fixed states to TEME at that liftoff (1-s Hermite grid, no EOP: the bound is
+    stated) and runs the unchanged V1 screen. Read-only; nothing is stored. 422 with reasons when the
+    file is invalid or cannot be screened at that time.
+    """
+    from backend.plan.screen_v2 import V2ScreenRefused, check_liftoff, screen_v2_at_liftoff
+    from backend.plan.trajectory_v2 import V2Result, validate_v2_document
+
+    checked = validate_v2_document(body.trajectory, V2Result())
+    if not checked.ok:
+        raise HTTPException(422, {"errors": checked.as_dict()["errors"], "notes": checked.notes})
+    try:
+        check_liftoff(checked.trajectory, body.liftoff_utc)        # window, UTC, leap seconds: before any DB read
+    except V2ScreenRefused as exc:
+        raise HTTPException(422, {"errors": [str(exc)]})
+    scope = scope_from_authorization(authorization)
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        ingestion = await get_ingestion_status(conn)
+        catalog = await fetch_screening_catalog(conn, scope)
+        feeds = await fetch_feed_context(conn)
+        no_elements = await fetch_no_element_count(conn, body.liftoff_utc, scope)
+    try:
+        result = await screen_v2_at_liftoff(checked.trajectory, body.liftoff_utc, catalog, ingestion,
+                                            name=body.name, feeds=feeds, no_elements=no_elements)
+    except V2ScreenRefused as exc:
+        raise HTTPException(422, {"errors": [str(exc)]})
+    result.update(screen_scope_fields(catalog))
+    response.headers.update(response_headers(result["data_scope"]))
+    return result
+
+
 @router.post("/trajectories")
 async def upload_trajectory(request: Request, format: str = Query(..., pattern="^(oem|json)$"),
                             authorization: str | None = Header(None)) -> dict:
