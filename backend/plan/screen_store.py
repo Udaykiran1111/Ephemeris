@@ -16,6 +16,7 @@ from pydantic import ValidationError
 
 from backend.plan.models import ProvidedTrajectory
 from backend.plan.oem import MAX_FILE_BYTES, parse_oem, sha256_hex
+from backend.plan.trajectory_v2 import WRONG_ENDPOINT_FOR_V2, is_v2_document
 
 SCREENING_MODEL = "provided-screen-v2 (14-day rule; unresolved objects block CLEAR; 75 km gate)"
 FORMATS = {"oem": "OEM", "json": "PROVIDED_JSON"}
@@ -43,6 +44,9 @@ def validate_raw(raw: bytes, fmt: str) -> dict:
         doc = json.loads(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         out["errors"].append(f"Not valid JSON: {exc}")
+        return out
+    if is_v2_document(doc):
+        out["errors"].append(WRONG_ENDPOINT_FOR_V2)
         return out
     try:
         traj = ProvidedTrajectory.model_validate(doc)

@@ -297,7 +297,9 @@ async def export_plan_pdf(body: PlanPdfRequest) -> StreamingResponse:
 
 
 # ─── Provided trajectory V1: single screen at the reference epoch (Step 8c) ────
-from pydantic import BaseModel, Field as _Field  # noqa: E402
+from pydantic import BaseModel, Field as _Field, model_validator  # noqa: E402
+
+from backend.plan.trajectory_v2 import WRONG_ENDPOINT_FOR_V2, is_v2_document, validate_v2  # noqa: E402
 
 from backend.plan.models import ProvidedTrajectory  # noqa: E402
 from backend.plan.provided_screen import (  # noqa: E402
@@ -309,6 +311,14 @@ from pipeline.status import get_ingestion_status  # noqa: E402
 class ProvidedScreenRequest(BaseModel):
     name: str = _Field(default="provided-trajectory", max_length=120)
     trajectory: ProvidedTrajectory
+
+    @model_validator(mode="before")
+    @classmethod
+    def _v2_goes_elsewhere(cls, data):
+        # The V1 model is unchanged; a V2 file only gets a message that names the right endpoint.
+        if isinstance(data, dict) and is_v2_document(data.get("trajectory")):
+            raise ValueError(WRONG_ENDPOINT_FOR_V2)
+        return data
 
 
 @router.post("/provided-trajectory/screen")
@@ -374,6 +384,19 @@ async def validate_oem(request: Request) -> dict:
     raw = await _read_capped(request)
     out = screen_store.validate_raw(raw, "oem")
     out.pop("trajectory", None)              # validation answer only; the upload endpoint stores it
+    return out
+
+
+@router.post("/v2/validate")
+async def validate_trajectory_v2(request: Request) -> dict:
+    """Validate a Provided Trajectory V2 (Earth-fixed, launch-relative JSON) sent as the raw body.
+
+    Stores nothing, converts nothing and screens nothing (Plan V2, Step B1). Every problem is
+    reported together (capped at 50).
+    """
+    raw = await _read_capped(request)
+    out = validate_v2(raw).as_dict()
+    out.pop("trajectory", None)              # validation answer only
     return out
 
 

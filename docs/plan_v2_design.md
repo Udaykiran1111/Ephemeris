@@ -1,6 +1,6 @@
 # Plan V2: launch-time sliding (design, not built)
 
-Status: **plan only.** No code has been written. No network requests were made. Written 2026-11-26 on branch `remediation/audit-2026-11`, after migrations 009 and 010 were applied on live.
+Status: **decisions D1–D9 taken by the owner on 2026-11-26** (section 8.2). B1 (V2 input) and B2 (frame conversion) are being built; B3 onward wait for review. Written 2026-11-26 on branch `remediation/audit-2026-11`, after migrations 009 and 010 were applied on live.
 
 Inputs read: `docs/PLAN_AND_STATE.md` (standing rules), `docs/step14_spacetrack_plan.md`, `docs/step16_report.md`, `docs/step9_final_report.md`, plus the current Plan code (`backend/plan/provided_screen.py`, `conjunction.py`, `models.py`, `backend/propagation.py`, migration 007).
 
@@ -111,14 +111,14 @@ v_TEME = R3(−θ) · (v_PEF + ω⊕ × r_PEF)            ω⊕ = 7.292115146706
 
 **EOP source (open decision D1):**
 
-- **Option A, no EOP (default if nothing is approved).** DUT1 = 0, xp = yp = 0. The conversion error is then bounded by **≤ 0.5 km in LEO** from DUT1, plus ≤ 15 m from polar motion, and the result states it.
-- **Option B, one approved download of IERS `finals2000A.all` (Bulletin A, including predictions).**
+- **Option A, no EOP. Chosen (D1).** DUT1 = 0, xp = yp = 0. The conversion error is then bounded by **≤ 0.5 km in LEO** from DUT1, plus ≤ 15 m from polar motion. **Every V2 result states this bound.**
+- **Option B (not chosen), one approved download of IERS `finals2000A.all` (Bulletin A, including predictions).**
   - Stored under `data/raw/iers/` and recorded in `ingestion_runs` like any other fetch.
   - Refreshed weekly by the scheduler, only after separate approval.
   - Predictions are good to milliseconds a few weeks ahead, so the conversion error drops to **< 1 m**.
   - If the table does not cover τ, Option A's bound is used and stated in the result. It never fails silently.
 
-**Not at runtime:** astropy or skyfield. Astropy would download IERS tables by itself (a network request we have not approved) and adds a large dependency. It is used **only as an offline, dev-only reference** in tests (D2), with `iers.conf.auto_download = False` and its bundled IERS-B table.
+**Not at runtime:** astropy or skyfield. Astropy would download IERS tables by itself (a network request we have not approved) and adds a large dependency. It is used **only as an offline, dev-only reference** in tests (D2, approved), with `iers.conf.auto_download = False` and its bundled IERS-B table. It is pinned in `requirements-dev.txt`, never in `requirements.txt`.
 
 ### 2.4 Independent validation
 
@@ -174,10 +174,10 @@ R_max is the largest radius any object can get (section 4). Every candidate is t
 | Parameter | Proposed |
 |---|---|
 | Liftoff grid | **1 s** internally. Results are reported as intervals at 1-s resolution. |
-| Window length | ≤ **6 h** in V2.0, always also ≤ the declared `valid_liftoff_window_utc`. 24 h is possible (see cost) but should be a later decision. |
+| Window length | ≤ **6 h** by default (D4), always also ≤ the declared `valid_liftoff_window_utc`. **Configurable per deployment** with `EPHEMERIS_PLAN_V2_MAX_WINDOW_HOURS` (accepted 0.5–24; anything else falls back to 6 and is logged). A small deployment (2 cores) should set it lower; B4 recommends the value from measurements. |
 | Lead time | The window must end ≤ **7 days** after the newest successful `active` fetch. Further out, the 14-day rule leaves nothing useful, and the result would mostly be a forecast of stale data. |
 | Trajectory duration | ≤ 3,600 s (section 1) |
-| Concurrency | One sweep at a time for the whole API, with a queue of 1. Analyst token required (as for every `/plan` route). Cancellable. |
+| Concurrency | One sweep at a time for the whole API, with a queue of 1. Analyst token required (as for every `/plan` route). Cancellable. Worker processes set by `EPHEMERIS_PLAN_V2_WORKERS` (default: cores − 2, minimum 1). |
 
 ### 3.3 Sampling inside the trajectory (open decision D3)
 
@@ -206,6 +206,15 @@ Assumptions:
 | Wall time, 10 worker processes over τ blocks | **About 20–40 s for 2 h**; about 1–2 min for 6 h. Owner scope (N = 30k) costs about 1.5× that. |
 | Memory | τ is processed in blocks of 60 s: (N × 60 × 3 doubles) ≈ 29 MB of positions, plus the same for velocities, per worker. The SatrecArray is about 20–30 MB per worker. Peak is **≤ 1 GB** across 10 workers. **No N × T array is ever held whole:** at 2 h × 20k objects it would be 1.9 GB in float32. |
 | Result size | Hits only. Even a busy window holds tens of thousands of (L, object) hits, stored as intervals: kilobytes to a few MB. |
+
+**Smaller machine (owner addition): 2 cores, 12 GB RAM, workers = 2.** Same assumptions, estimates only:
+
+| Window | SGP4 calls (N = 20k) | Estimated wall time | Peak memory |
+|---|---:|---:|---:|
+| 2 h (+ 15 min trajectory) | 1.6 × 10⁸ | **about 1.5–3 min** (half of the 160–320 s single-core figure, plus overhead) | about 0.3 GB (2 workers × about 90 MB + the API) |
+| 6 h (+ 15 min) | 4.5 × 10⁸ | **about 4–8 min** | about 0.3 GB |
+
+B4 reports **both** estimated and measured times for this machine (12 cores) and for a 2-core, 12 GB configuration (workers = 2). The 2-core run is measured on this machine with the worker pool limited to 2 processes and CPU affinity pinned to 2 cores, which is stated as an approximation of a real 2-core host. B4 then recommends a default `EPHEMERIS_PLAN_V2_MAX_WINDOW_HOURS` for each.
 
 **Budget to adopt after B4 measures it.**
 - 2 h of window must finish in ≤ 60 s and ≤ 1 GB.
@@ -443,21 +452,21 @@ The Plan tab gets an input toggle: **"Locked time (V1 TEME / OEM)"** or **"Slidi
 | Space-Track data leaking through sweep results or caches | Scope in every cache and result key; owner results 404 for others; export guard; assistant never reads sweeps |
 | Every LEO window shows CANNOT_SCREEN today (24–72 unresolved) | Stated plainly. Blocked intervals from resolved objects are still useful information. The CelesTrak per-launch fetch (Step 16 plan) and the owner-scope Space-Track pull may reduce the count, but that is not promised. |
 | Six-digit catalogue numbers (CelesTrak ran out of five-digit numbers on 2026-07-11) | Already OMM-only, but numbers > 339,999 are rejected by the sgp4 Alpha-5 limit (existing rule). Such objects count as "not screened" and are named in the result. |
-| Leap second inside the window | Refused with a reason (Bulletin C checked at build time) |
+| Leap second inside the window | Refused with a reason. The leap-second table is a constant with a stated expiry; after the expiry the conversion is refused until the table is updated (no network check at runtime). |
 
-### 8.2 Open decisions for the owner
+### 8.2 Decisions (taken by the owner on 2026-11-26)
 
-| # | Decision | Recommendation |
+| # | Decision | Owner's decision |
 |---|---|---|
-| D1 | EOP: none (≤ 0.5 km bound) or one approved IERS `finals2000A.all` download + weekly refresh | Start with **none**, stated. Approve Option B only if the bound matters to you. |
-| D2 | astropy as a **dev-only, offline** test reference (`requirements-dev.txt`, `auto_download` off) | Yes. It is the independent second implementation. |
-| D3 | Hermite interpolation to 1 s, or require suppliers to send 1-s samples | **Interpolate**, with the self-check. It keeps 15-s files usable. |
-| D4 | Limits: window ≤ 6 h, duration ≤ 3,600 s, lead ≤ 7 d, step 1 s | As proposed. Revisit after B4 measurements. |
-| D5 | Radius: floor 75 km + empirical age term (radius-v3), or keep today's formula | **Floor + empirical**, applied only after the B8 table is reviewed. |
-| D6 | Whether an owner-only Space-Track cross-check of the radius table is wanted (its numbers never ship) | No for now |
-| D7 | Persist sweeps (migration 011, immutable like screens) or keep them in memory only | Persist. Results must be reproducible and tied to a catalogue snapshot. |
-| D8 | Make `valid_liftoff_window_utc` and `trajectory_kind` mandatory | Yes, mandatory |
-| D9 | Optional requests: SOCRATES cross-check, historical 2009 sets | Not needed to ship. Decide after B8. |
+| D1 | EOP: none (≤ 0.5 km bound) or one approved IERS `finals2000A.all` download + weekly refresh | **None.** The ≤ 0.5 km bound is stated in every result. |
+| D2 | astropy as a **dev-only, offline** test reference (`requirements-dev.txt`, `auto_download` off) | **Yes**: test-only, offline, `auto_download` off. pip is the only network use. |
+| D3 | Hermite interpolation to 1 s, or require suppliers to send 1-s samples | **Interpolate to 1 s**, with the self-check. |
+| D4 | Limits: window ≤ 6 h, duration ≤ 3,600 s, lead ≤ 7 d, step 1 s | **As proposed.** Added: the window limit is configurable per deployment; B4 also reports a 2-core, 12 GB machine (workers = 2). |
+| D5 | Radius: floor 75 km + empirical age term (radius-v3), or keep today's formula | **Floor 75 km + empirical term**, applied only after the B8 table is reviewed. |
+| D6 | Whether an owner-only Space-Track cross-check of the radius table is wanted (its numbers never ship) | **No.** |
+| D7 | Persist sweeps (migration 011, immutable like screens) or keep them in memory only | **Persist.** Migration 011 later; SQL shown first. |
+| D8 | Make `valid_liftoff_window_utc` and `trajectory_kind` mandatory | **Mandatory.** |
+| D9 | Optional requests: SOCRATES cross-check, historical 2009 sets | **Not now.** |
 
 ### 8.3 Build order (stop for review after each step)
 
