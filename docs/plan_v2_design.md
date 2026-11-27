@@ -531,6 +531,6 @@ So even when 99.8 % of the window is blocked, the tiers separate the seconds; th
 | **B6** | Migration **011** (V2 trajectories, sweep results, scope columns): SQL shown, scratch-tested, fresh dump, then **wait for approval**; API persistence | After approval |
 | **B7** | UI (section 6), wording lint, headless screenshots | No |
 | **B8** | Radius analysis: read-only consistency table (shared scope); the radius-v3 proposal with numbers; the model change only after approval | Read-only |
-| **B9** | End-to-end on live with the **synthetic** ascent (approved), final report, `PLAN_AND_STATE.md` update | After approval |
+| **B9** | End-to-end on live with the **synthetic** ascent (approved), final report, `PLAN_AND_STATE.md` update. **Done read-only** (2026-11-27): `docs/plan_v2_b9_report.md` | Read-only |
 
 Standing rules apply throughout: no network without approval (IERS, SOCRATES, history), never delete, migration SQL shown before live, dump first, `ENABLE_BACKGROUND_JOBS=false`, secret scan, one commit per step.
