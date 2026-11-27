@@ -32,36 +32,6 @@ def _status_path(name: str) -> Path:
     return LOG_DIR / name
 
 
-async def run_ingestion_background_loop():
-    import httpx
-    from datetime import datetime
-    from ingestion.celestrak_client import CelesTrakClient
-    from ingestion.main import run_ingestion_cycle
-
-    with open(_status_path("background_status.txt"), "w") as f:
-        f.write("Background loop starting...\n")
-
-    client = CelesTrakClient()
-    await asyncio.sleep(30)  # Initial startup delay (staggered)
-    print(f"[{datetime.now().isoformat()}] [INGESTION] Starting initial TLE ingestion cycle after 30s delay...")
-    while True:
-        try:
-            with open(_status_path("background_status.txt"), "a") as f:
-                f.write("Running cycle...\n")
-            pool = get_pool()
-            async with httpx.AsyncClient(timeout=30) as http_client:
-                new_tles = await run_ingestion_cycle(client, http_client, pool)
-            with open(_status_path("background_status.txt"), "a") as f:
-                f.write(f"Cycle complete: {new_tles} new TLEs ingested.\n")
-        except asyncio.CancelledError:
-            break
-        except Exception as e:
-            with open(_status_path("background_status.txt"), "a") as f:
-                f.write(f"Background ingestion loop error: {e}\n")
-        # Poll every 5 minutes
-        await asyncio.sleep(300)
-
-
 async def run_anomaly_background_loop():
     """
     Runs all anomaly detection rules on a 12-hour schedule.
@@ -94,53 +64,6 @@ async def run_anomaly_background_loop():
         # Run every 12 hours
         await asyncio.sleep(12 * 3600)
 
-
-
-
-async def run_satcat_background_loop():
-    """
-    Runs the 24-hour daily SATCAT bulk refresh loop independently of TLE ingestion.
-    Initial run delayed 900 seconds (15 min) after startup to stagger job execution.
-    Includes automated Sanity Gate: aborts refresh if fetched count < 25,000 floor.
-    Delegates pipeline execution to ingestion.satcat_bulk.refresh_satcat_database.
-    """
-    from datetime import datetime
-    import time
-    from ingestion.satcat_bulk import refresh_satcat_database
-    
-    await asyncio.sleep(900)  # Initial startup delay (staggered)
-    print(f"[{datetime.now().isoformat()}] [SATCAT_DAILY] Starting initial daily SATCAT refresh cycle after 900s delay...")
-    
-    while True:
-        try:
-            log_msg = f"[{datetime.now().isoformat()}] Starting 24-hour daily SATCAT refresh cycle...\n"
-            with open(_status_path("satcat_daily_status.txt"), "a") as f:
-                f.write(log_msg)
-            print("[SATCAT_DAILY] Starting 24-hour daily SATCAT refresh cycle...")
-            
-            t0 = time.time()
-            pool = get_pool()
-            result = await refresh_satcat_database(pool, sanity_floor=25000)
-            
-            dt = time.time() - t0
-            success_text = (
-                f"[{datetime.now().isoformat()}] SANITY GATE PASSED ({result['total_fetched']:,} records). "
-                f"Daily SATCAT refresh complete in {dt:.2f}s. Update: {result['update_status']}, Insert: {result['insert_status']}\n"
-            )
-            with open(_status_path("satcat_daily_status.txt"), "a") as f:
-                f.write(success_text)
-            print(f"[SATCAT_DAILY] {success_text.strip()}")
-
-        except asyncio.CancelledError:
-            break
-        except Exception as e:
-            err_log = f"[{datetime.now().isoformat()}] SATCAT daily background loop error: {e}\n"
-            with open(_status_path("satcat_daily_status.txt"), "a") as f:
-                f.write(err_log)
-            print(f"[SATCAT_DAILY] Error: {e}")
-
-        # Sleep for 24 hours (86,400 seconds)
-        await asyncio.sleep(24 * 3600)
 
 
 
@@ -226,12 +149,9 @@ async def lifespan(app: FastAPI):
     from backend.routers.entities import warm_positions_cache
     app.state.positions_warm_task = asyncio.create_task(warm_positions_cache())
 
-    if INGESTION_POLLING_ENABLED:
-        # Unreachable until Step 3 replaces this with the staged OMM pipeline worker.
-        app.state.ingestion_task = asyncio.create_task(run_ingestion_background_loop())
-        app.state.satcat_task = asyncio.create_task(run_satcat_background_loop())
-    else:
-        print("[main] Ingestion polling (TLE + SATCAT) is disabled pending the staged OMM pipeline.")
+    # The API never fetches feeds. Ingestion is the staged pipeline (pipeline/), run by the scheduler
+    # process; the legacy in-process loops (ingestion/ client with a browser User-Agent) were removed.
+    print("[main] The API does not poll ingestion feeds (pipeline/scheduler.py does, out of process).")
 
     if background_jobs_enabled():
         print("[main] ENABLE_BACKGROUND_JOBS is true; starting anomaly + conjunction loops (they write alerts).")

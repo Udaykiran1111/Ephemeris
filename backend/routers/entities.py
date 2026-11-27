@@ -3,65 +3,16 @@ import asyncio
 import concurrent.futures
 import json
 import math
-import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from backend.data_scope import SHARED, response_headers, scope_from_request, scoped
 from backend.db import get_pool
 from backend.schemas import EntityOut, LivePositionOut, TleHistoryPointOut
 from backend.propagation import propagate_position, propagate_record, propagate_positions_vectorized, eci_to_geodetic, _gmst_from_jd, EARTH_RADIUS_KM_VAL, MU_EARTH, elements_from_tle, elements_from_record
 from backend.elements import international_designator, rev_at_epoch as elements_rev_at_epoch
-from backend.audit import log_action
 from backend.rag import get_client, incident_for_entity
 from backend.time_scrub import ScrubCache, ScrubTimeError, resolve_scrub_time
 
 router = APIRouter(prefix="/entities", tags=["entities"])
-
-
-# Formerly an unauthenticated GET /entities/debug/db-check that fetched CelesTrak
-# live on every request. Unrouted: no request may trigger an external feed fetch.
-async def debug_db_check_unrouted():
-    pool = get_pool()
-    async with pool.acquire() as conn:
-        iss_rows = await scoped(conn, SHARED).fetch(
-            """
-            SELECT t.epoch, t.line1, t.line2 FROM __ELEMENTS__ t
-            JOIN entities e ON e.id = t.entity_id
-            WHERE e.norad_id = 25544
-            ORDER BY t.epoch DESC
-            """
-        )
-        iss_info = []
-        for r in iss_rows:
-            iss_info.append({
-                "epoch": str(r["epoch"]),
-                "line1": r["line1"],
-                "line2": r["line2"]
-            })
-            
-        # Also, let's fetch CelesTrak stations stream and check ISS TLE
-        import httpx
-        from ingestion.celestrak_client import CelesTrakClient
-        client = CelesTrakClient()
-        async with httpx.AsyncClient() as hc:
-            recs = await client.fetch_group(hc, "stations")
-        iss_rec = next((r for r in recs if r["norad_id"] == 25544), None)
-        
-        cmp_str = ""
-        if iss_rec:
-            from backend.propagation import elements_from_tle
-            from ingestion.normalize import _julian_to_datetime
-            elements = elements_from_tle(iss_rec["line1"], iss_rec["line2"])
-            py_epoch = _julian_to_datetime(elements["epoch"])
-            
-            # Check if this matches any in iss_info
-            matched = any(str(py_epoch) == str(r["epoch"]) for r in iss_rows)
-            cmp_str = f"Fetched ISS Epoch: {repr(py_epoch)} | Matches DB Epoch: {matched}"
-            
-        return {
-            "iss_db_history": iss_info,
-            "iss_fetched": iss_rec,
-            "comparison": cmp_str
-        }
 
 
 @router.get("", response_model=list[EntityOut])
@@ -113,7 +64,6 @@ async def list_entities(
                 """,
                 object_type, limit,
             )
-    await log_action(actor, "view", "entity", None, {"filter": filter, "object_type": object_type})
     return [dict(r) for r in rows]
 
 
@@ -284,8 +234,6 @@ async def get_bulk_positions(
     leader = _INFLIGHT.get(key)
     if leader is not None:
         body, headers = await asyncio.shield(leader)
-        asyncio.create_task(log_action(actor, "view", "bulk_positions", None,
-                                       {"filter": object_type, "q": q, "cached": True, "shared": True}))
         return Response(content=body, media_type="application/json",
                         headers={**headers, **response_headers(scope), "X-Shared-Computation": "joined"})
 
@@ -408,7 +356,6 @@ async def _bulk_positions_impl(
         if age < _POSITIONS_CACHE_TTL_SEC:
             t_hit = time.perf_counter()
             print(f"[POSITIONS_CACHE HIT TIMING] age={age:.1f}s  count={entry['count']}  lookup_time={(t_hit-t0)*1000:.2f}ms")
-            asyncio.create_task(log_action(actor, "view", "bulk_positions", None, {"filter": object_type, "count": entry["count"], "q": q, "cached": True}))
             return Response(content=entry["json_bytes"], media_type="application/json")
 
     is_iss = False
@@ -527,8 +474,6 @@ async def _bulk_positions_impl(
     json_bytes = json.dumps(results, default=_dt_serializer).encode("utf-8")
     if scrub_at is not None:
         _SCRUB_CACHE.put(scrub_key, json_bytes, len(results), now_ts)
-        await log_action(actor, "view", "bulk_positions", None,
-                         {"filter": object_type, "count": len(results), "q": q, "cached": False, "at": scrub_at.isoformat()})
         return Response(content=json_bytes, media_type="application/json",
                         headers={"X-Propagated-At": scrub_at.isoformat(), "X-Scrub-Cache": "miss"})
     _POSITIONS_CACHE[cache_key] = {
@@ -537,7 +482,6 @@ async def _bulk_positions_impl(
         "count": len(results),
     }
 
-    await log_action(actor, "view", "bulk_positions", None, {"filter": object_type, "count": len(results), "q": q, "cached": False})
     return Response(content=json_bytes, media_type="application/json")
 
 
@@ -552,7 +496,6 @@ async def get_entity(entity_id: int, actor: str = Query("anonymous")):
         )
     if not row:
         raise HTTPException(404, "Entity not found")
-    await log_action(actor, "view", "entity", entity_id, {})
     return dict(row)
 
 
@@ -644,7 +587,6 @@ async def get_tle_history(
             
     if not rows:
         raise HTTPException(404, "No TLE history in database")
-    await log_action(actor, "view", "entity_history", entity_id, {"days": days})
     return [dict(r) for r in rows]
 
 
@@ -661,81 +603,44 @@ def parse_cospar_id(line1: str) -> str:
         return raw
 
 
-async def get_or_fetch_satcat_metadata(norad_id: int, conn) -> dict:
-    entity = await conn.fetchrow(
-        "SELECT name, country, launch_date, metadata FROM entities WHERE norad_id = $1",
-        norad_id
+NOT_AVAILABLE = "not available"
+
+
+async def local_satcat_metadata(norad_id: int, conn) -> dict | None:
+    """SATCAT fields for one object from OUR database only (satcat_staging, filled by the SATCAT pipeline,
+    pipeline/celestrak_satcat.py). Never calls CelesTrak or any other host. None when we hold no row."""
+    row = await conn.fetchrow(
+        """SELECT owner, launch_date, launch_site, decay_date, raw_object_type, fetched_at
+           FROM satcat_staging WHERE norad_id = $1""",
+        norad_id,
     )
-    if not entity:
-        return {}
+    return dict(row) if row else None
 
-    metadata = entity["metadata"]
-    if isinstance(metadata, str):
-        try:
-            metadata = json.loads(metadata)
-        except:
-            metadata = {}
 
-    if metadata.get("satcat_fetched"):
-        return metadata.get("satcat_data", {})
+def satcat_fields(satcat: dict | None, entity) -> dict:
+    """The SATCAT block of /orbit_details. Missing values are stated as "not available", never guessed.
+    RCS is not in our SATCAT copy (CelesTrak's CSV has no RCS values), so its size class is not available."""
+    def _date(v):
+        return v.isoformat() if hasattr(v, "isoformat") else (str(v) if v else None)
 
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    if satcat is None:
+        return {
+            "country": entity["country"] or NOT_AVAILABLE,
+            "launch_date": _date(entity["launch_date"]) or NOT_AVAILABLE,
+            "launch_site": NOT_AVAILABLE,
+            "decay_date": NOT_AVAILABLE,
+            "rcs_size_class": NOT_AVAILABLE,
+            "satcat_source": None,
+        }
+    return {
+        "country": satcat.get("owner") or entity["country"] or NOT_AVAILABLE,
+        "launch_date": _date(satcat.get("launch_date")) or _date(entity["launch_date"]) or NOT_AVAILABLE,
+        "launch_site": satcat.get("launch_site") or NOT_AVAILABLE,
+        # A SATCAT row without a decay date means none is recorded (the object has not decayed per SATCAT).
+        "decay_date": _date(satcat.get("decay_date")) or "none recorded",
+        "rcs_size_class": NOT_AVAILABLE,
+        "satcat_source": {"table": "satcat_staging", "fetched_at": _date(satcat.get("fetched_at"))},
     }
-    url = f"https://celestrak.org/satcat/records.php?CATNR={norad_id}"
-    try:
-        async with httpx.AsyncClient(timeout=5) as client:
-            resp = await client.get(url, headers=headers)
-            if resp.status_code == 200:
-                records = resp.json()
-                if records and len(records) > 0:
-                    satcat_data = records[0]
-                    launch_date_str = satcat_data.get("LAUNCH_DATE")
-                    launch_date = None
-                    if launch_date_str:
-                        try:
-                            launch_date = datetime.strptime(launch_date_str, "%Y-%m-%d").date()
-                        except:
-                            pass
-
-                    owner = satcat_data.get("OWNER")
-
-                    # Update metadata
-                    metadata["satcat_fetched"] = True
-                    metadata["satcat_data"] = satcat_data
-
-                    # update object_type in DB if celestrak has it
-                    satcat_type = satcat_data.get("OBJECT_TYPE")
-                    mapped_type = "payload"
-                    if satcat_type == "DEB":
-                        mapped_type = "debris"
-                    elif satcat_type == "R/B":
-                        mapped_type = "rocket_body"
-                    elif satcat_type == "UNK":
-                        mapped_type = "unknown"
-
-                    # Fix classification bug: if name indicates debris or rocket_body, keep that classification
-                    # to prevent SATCAT from incorrectly downgrading it to payload.
-                    if name_val := entity.get("name"):
-                        upper = name_val.upper()
-                        if "DEB" in upper or "DEBRIS" in upper:
-                            mapped_type = "debris"
-                        elif "R/B" in upper or "ROCKET BODY" in upper:
-                            mapped_type = "rocket_body"
-
-                    await conn.execute(
-                        """
-                        UPDATE entities
-                        SET country = $1, launch_date = $2, object_type = $3, metadata = $4
-                        WHERE norad_id = $5
-                        """,
-                        owner, launch_date, mapped_type, json.dumps(metadata), norad_id
-                    )
-                    return satcat_data
-    except Exception as e:
-        print(f"Error fetching SATCAT for {norad_id}: {e}")
-
-    return metadata.get("satcat_data", {})
 
 
 @router.get("/{entity_id}/orbit_details")
@@ -801,24 +706,9 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous", request: R
 
     is_sso = (96.0 <= inclination <= 102.0) and (200.0 <= avg_alt <= 1800.0)
 
-    # 2. SATCAT Data
-    # The entity/TLE query connection above has already been released. SATCAT
-    # persistence needs an acquired connection, not the pool object itself.
+    # 2. SATCAT data: our own copy only (no outbound request, no write)
     async with pool.acquire() as metadata_conn:
-        satcat = await get_or_fetch_satcat_metadata(entity["norad_id"], metadata_conn)
-    rcs_val = satcat.get("RCS")
-    rcs_size = "UNKNOWN"
-    if rcs_val is not None:
-        try:
-            rcs_float = float(rcs_val)
-            if rcs_float < 0.1:
-                rcs_size = "SMALL"
-            elif rcs_float <= 1.0:
-                rcs_size = "MEDIUM"
-            else:
-                rcs_size = "LARGE"
-        except:
-            pass
+        satcat = satcat_fields(await local_satcat_metadata(entity["norad_id"], metadata_conn), entity)
 
     # 3. Dynamic SGP4 propagation
     now_dt = datetime.now(timezone.utc)
@@ -984,17 +874,16 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous", request: R
     except Exception as e:
         print(f"RAG query failed: {e}")
 
-    await log_action(actor, "view", "entity_orbit_details", entity_id, {})
-
     return {
         "norad_id": entity["norad_id"],
         "name": entity["name"],
         "object_type": entity["object_type"],
-        "country": satcat.get("OWNER") or entity["country"] or "UNKNOWN",
-        "launch_date": satcat.get("LAUNCH_DATE") or (str(entity["launch_date"]) if entity["launch_date"] else "N/A"),
-        "launch_site": satcat.get("LAUNCH_SITE") or "N/A",
-        "decay_date": satcat.get("DECAY_DATE") or "N/A",
-        "rcs_size_class": rcs_size,
+        "country": satcat["country"],
+        "launch_date": satcat["launch_date"],
+        "launch_site": satcat["launch_site"],
+        "decay_date": satcat["decay_date"],
+        "rcs_size_class": satcat["rcs_size_class"],
+        "satcat_source": satcat["satcat_source"],
         "cospar_id": cospar_id,
         "tle_epoch": str(tle_rec["epoch"]),
         "tle_age_hours": tle_age_hours,
@@ -1021,7 +910,7 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous", request: R
         "rag_incident": rag_incident,
         "rag_incident_id": rag_incident_id,
         "rag_incident_source_url": rag_incident_source_url,
-        "provenance_data_source": "CelesTrak (TLE/SATCAT)"
+        "provenance_data_source": "CelesTrak (element sets and SATCAT, from the Ephemeris database)"
     }
 
 

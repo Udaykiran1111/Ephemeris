@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { fetchLookangles, OverheadObject } from "../api";
+import { API_BASE } from "../lib/apiBase";
 
 export default function ToolsPanel() {
   // Look-angle inputs
@@ -34,7 +35,6 @@ export default function ToolsPanel() {
     setDownloading(true);
     try {
       const token = localStorage.getItem("ephemeris_token");
-      const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
       const res = await fetch(`${API_BASE}/reports/situation?hours=${pdfHours}`, {
         headers: token ? { Authorization: `Bearer ${token}` } : {},

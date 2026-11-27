@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchCases, updateCase, deleteCase, fetchCaseAlerts, Case, Alert } from "../api";
+import { API_BASE } from "../lib/apiBase";
 
 interface CasesPanelProps {
   onEntitySelect?: (entityId: number) => void;
@@ -171,7 +172,6 @@ export default function CasesPanel({ onEntitySelect }: CasesPanelProps) {
                 <div className="flex gap-2">
                   <button
                     onClick={() => {
-                      const API_BASE = import.meta.env.VITE_API_URL || "/api";
                       const token = localStorage.getItem("ephemeris_token");
                       fetch(`${API_BASE}/reports/case/${selectedCase.id}`, {
                         headers: token ? { Authorization: `Bearer ${token}` } : {},

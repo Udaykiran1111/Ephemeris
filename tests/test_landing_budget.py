@@ -120,7 +120,7 @@ class Gzip(unittest.TestCase):
         from backend.main import app
         body = (b'{"entity_id": 1, "eci_x_km": 1234.5678, "name": "OBJECT"},' * 4000)
         fake = mock.AsyncMock(return_value=Response(content=b"[" + body[:-1] + b"]", media_type="application/json"))
-        with mock.patch.object(ent, "_bulk_positions_impl", fake), mock.patch.object(ent, "log_action", mock.AsyncMock()):
+        with mock.patch.object(ent, "_bulk_positions_impl", fake), mock.patch("backend.audit.log_action", mock.AsyncMock()):
             r = TestClient(app).get("/entities/positions/bulk?filter=active&limit=20000",
                                     headers={"Accept-Encoding": "gzip"})
         self.assertEqual(r.status_code, 200)

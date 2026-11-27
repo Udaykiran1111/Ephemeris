@@ -24,7 +24,6 @@ async def list_cases(
             """,
             status,
         )
-    await log_action(user["username"], "view", "case", None, {"filter": status})
     return [dict(r) for r in rows]
 
 
@@ -218,7 +217,6 @@ async def get_case_tracking(case_id: int, user: dict = Depends(get_current_user)
                 "recent_alerts": alerts_out,
             })
 
-    await log_action(user["username"], "view", "case_tracking", case_id, {})
     return {"case_id": case_id, "tracked_entities": tracking}
 
 

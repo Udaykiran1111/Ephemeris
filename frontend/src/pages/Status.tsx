@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import StubPage from "./StubPage";
+import { API_BASE } from "../lib/apiBase";
 
-const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 
 export default function Status() {

@@ -1,3 +1,10 @@
+"""Audit log: one row per write or sign-in, never per plain read.
+
+Rows are written for sign-ins, alert acknowledge/close, case create/update/delete, Plan uploads,
+screens and sweeps (start, save, cancel), exports (PDF and JSON) and assistant/correlation queries.
+Plain reads (positions bulk/compact, entity list/detail/history, orbit details, alert and case lists)
+write nothing: a globe load or a 30-s landing poll must not add database rows.
+"""
 import json
 from backend.db import get_pool
 

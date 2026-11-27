@@ -82,7 +82,7 @@ class Endpoint(unittest.TestCase):
         self.patches = [
             mock.patch.object(ent, "get_pool", return_value=_Pool(self.conn)),
             mock.patch.object(ent, "propagate_positions_vectorized", side_effect=fake_propagate),
-            mock.patch.object(ent, "log_action", mock.AsyncMock()),
+            mock.patch("backend.audit.log_action", mock.AsyncMock()),
         ]
         for p in self.patches:
             p.start()

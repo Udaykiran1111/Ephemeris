@@ -29,7 +29,7 @@ class SharedComputation(unittest.TestCase):
             body = json.dumps([{"filter": kw["filter"], "n": len(self.calls)}]).encode()
             return Response(content=body, media_type="application/json")
         self.p1 = mock.patch.object(ent, "_bulk_positions_impl", side_effect=slow_impl)
-        self.p2 = mock.patch.object(ent, "log_action", mock.AsyncMock())
+        self.p2 = mock.patch("backend.audit.log_action", mock.AsyncMock())
         self.p1.start()
         self.p2.start()
 
@@ -81,7 +81,7 @@ class WarmUp(unittest.TestCase):
                 raise RuntimeError("db not ready")
             return Response(content=b"[]", media_type="application/json")
         with mock.patch.object(ent, "_bulk_positions_impl", side_effect=fake), \
-             mock.patch.object(ent, "log_action", mock.AsyncMock()):
+             mock.patch("backend.audit.log_action", mock.AsyncMock()):
             run(ent.warm_positions_cache())                         # failure is logged, not raised
         self.assertEqual(seen, [("active", 20000, "system:cache-warm"), ("in_orbit", 20000, "system:cache-warm"),
                                 ("active", 5000, "system:cache-warm")])
@@ -165,7 +165,7 @@ class MonitorHonesty(unittest.TestCase):
         s = monitor_status(datetime(2026, 10, 19, 14, 0, tzinfo=timezone.utc), False, self.NOW)
         self.assertTrue(s["inactive"])
         self.assertIn("Alert monitors inactive since 2026-10-19", s["message"])
-        self.assertIn("no alerts does not mean no risk", s["message"])
+        self.assertIn("an absence of alerts does not mean there is no risk", s["message"])
 
     def test_recent_alert_is_not_inactive(self):
         s = monitor_status(self.NOW - timedelta(hours=47), False, self.NOW)

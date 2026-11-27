@@ -40,13 +40,13 @@ def monitor_status(newest_alert_at: datetime | None, monitors_running: bool, now
     if not quiet:
         message = None
     elif since is None:
-        message = "Alert monitors have never produced an alert; no alerts does not mean no risk."
+        message = "Alert monitors have never produced an alert; an absence of alerts does not mean there is no risk."
     elif monitors_running:
         message = (f"Alert monitors running but no alert produced since {since}; "
-                   "no alerts does not mean no risk.")
+                   "an absence of alerts does not mean there is no risk.")
     else:
         message = (f"Alert monitors inactive since {since} (not running in this API process); "
-                   "no alerts does not mean no risk.")
+                   "an absence of alerts does not mean there is no risk.")
     return {
         "inactive": quiet,
         "monitors_running": monitors_running,
@@ -130,10 +130,7 @@ async def list_alerts(
             """,
             hours, status, rule, include_suppressed, levels, limit,
         )
-    out = [s for s in (_shape(r) for r in rows) if s["severity"] in levels]
-    await log_action(actor, "view", "alert", None,
-                     {"status": status, "rule": rule, "hours": hours, "min_severity": min_severity})
-    return out
+    return [s for s in (_shape(r) for r in rows) if s["severity"] in levels]
 
 
 class CloseRequest(BaseModel):

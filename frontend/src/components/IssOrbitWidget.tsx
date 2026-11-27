@@ -1,7 +1,7 @@
 import { useEffect, useState, useRef } from "react";
 import * as THREE from "three";
+import { API_BASE } from "../lib/apiBase";
 
-const API_BASE = import.meta.env.VITE_API_URL || "http://localhost:8000";
 const EARTH_TEXTURE_URL = "https://cdn.jsdelivr.net/gh/mrdoob/three.js@r150/examples/textures/planets/earth_atmos_2048.jpg";
 
 // High-quality, lightweight SVG GeoJSON coordinate boundaries (Natural Earth 110m representation)

@@ -1,3 +1,4 @@
+import { API_BASE } from "./lib/apiBase";
 export type LivePosition = {
   entity_id: number;
   norad_id: number;
@@ -38,7 +39,6 @@ export type TleHistoryPoint = {
   element_format?: "TLE" | "OMM" | null;
 };
 
-const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 
 export type CatalogFilterTier = "active" | "in_orbit" | "all";

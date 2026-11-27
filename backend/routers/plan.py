@@ -47,6 +47,7 @@ from fastapi.responses import StreamingResponse
 
 from backend.auth import require_role
 
+from backend.audit import log_action
 from backend.db import get_pool
 from backend.plan.models import (
     MissionRequest,
@@ -276,6 +277,8 @@ async def export_machine_pdf(body: MachinePdfRequest) -> StreamingResponse:
     except WorkerTimeout as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     filename = f"{machine.machine_id}_{run_record.run_id}_machine.pdf"
+    await log_action("anonymous", "export_pdf", "plan_machine", None,
+                     {"machine_id": machine.machine_id, "run_id": run_record.run_id, "kind": "machine"})
     return StreamingResponse(
         buffer,
         media_type="application/pdf",
@@ -310,6 +313,9 @@ async def export_plan_pdf(body: PlanPdfRequest) -> StreamingResponse:
 
     kind = "comparison" if len(body.plan_ids) > 1 else "profile"
     filename = f"{machine.machine_id}_{run_record.run_id}_plan_{kind}.pdf"
+    await log_action("anonymous", "export_pdf", "plan_machine", None,
+                     {"machine_id": machine.machine_id, "run_id": run_record.run_id, "kind": kind,
+                      "plan_ids": list(body.plan_ids)})
     return StreamingResponse(
         buffer,
         media_type="application/pdf",
@@ -370,6 +376,8 @@ async def screen_provided(body: ProvidedScreenRequest, response: Response,
                               no_elements=no_elements)
     result.update(screen_scope_fields(catalog))
     response.headers.update(response_headers(result["data_scope"]))
+    await log_action(_actor(authorization) or "anonymous", "screen_provided", "plan_screen", None,
+                     {"name": body.name, "data_scope": result["data_scope"], "stored": False})
     return result
 
 
@@ -502,7 +510,14 @@ async def _start_v2_job(name: str, trajectory_doc: dict, start: datetime, end: d
 
     async def on_finish(finished) -> dict:
         async with get_pool().acquire() as conn:
-            return await sweep_store.save_sweep(conn, job=finished, meta=meta)
+            saved = await sweep_store.save_sweep(conn, job=finished, meta=meta)
+        if saved.get("saved"):
+            try:
+                await log_action(owner or "anonymous", "save_sweep", "plan_sweep", saved["id"],
+                                 {"job_id": finished.job_id, "kind": kind, "status": finished.status})
+            except Exception as exc:                       # the sweep is saved; never undo that over an audit row
+                print(f"[plan] audit row for saved sweep {saved['id']} failed: {type(exc).__name__}")
+        return saved
 
     def build():
         return SweepEngine(traj, start, end, catalog, ingestion, feeds=feeds, no_elements=no_elements, name=name)
@@ -516,6 +531,9 @@ async def _start_v2_job(name: str, trajectory_doc: dict, start: datetime, end: d
         out.update(scope_fields)
         return out
 
+    await log_action(owner or "anonymous", "start_sweep" if kind == "window" else "start_screen_v2", "plan_sweep",
+                     None, {"job_id": job.job_id, "kind": kind, "name": name, "data_scope": scope,
+                            "window_start_utc": start.isoformat(), "window_end_utc": end.isoformat()})
     asyncio.get_running_loop().create_task(
         tracker.run(job, build, default_workers(), max_sweep_seconds(), finalize, on_finish))
     return {"job_id": job.job_id, "status": job.status, "kind": kind,
@@ -536,8 +554,12 @@ async def screen_trajectory_v2(body: V2ScreenRequest, authorization: str | None 
 
 @router.post("/v2/sweeps", status_code=202)
 async def start_sweep_v2(body: V2SweepRequest, authorization: str | None = Header(None)) -> dict:
-    """Sweep every liftoff second of a window for a Provided Trajectory V2 (Plan V2, B5). Read-only;
-    nothing is stored (B6). 202 with a job id; 409 when a sweep is running and another is queued."""
+    """Sweep every liftoff second of a window for a Provided Trajectory V2 (Plan V2, B5).
+
+    Read-only for the catalogue. When the job finishes (any final status) its summary is saved to
+    plan_sweep_runs for the requesting user (B6, migration 011; at most 20 kept per user) and an audit
+    row is written; a request without a user identity is not saved. 202 with a job id; 409 when a sweep
+    is running and another is queued."""
     return await _start_v2_job(body.name, body.trajectory, body.window_start_utc, body.window_end_utc, "window",
                                authorization)
 
@@ -561,7 +583,9 @@ async def get_sweep_v2(job_id: str, response: Response, authorization: str | Non
 async def cancel_sweep_v2(job_id: str, authorization: str | None = Header(None)) -> dict:
     from backend.plan.sweep_jobs import tracker
     job = _job_or_404(job_id, authorization)
-    return tracker.cancel(job).public()
+    out = tracker.cancel(job).public()
+    await log_action(_actor(authorization) or "anonymous", "cancel_sweep", "plan_sweep", None, {"job_id": job_id})
+    return out
 
 
 # ─── B6: saved sweeps (migration 011) ─────────────────────────────────────────────
@@ -609,6 +633,7 @@ async def export_saved_sweep_v2(sweep_id: int, authorization: str | None = Heade
     except PermissionError as exc:
         raise HTTPException(403, str(exc))
     body = {"warning": CONJUNCTION_ASSESSMENT_WARNING, "sweep": row}
+    await log_action(_actor(authorization) or "anonymous", "export_json", "plan_sweep", sweep_id, {})
     return JSONResponse(body, headers={"Content-Disposition": f'attachment; filename="ephemeris_sweep_{sweep_id}.json"'})
 
 
@@ -649,6 +674,8 @@ async def upload_trajectory(request: Request, format: str = Query(..., pattern="
     pool = get_pool()
     async with pool.acquire() as conn:
         stored = await screen_store.store_trajectory(conn, raw, format, checked, _actor(authorization))
+    await log_action(_actor(authorization) or "anonymous", "upload_trajectory", "plan_trajectory", None,
+                     {"sha256": stored["sha256"], "created": stored["created"], "format": format})
     return {**stored, "format": format, "summary": checked["summary"], "notes": checked["notes"],
             "metadata": checked["metadata"]}
 
@@ -678,6 +705,8 @@ async def create_screen(body: ScreenRequest, response: Response, authorization: 
     response.headers.update(response_headers(result["data_scope"]))
     async with pool.acquire() as conn:
         saved = await screen_store.save_screen(conn, body.trajectory_sha256, result, snapshot, _actor(authorization))
+    await log_action(_actor(authorization) or "anonymous", "save_screen", "plan_screen", saved["screen_id"],
+                     {"trajectory_sha256": body.trajectory_sha256, "data_scope": saved.get("data_scope")})
     return {**saved, "trajectory_sha256": body.trajectory_sha256, "catalogue_snapshot": snapshot,
             "screening_model": screen_store.SCREENING_MODEL, "result": result}
 

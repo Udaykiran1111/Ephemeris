@@ -13,6 +13,7 @@ import {
   fetchRecentAlerts,
   IngestionStatus,
 } from "../api";
+import { API_BASE } from "../lib/apiBase";
 
 const RANGE_LABEL: Record<AlertRange, string> = { "14d": "last 14 days", "90d": "last 90 days", all: "all time" };
 const PDF_MAX_HOURS = 24 * 365;          // /reports/alerts accepts up to one year
@@ -204,7 +205,6 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
 
   function downloadPdf() {
-    const API_BASE = import.meta.env.VITE_API_URL || "/api";
     const token = localStorage.getItem("ephemeris_token");
     const pdfHours = Math.min(ALERT_RANGE_HOURS[range], PDF_MAX_HOURS);
     fetch(`${API_BASE}/reports/alerts?hours=${pdfHours}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
