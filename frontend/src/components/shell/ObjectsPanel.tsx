@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { CatalogEntity, CatalogFilterTier, LivePosition } from "../../api";
+import { CatalogCounts, CatalogEntity, LivePosition } from "../../api";
 import { OBJECT_COLORS, OBJECT_TYPE_LABEL, ObjectType, WHITE_DOT_OUTLINE, objectColor } from "../../lib/objectColors";
+import { CHIPS, ChipId, chipCount, chipTitle, freshnessCounts } from "../../lib/globalFilters";
 import { PANEL } from "./glass";
 
 export type TierStats = {
@@ -44,8 +45,9 @@ function CountRow({ type, label, value }: { type: ObjectType; label: string; val
 }
 
 export default function ObjectsPanel({
-  tier,
-  onTierChange,
+  chip,
+  onChipChange,
+  counts,
   stats,
   plotted,
   query,
@@ -56,8 +58,9 @@ export default function ObjectsPanel({
   onSelect,
   isGuest,
 }: {
-  tier: CatalogFilterTier;
-  onTierChange: (t: CatalogFilterTier) => void;
+  chip: ChipId;
+  onChipChange: (c: ChipId) => void;
+  counts: CatalogCounts | null;
   stats: TierStats;
   plotted: number;
   query: string;
@@ -69,12 +72,14 @@ export default function ObjectsPanel({
   isGuest: boolean;
 }) {
   const [open, setOpen] = useState(true);
-  const total = tier === "active" ? stats.active : stats.in_orbit;
+  const current = CHIPS.find((c) => c.id === chip) ?? CHIPS[0];
+  const fresh = freshnessCounts(current, counts);
+  const showType = (t: ObjectType) => !current.objectType || current.objectType === t;
 
   return (
     <section
       aria-label="Objects"
-      className={`${PANEL} absolute left-6 top-[84px] w-[300px] flex flex-col overflow-hidden z-20`}
+      className={`${PANEL} absolute left-6 top-[84px] w-[316px] flex flex-col overflow-hidden z-20`}
       style={{ maxHeight: "calc(100% - 84px - 132px)" }}
     >
       <header className="flex items-center justify-between px-4 pt-3.5 pb-2">
@@ -92,68 +97,9 @@ export default function ObjectsPanel({
       </header>
 
       {open && (
-        <div className="px-4 pb-4 flex flex-col gap-3 flex-1 min-h-0">
-          {/* Tier switch */}
-          <div role="radiogroup" aria-label="Catalogue view" className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-black/40 border border-white/10 text-[11px]">
-            {(["active", "in_orbit"] as CatalogFilterTier[]).map((t) => (
-              <button
-                key={t}
-                role="radio"
-                aria-checked={tier === t}
-                onClick={() => onTierChange(t)}
-                className={`py-1.5 rounded-md transition-colors ${tier === t ? "bg-white/15 text-white" : "text-gray-400 hover:text-white"}`}
-                title={t === "active" ? "Operational payloads (CelesTrak 'active' group)" : "All catalogued objects still in orbit"}
-              >
-                {t === "active" ? "Active payloads" : "In orbit"}
-              </button>
-            ))}
-          </div>
-
-          {/* Counts (also the globe legend) */}
-          <div>
-            <div className="flex items-baseline justify-between">
-              <span className="text-[10.5px] uppercase tracking-[0.12em] text-gray-500">
-                {tier === "active" ? "Active payloads" : "In-orbit objects"}
-              </span>
-              <span className="font-mono text-[18px] text-white tabular-nums">{total.toLocaleString()}</span>
-            </div>
-            <div className="mt-1.5 space-y-0.5">
-              {tier === "active" ? (
-                <>
-                  <CountRow type="payload" label="Payloads" value={stats.payloads} />
-                  <p className="text-[10px] text-gray-500 leading-snug pt-0.5">
-                    This view holds payloads only. Rocket bodies and debris are under <span className="text-gray-300">In orbit</span>.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <CountRow type="payload" label="Payloads" value={stats.payloads} />
-                  <CountRow type="rocket_body" label="Rocket bodies" value={stats.rockets} />
-                  <CountRow type="debris" label="Debris" value={stats.debris} />
-                </>
-              )}
-              <p className="text-[10px] text-gray-500 leading-snug pt-0.5">
-                Dot colour on the globe = object type, named in each row above; the selected object is ringed.
-              </p>
-            </div>
-            <div className="mt-2 pt-2 border-t border-white/10 text-[10.5px] text-gray-400 space-y-0.5 font-mono tabular-nums">
-              <div className="flex justify-between" title="Newest usable element set at most 3 days old">
-                <span>current elements (≤3 d)</span>
-                <span className="text-gray-200">{stats.with_current.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between" title="Element set older than 3 days, or none">
-                <span>stale or none</span>
-                <span className="text-gray-200">{stats.without_current.toLocaleString()}</span>
-              </div>
-              <div className="flex justify-between" title="Objects drawn on the globe in this view">
-                <span>plotted on globe</span>
-                <span className="text-gray-200">{plotted.toLocaleString()}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Search */}
-          <div className="flex flex-col flex-1 min-h-0">
+        <div className="px-4 pb-4 flex flex-col gap-3 flex-1 min-h-0 overflow-y-auto panel-scroll">
+          {/* Search: the first control in the panel */}
+          <div className="flex flex-col">
             <label className="sr-only" htmlFor="object-search">Search the catalogue</label>
             <div className="relative">
               <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-500" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
@@ -162,46 +108,130 @@ export default function ObjectsPanel({
               </svg>
               <input
                 id="object-search"
-                type="text"
-                placeholder="NORAD ID or name (e.g. ISS)"
+                type="search"
+                placeholder="Search NORAD ID or name (e.g. ISS)"
                 value={query}
                 onChange={(e) => onQueryChange(e.target.value)}
                 className="w-full bg-black/40 border border-white/10 rounded-lg pl-8 pr-3 py-2 text-[12px] text-white placeholder-gray-500 focus:outline-none focus:border-white/30"
               />
             </div>
-
-            <ul className="mt-2 flex-1 min-h-0 overflow-y-auto panel-scroll space-y-0.5 pr-1" aria-label="Search results">
-              {query.trim() && searching && <li className="text-[11px] text-gray-500 py-2 px-1">Searching…</li>}
-              {query.trim() && !searching && results.length === 0 && (
-                <li className="text-[11px] text-gray-500 py-2 px-1">No matching objects in the catalogue.</li>
-              )}
-              {!query.trim() && (
-                <li className="text-[10.5px] text-gray-500 py-1 px-1">Search, or click a point on the globe.</li>
-              )}
-              {results.map(({ entity, position }) => {
-                const selected = selectedId === entity.id;
-                return (
-                  <li key={entity.id}>
-                    <button
-                      onClick={() => onSelect(entity, position)}
-                      aria-pressed={selected}
-                      className={`w-full text-left flex items-center gap-2.5 px-2 py-1.5 rounded-lg transition-colors ${
-                        selected ? "bg-white/[0.12] ring-1 ring-white/25" : "hover:bg-white/[0.06]"
-                      }`}
-                    >
-                      <Dot type={(entity.object_type as ObjectType) || "unknown"} />
-                      <span className="flex-1 min-w-0">
-                        <span className="block text-[12px] text-gray-100 truncate">{entity.name}</span>
-                        <span className="block text-[10px] text-gray-500 font-mono">
-                          #{entity.norad_id} · {TYPE_LABEL[entity.object_type] ?? entity.object_type}
-                          {!position && <span className="text-amber-300/80"> · no current state</span>}
+            {query.trim() ? (
+              <ul className="mt-2 max-h-[220px] overflow-y-auto panel-scroll space-y-0.5 pr-1" aria-label="Search results">
+                {searching && <li className="text-[11px] text-gray-500 py-2 px-1">Searching…</li>}
+                {!searching && results.length === 0 && (
+                  <li className="text-[11px] text-gray-500 py-2 px-1">No matching objects in the catalogue.</li>
+                )}
+                {results.map(({ entity, position }) => {
+                  const selected = selectedId === entity.id;
+                  return (
+                    <li key={entity.id}>
+                      <button
+                        onClick={() => onSelect(entity, position)}
+                        aria-pressed={selected}
+                        className={`w-full text-left flex items-center gap-2.5 px-2 py-1.5 rounded-lg transition-colors ${
+                          selected ? "bg-white/[0.12] ring-1 ring-white/25" : "hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        <Dot type={(entity.object_type as ObjectType) || "unknown"} />
+                        <span className="flex-1 min-w-0">
+                          <span className="block text-[12px] text-gray-100 truncate">{entity.name}</span>
+                          <span className="block text-[10px] text-gray-500 font-mono">
+                            #{entity.norad_id} · {TYPE_LABEL[entity.object_type] ?? entity.object_type}
+                            {!position && <span className="text-amber-300/80"> · no current state</span>}
+                          </span>
                         </span>
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="mt-1.5 text-[10.5px] text-gray-500 px-0.5">Search, or click a point on the globe.</p>
+            )}
+          </div>
+
+          {/* Filter chips: counts and definitions from /catalog/counts, colours from lib/objectColors.ts */}
+          <div role="radiogroup" aria-label="Show on the globe" className="flex flex-wrap gap-1.5">
+            {CHIPS.map((c) => {
+              const n = chipCount(c, counts);
+              const on = chip === c.id;
+              return (
+                <button
+                  key={c.id}
+                  role="radio"
+                  aria-checked={on}
+                  aria-disabled={!c.available}
+                  disabled={!c.available}
+                  onClick={() => c.available && onChipChange(c.id)}
+                  title={chipTitle(c, counts)}
+                  data-chip={c.id}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] transition-colors ${
+                    !c.available
+                      ? "border-white/5 text-gray-600 cursor-not-allowed"
+                      : on
+                      ? "border-white/40 bg-white/15 text-white"
+                      : "border-white/10 text-gray-300 hover:text-white hover:border-white/25"
+                  }`}
+                >
+                  {c.colourType && <Dot type={c.colourType} size={7} />}
+                  <span>{c.label}</span>
+                  <span className="font-mono tabular-nums text-gray-400">
+                    {c.available ? (n == null ? "…" : n.toLocaleString()) : "n/a"}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Legend (colour dot + word + number: never colour alone) */}
+          <div className="space-y-0.5">
+            {current.tier === "active" ? (
+              <>
+                <CountRow type="payload" label="Payloads" value={stats.payloads} />
+                <p className="text-[10px] text-gray-500 leading-snug pt-0.5">
+                  Active holds payloads only. Rocket bodies and debris are under <span className="text-gray-300">All</span>.
+                </p>
+              </>
+            ) : (
+              <>
+                {showType("payload") && <CountRow type="payload" label="Payloads" value={stats.payloads} />}
+                {showType("rocket_body") && <CountRow type="rocket_body" label="Rocket bodies" value={stats.rockets} />}
+                {showType("debris") && <CountRow type="debris" label="Debris" value={stats.debris} />}
+              </>
+            )}
+            <p className="text-[10px] text-gray-500 leading-snug pt-0.5">
+              Dot colour on the globe = object type, named in each row above; the selected object is ringed.
+            </p>
+          </div>
+
+          {/* Freshness chips: same definitions as /catalog/counts */}
+          <div className="pt-2 border-t border-white/10">
+            <div className="flex flex-wrap gap-1.5" aria-label="Element-set freshness">
+              <span
+                data-freshness="fresh"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-emerald-400/25 text-[11px] text-emerald-200"
+                title={counts?.definitions?.with_current_elements ?? "Newest usable element set at most 3 days old"}
+              >
+                <span aria-hidden="true">●</span> Fresh (element set &lt; {fresh?.maxAgeDays ?? 3} d)
+                <span className="font-mono tabular-nums text-gray-300">{fresh ? fresh.fresh.toLocaleString() : "…"}</span>
+              </span>
+              <span
+                data-freshness="stale"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-amber-300/25 text-[11px] text-amber-100"
+                title={fresh ? `stale ${fresh.stale.toLocaleString()} · none ${fresh.none.toLocaleString()}` : undefined}
+              >
+                <span aria-hidden="true">○</span> Stale / none
+                <span className="font-mono tabular-nums text-gray-300">{fresh ? fresh.staleOrNone.toLocaleString() : "…"}</span>
+              </span>
+            </div>
+            <p className="mt-1 text-[10px] text-gray-500 leading-snug">
+              Counts for {current.tier === "active" ? "Active" : "all in-orbit objects"}, from /catalog/counts. Counts only, not a
+              globe filter: the positions response carries no element-set epoch per object.
+            </p>
+            <div className="mt-1.5 flex justify-between text-[10.5px] text-gray-400 font-mono tabular-nums" title="Objects drawn on the globe in this view">
+              <span>plotted on globe</span>
+              <span className="text-gray-200">{plotted.toLocaleString()}</span>
+            </div>
           </div>
 
           {isGuest && (

@@ -463,6 +463,8 @@ export type EntityOrbitDetails = {
   rag_incident_id?: string | null;
   rag_incident_source_url?: string | null;
   provenance_data_source: string;
+  /** Our SATCAT copy the fields came from (Part A); null when we hold no SATCAT row. */
+  satcat_source?: { table: string; fetched_at: string | null } | null;
 };
 
 export async function fetchOrbitDetails(entityId: number): Promise<EntityOrbitDetails> {
@@ -1269,4 +1271,15 @@ export async function getSavedSweepV2(id: number): Promise<SavedSweepRow & { sum
 // Refused (403) for owner-scope sweeps: Space-Track-derived data is never exported.
 export async function exportSavedSweepV2(id: number): Promise<Blob> {
   return planRequestBlob(`/plan/v2/saved-sweeps/${id}/export`, { method: "GET" });
+}
+
+/**
+ * The requester's data scope, for the Data sources panel. The API marks every owner-scope response
+ * "Cache-Control: private, no-store" (backend/data_scope.py response_headers) and shared ones without it;
+ * the saved-sweeps list is a small authenticated read that carries that header. Anything else: shared.
+ */
+export async function fetchDataScope(): Promise<"owner" | "shared"> {
+  const res = await fetch(`${API_BASE}/plan/v2/saved-sweeps`, { headers: authHeaders() });
+  if (!res.ok) return "shared";
+  return /private/i.test(res.headers.get("Cache-Control") ?? "") ? "owner" : "shared";
 }

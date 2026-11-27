@@ -9,6 +9,7 @@ import {
   IngestionStatus,
   SchedulerState,
 } from "../api";
+import { screeningPill } from "../lib/alertWording";
 
 /**
  * Honest status footer: live ingestion status (from the ingestion_runs ledger),
@@ -110,7 +111,8 @@ export default function StatusFooter({ variant = "bar" }: { variant?: "bar" | "o
           (latest ? (
             <span title={latest.severity_reason || undefined}>
               <span className="text-gray-500">Newest alert:</span>{" "}
-              <span className="uppercase">{latest.severity}</span> · {latest.rule} · #{latest.entity_id}
+              <span className="uppercase">{latest.severity}</span> · {latest.rule}
+              {screeningPill(latest) && <> · {screeningPill(latest)}</>} · #{latest.entity_id}
               {latest.related_entity_id != null && ` ↔ #${latest.related_entity_id}`} ·{" "}
               {new Date(latest.created_at).toISOString().replace("T", " ").slice(0, 16)} UTC
             </span>

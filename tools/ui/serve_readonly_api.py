@@ -10,9 +10,9 @@
   reports, subscriptions, correlate, mission, lookangle.
 * The audit writer (backend/audit.py), which read endpoints call on every request, is replaced by a no-op
   in this process only (see build_app). Backend code is unchanged.
-* Known outbound call inside a mounted router: GET /entities/{id}/orbit_details may fetch SATCAT from
-  celestrak.org (pre-existing, spoofed User-Agent; reported in docs/ui_batch1_report.md). The screenshot
-  browser blocks that path, and this server refuses it with 403 as well.
+* GET /entities/{id}/orbit_details makes no outbound request since Part A (SATCAT from satcat_staging only).
+  Its incident lookup (local RAG store) is replaced by "no incident" in this process, so no embedding model
+  is loaded or downloaded.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ import re  # noqa: E402
 import sys  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
 
-BLOCKED_PATHS = (re.compile(r"^/entities/\d+/orbit_details"),)
+BLOCKED_PATHS: tuple = ()          # nothing refused since Part A (orbit_details is local-only)
 
 
 def build_app():
@@ -76,6 +76,9 @@ def build_app():
         return None
 
     audit.log_action = _no_audit
+    # orbit_details' incident lookup would load the RAG embedding model (possibly a download): not here.
+    entities.incident_for_entity = lambda *a, **k: None
+    entities.get_client = lambda *a, **k: None
     for r in (entities, alerts, auth, launches, plan, ingestion, catalog):
         if hasattr(r, "log_action"):
             r.log_action = _no_audit

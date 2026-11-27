@@ -9,7 +9,9 @@ import StatusFooter from "../components/StatusFooter";
 import ObjectsPanel from "../components/shell/ObjectsPanel";
 import IconRail, { RailView } from "../components/shell/IconRail";
 import SidePanel from "../components/shell/SidePanel";
-import TimeScrubber from "../components/shell/TimeScrubber";
+import TimeScrubber, { ScrubEvent } from "../components/shell/TimeScrubber";
+import { useCatalogCounts } from "../lib/useCatalogCounts";
+import { CHIPS, ChipId, applyChip } from "../lib/globalFilters";
 import { GLASS, PANEL } from "../components/shell/glass";
 import {
   fetchBulkPositions,
@@ -21,6 +23,10 @@ import {
   fetchEntity,
   CatalogEntity,
   CatalogFilterTier,
+  fetchRecentAlerts,
+  listScreens,
+  listSavedSweepsV2,
+  fetchDataScope,
 } from "../api";
 
 type SelectedCatalogObject = {
@@ -77,8 +83,61 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
   const [selectedObject, setSelectedObject] = useState<SelectedCatalogObject | null>(null);
   const [selectedOrbitDetails, setSelectedOrbitDetails] = useState<EntityOrbitDetails | null>(null);
 
-  // Catalog Filter Tier state (Tier 1: active, Tier 2: in_orbit, Tier 3: all)
-  const [catalogTier, setCatalogTier] = useState<CatalogFilterTier>("active");
+  // Global filter chip (lib/globalFilters.ts). The chip picks the catalogue tier fetched for the globe and,
+  // for Debris / Rocket bodies, filters that tier by object type. Counts come from /catalog/counts.
+  const [chip, setChip] = useState<ChipId>("active");
+  const activeChip = CHIPS.find((c) => c.id === chip) ?? CHIPS[1];
+  const catalogTier: CatalogFilterTier = activeChip.tier;
+  // Debris / Rocket bodies: the server filters by object_type, so the 20,000-object request cap applies to
+  // that type alone (all 12,505 debris fit), not to the whole in-orbit tier.
+  const chipObjectType = activeChip.objectType ?? undefined;
+  const { counts: catalogCounts } = useCatalogCounts();
+
+  // Scrubber event ticks: only real records (Critical/High alerts and the user's saved screens and sweeps)
+  // inside the scrubber's range. Nothing is placed when none exist; never a placeholder.
+  const [scrubEvents, setScrubEvents] = useState<ScrubEvent[]>([]);
+  const [isOwnerScope, setIsOwnerScope] = useState(false);
+  useEffect(() => {
+    if (isGuest) return;
+    let alive = true;
+    fetchDataScope().then((scope) => alive && setIsOwnerScope(scope === "owner")).catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [isGuest]);
+  useEffect(() => {
+    if (isGuest) {
+      setScrubEvents([]);
+      return;
+    }
+    let alive = true;
+    const out: ScrubEvent[] = [];
+    const push = (list: ScrubEvent[]) => {
+      out.push(...list);
+      if (alive) setScrubEvents([...out].sort((a, b) => a.t - b.t));
+    };
+    fetchRecentAlerts(48, { minSeverity: "high" })
+      .then((alerts) => push(alerts.map((a) => ({
+        t: Date.parse(a.created_at), kind: "alert" as const,
+        label: `${(a.severity ?? "alert").toUpperCase()} alert #${a.id} · ${a.rule.replace(/_/g, " ")}`,
+      }))))
+      .catch(() => undefined);
+    listScreens(50)
+      .then((screens) => push(screens.map((sc) => ({
+        t: Date.parse(sc.launch_time_utc), kind: "screen" as const,
+        label: `Saved screen #${sc.screen_id}${sc.object_name ? ` · ${sc.object_name}` : ""} · ${sc.verdict}`,
+      }))))
+      .catch(() => undefined);
+    listSavedSweepsV2()
+      .then(({ sweeps }) => push(sweeps.map((sw) => ({
+        t: Date.parse(sw.window_start_utc), kind: "screen" as const,
+        label: `Saved sweep #${sw.id}${sw.name ? ` · ${sw.name}` : ""} · window start${sw.synthetic ? " · synthetic" : ""}`,
+      }))))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [isGuest]);
 
   useEffect(() => {
     if (!selectedObject) {
@@ -163,7 +222,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
   // Local in-memory frontend cache for zero-latency tier toggling
   const tierCacheRef = useRef<
     Map<
-      CatalogFilterTier,
+      ChipId,
       {
         stats: { total: number; in_orbit: number; active: number; payloads: number; debris: number; rockets: number; with_current: number; without_current: number };
         positions: LivePosition[];
@@ -176,17 +235,13 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
   const tierAbortControllerRef = useRef<AbortController | null>(null);
   const isTierFetchingRef = useRef<boolean>(false);
 
-  const handleTierChange = (tier: CatalogFilterTier) => {
-    setCatalogTier(tier);
-  };
-
   // Unified fetch pipeline for catalogTier (stats + positions + local cache)
   useEffect(() => {
     let isSubscribed = true;
 
     const fetchTierData = async (tier: CatalogFilterTier, forceRefresh = false) => {
       const now = Date.now();
-      const cached = tierCacheRef.current.get(tier);
+      const cached = tierCacheRef.current.get(chip);
 
       if (cached) {
         setStats(cached.stats);
@@ -209,7 +264,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
       try {
         const [statsData, positionsData] = await Promise.all([
           fetchEntityStats(tier, controller.signal),
-          fetchBulkPositions(undefined, 20000, undefined, tier, controller.signal),
+          fetchBulkPositions(chipObjectType, 20000, undefined, tier, controller.signal),
         ]);
 
         if (!isSubscribed) return;
@@ -229,7 +284,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
         setAllPositions(positionsData);
 
         // Update local frontend cache
-        tierCacheRef.current.set(tier, {
+        tierCacheRef.current.set(chip, {
           stats: newStats,
           positions: positionsData,
           timestamp: Date.now(),
@@ -264,7 +319,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
       isTierFetchingRef.current = false;
       clearInterval(interval);
     };
-  }, [catalogTier]);
+  }, [catalogTier, chip, chipObjectType]);
 
   // Fetch search results on search query change with a slight debounce
   useEffect(() => {
@@ -316,7 +371,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
       scrubAbortRef.current = controller;
       setScrubLoading(true);
       const at = new Date(scrubAt).toISOString();
-      fetchBulkPositions(undefined, 20000, undefined, catalogTier, controller.signal, at)
+      fetchBulkPositions(chipObjectType, 20000, undefined, catalogTier, controller.signal, at)
         .then((p) => {
           setScrubPositions(p);
           setScrubPropagatedAt(p[0]?.computed_at ?? at);
@@ -335,19 +390,19 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
     return () => {
       if (scrubTimerRef.current) window.clearTimeout(scrubTimerRef.current);
     };
-  }, [scrubAt, catalogTier]);
+  }, [scrubAt, catalogTier, chipObjectType]);
 
   // Visual tier data never depends on search state. A selected object outside
   // the tier is added as an overlay rather than changing the active filter
   // (live only: a live position must not be mixed into a scrubbed scene).
   const renderedPositions = useMemo(() => {
-    const base = scrubAt !== null && scrubPositions ? scrubPositions : allPositions;
+    const base = applyChip(scrubAt !== null && scrubPositions ? scrubPositions : allPositions, activeChip);
     const selectedPosition = selectedObject?.position;
     if (scrubAt !== null || !selectedPosition || base.some((position) => position.entity_id === selectedPosition.entity_id)) {
       return base;
     }
     return [...base, selectedPosition];
-  }, [allPositions, scrubPositions, scrubAt, selectedObject]);
+  }, [allPositions, scrubPositions, scrubAt, selectedObject, activeChip]);
 
   const nameById = useMemo(() => {
     const m = new Map<number, string>();
@@ -449,8 +504,9 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
         {activeTab === "global" && (
           <>
             <ObjectsPanel
-              tier={catalogTier}
-              onTierChange={handleTierChange}
+              chip={chip}
+              onChipChange={setChip}
+              counts={catalogCounts}
               stats={stats}
               plotted={renderedPositions.length}
               query={searchQuery}
@@ -467,6 +523,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
               loading={scrubLoading}
               propagatedAt={scrubPropagatedAt}
               error={scrubError}
+              events={scrubEvents}
             />
           </>
         )}
@@ -490,6 +547,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
               view={railView}
               open={railOpen}
               disabled={isGuest ? ["alerts", "assistant", "plan"] : ["plan"]}
+              onClose={() => setRailOpen(false)}
               onSelect={(v) => {
                 if (railOpen && v === railView) setRailOpen(false);
                 else {
@@ -503,6 +561,8 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
                 view={railView}
                 onClose={() => setRailOpen(false)}
                 selected={selectedObject}
+                details={selectedOrbitDetails}
+                isOwnerScope={isOwnerScope}
                 onClearSelection={() => setSelectedObject(null)}
                 nameFor={nameFor}
                 onOpenEntity={(id) => {

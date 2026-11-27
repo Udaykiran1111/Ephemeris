@@ -224,7 +224,7 @@ def main(argv=None) -> int:
             loaded = c.wait_for(f"+({plotted_js} || '0').replace(/,/g,'') > 0", 120)
             if tier == "in_orbit":
                 active_n = int(str(c.js(plotted_js) or "0").replace(",", ""))
-                c.js("[...document.querySelectorAll('button[role=radio]')].find(b => b.textContent.trim() === 'In orbit')?.click()")
+                c.js("[...document.querySelectorAll('button[role=radio]')].find(b => b.dataset.chip === 'all')?.click()")
                 # wait until MORE than the active view is plotted, and the debris row has a count
                 loaded = c.wait_for(f"+({plotted_js} || '0').replace(/,/g,'') > {active_n}", 300) and c.wait_for(
                     "+([...document.querySelectorAll('section[aria-label=\"Objects\"] div')]"

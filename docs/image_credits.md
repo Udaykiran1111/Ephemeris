@@ -25,7 +25,7 @@ Retired (moved to `_to_delete/step12/`, not shipped): `earth_day_bmng_200412_409
 Star fields, orbit rings, object points, atmosphere glow, icons (inline SVG): drawn by the app.
 
 ## Not images, noted for completeness
-- `fonts.css` imports Inter from Google Fonts (SIL Open Font License).
+- Inter is self-hosted from `@fontsource-variable/inter` (SIL Open Font License), bundled into the build; no font host is contacted (UI Batch 1).
 - `IssOrbitWidget` (not rendered anywhere) hotlinks a three.js example texture
   (`cdn.jsdelivr.net/gh/mrdoob/three.js@r150/examples/textures/planets/earth_atmos_2048.jpg`); keep it unused
   or switch it to the NASA textures above before rendering it.

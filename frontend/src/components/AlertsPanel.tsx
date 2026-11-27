@@ -14,6 +14,7 @@ import {
   IngestionStatus,
 } from "../api";
 import { API_BASE } from "../lib/apiBase";
+import { screeningPill } from "../lib/alertWording";
 
 const RANGE_LABEL: Record<AlertRange, string> = { "14d": "last 14 days", "90d": "last 90 days", all: "all time" };
 const PDF_MAX_HOURS = 24 * 365;          // /reports/alerts accepts up to one year
@@ -461,6 +462,11 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
                         {a.severity_provisional ? "*" : ""}
                       </span>
                       <span className="text-[#f2ab3b]">{RULE_LABEL[a.rule] || a.rule}</span>
+                      {screeningPill(a) && (
+                        <span className="px-1.5 py-0.5 border border-white/15 rounded-full text-[9px] text-gray-300" data-testid="screening-pill">
+                          {screeningPill(a)}
+                        </span>
+                      )}
                       {a.experimental && (
                         <span className="px-1 border border-purple-700/60 text-purple-300 text-[9px] uppercase rounded-sm">Experimental</span>
                       )}
