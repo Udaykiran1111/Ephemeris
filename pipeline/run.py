@@ -36,7 +36,7 @@ class PipelineOutcome:
 async def run_group(conn: Any, http_client: Any, group: str, *,
                     now: datetime | None = None, respect_interval: bool = True) -> PipelineOutcome:
     now = now or datetime.now(timezone.utc)
-    url = celestrak_omm.group_url(group)
+    url = celestrak_omm.feed_url(group)          # named group or 'intdes:<yyyy-nnn>'
 
     if respect_interval:
         last = await runs.last_fetch_attempt(conn, group)

@@ -87,8 +87,11 @@ class SchedConn(FakeLedgerConn):
                                               or r["started_at"] >= latest[r["feed_group"]]["started_at"]):
                     latest[r["feed_group"]] = r
             return [{"feed_group": g, "at": f["started_at"], "fetch_status": f["status"],
+                     "http_status": f.get("http_status"),
                      "normalized": any(n["run_id"] == f["run_id"] and n["stage"] == "normalize"
-                                       and n["status"] == "success" for n in self.runs)}
+                                       and n["status"] == "success" for n in self.runs),
+                     "write_incomplete": any(n["run_id"] == f["run_id"] and n["stage"] == "normalize"
+                                             and n["status"] in ("failed", "running") for n in self.runs)}
                     for g, f in latest.items()]
         if "WHERE status = 'running' AND started_at <" in sql:
             cutoff = a[0]

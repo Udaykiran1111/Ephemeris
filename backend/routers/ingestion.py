@@ -39,7 +39,8 @@ async def scheduler_state():
     async with pool.acquire() as conn:
         row = await scheduler.read_state(conn)
         attempts = await scheduler.last_attempts(conn)
-    d = scheduler.plan_tick(datetime.now(timezone.utc), attempts, env_on=scheduler.env_enabled(), db_row=row)
+    d = scheduler.plan_tick(datetime.now(timezone.utc), attempts, env_on=scheduler.env_enabled(), db_row=row,
+                            launches_on=scheduler.launches_enabled())
     effective = d["action"] in ("run", "idle")
     return {
         "effective": "on" if effective else d["action"],      # on | disabled | halted
@@ -49,5 +50,7 @@ async def scheduler_state():
         "last_tick_at": row.get("last_tick_at") if row else None,
         "last_tick_result": row.get("last_tick_result") if row else None,
         "next_due": d["next_due"],
+        "launches_enabled": d["launches_enabled"], "launch_backoff_until": d["launch_backoff_until"],
+        "launch_next_due": d["launch_next_due"],
         "jobs": [{"name": j.name, "every_hours": j.every.total_seconds() / 3600} for j in scheduler.JOBS],
     }

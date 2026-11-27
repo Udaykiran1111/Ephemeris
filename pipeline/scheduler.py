@@ -23,6 +23,16 @@ Rules
 * Next due: a run counts as complete only if its normalize stage succeeded or CelesTrak answered "not
   updated". An incomplete / failed / interrupted run is retried after MIN_GAP (2 h), never the longer
   job interval.
+* Per-launch jobs (owner-approved 2026-11-27, Step 17): 15 launches, one request each,
+  gp.php?INTDES=<yyyy-nnn>&FORMAT=json, ledger feed_group 'intdes:<yyyy-nnn>', shared CelesTrak data.
+  - Own kill switch EPHEMERIS_SCHEDULER_LAUNCHES=true (env or backend/.env), on top of the two above.
+  - Run only when no other job is due (active, the daily groups and SATCAT keep priority), in LAUNCH_ORDER
+    on the first pass (1999-025 last), then most overdue first; one launch per tick.
+  - Re-fetched only 72 h after an attempt that CelesTrak answered with HTTP 200 (data, empty or not
+    parseable alike) and whose write did not fail.
+  - ANY 403 (including "not updated") or 429 on a launch HALTS the scheduler (all jobs) until the owner
+    clears it. Any other failure (network, 5xx, failed write): no launch request at all for MIN_GAP (2 h).
+  - `--once --launches-only` runs one tick that may only run a launch job (no other feed can be chosen).
 """
 from __future__ import annotations
 
@@ -70,9 +80,34 @@ JOBS: tuple[Job, ...] = (
 )
 HALTING_HTTP = (403, 429)
 
+LAUNCH_ENV_SWITCH = "EPHEMERIS_SCHEDULER_LAUNCHES"
+LAUNCH_EVERY = timedelta(hours=72)
+# Step 16 plan order (biggest share of the 14,854 objects outside our feeds first), except 1999-025 (Fengyun 1C,
+# about 2,300 objects, mostly already ingested from fengyun-1c-debris): last, by owner instruction.
+LAUNCH_ORDER: tuple[str, ...] = (
+    "2022-151", "2024-140", "1981-053", "2000-055", "1970-025", "1975-052", "2018-079", "1965-027",
+    "1973-086", "1961-015", "2011-037", "1976-077", "1992-093", "1974-089", "1999-025",
+)
+LAUNCH_JOBS: tuple[Job, ...] = tuple(Job(f"intdes:{d}", "launch", LAUNCH_EVERY) for d in LAUNCH_ORDER)
+JOBS = JOBS + LAUNCH_JOBS
+
 
 def env_enabled(environ: dict | None = None) -> bool:
     return (environ if environ is not None else os.environ).get(ENV_SWITCH, "").strip().lower() == "true"
+
+
+def launches_enabled(environ: dict | None = None) -> bool:
+    return (environ if environ is not None else os.environ).get(LAUNCH_ENV_SWITCH, "").strip().lower() == "true"
+
+
+def launch_backoff_until(now: datetime, last_attempts: dict) -> datetime | None:
+    """After any incomplete launch attempt, no launch request at all until MIN_GAP after it."""
+    worst = None
+    for j in LAUNCH_JOBS:
+        a = last_attempts.get(j.name)
+        if isinstance(a, dict) and not a.get("ok") and a["at"] + MIN_GAP > now:
+            worst = max(worst, a["at"] + MIN_GAP) if worst else a["at"] + MIN_GAP
+    return worst
 
 
 def next_due(job: Job, last_attempt: dict | datetime | None) -> datetime | None:
@@ -87,13 +122,18 @@ def next_due(job: Job, last_attempt: dict | datetime | None) -> datetime | None:
 
 
 def plan_tick(now: datetime, last_attempts: dict[str, dict | datetime | None], *, env_on: bool,
-              db_row: dict | None) -> dict:
+              db_row: dict | None, launches_on: bool = False, only_launches: bool = False) -> dict:
     """Pure decision for one tick: which (single) job to run, or why nothing runs."""
     due = {j.name: next_due(j, last_attempts.get(j.name)) for j in JOBS}
+    backoff = launch_backoff_until(now, last_attempts)
+    iso = lambda v: v.isoformat() if v else "now"  # noqa: E731
     state = {"env_enabled": env_on, "db_enabled": bool(db_row and db_row.get("enabled")),
              "halted_at": db_row.get("halted_at") if db_row else None,
              "halted_reason": db_row.get("halted_reason") if db_row else None,
-             "next_due": {k: (v.isoformat() if v else "now") for k, v in due.items()}}
+             "next_due": {j.name: iso(due[j.name]) for j in JOBS if j.kind != "launch"},
+             "launches_enabled": launches_on,
+             "launch_backoff_until": backoff.isoformat() if backoff else None,
+             "launch_next_due": {j.name: iso(due[j.name]) for j in LAUNCH_JOBS}}
     if db_row is None:
         return {**state, "action": "disabled", "reason": "ingestion_scheduler table missing (migration 008 not applied)"}
     if not env_on:
@@ -102,12 +142,26 @@ def plan_tick(now: datetime, last_attempts: dict[str, dict | datetime | None], *
         return {**state, "action": "disabled", "reason": "kill switch: ingestion_scheduler.enabled is false"}
     if db_row.get("halted_at"):
         return {**state, "action": "halted", "reason": db_row.get("halted_reason") or "halted"}
+    if only_launches and not launches_on:
+        return {**state, "action": "disabled", "reason": f"kill switch: {LAUNCH_ENV_SWITCH} is not 'true'"}
+    never = datetime.min.replace(tzinfo=timezone.utc)
     ready = [j for j in JOBS if due[j.name] is None or due[j.name] <= now]
-    if not ready:
-        return {**state, "action": "idle", "reason": "nothing due"}
-    # 'active' first (it defines catalogue freshness), then the most overdue daily job.
-    ready.sort(key=lambda j: (j.name != "active", due[j.name] or datetime.min.replace(tzinfo=timezone.utc)))
-    return {**state, "action": "run", "job": ready[0].name, "kind": ready[0].kind, "reason": "due"}
+    others = [] if only_launches else [j for j in ready if j.kind != "launch"]
+    launches = [j for j in ready if j.kind == "launch"] if launches_on and backoff is None else []
+    if others:
+        # 'active' first (it defines catalogue freshness), then the most overdue daily job.
+        others.sort(key=lambda j: (j.name != "active", due[j.name] or never))
+        pick = others[0]
+    elif launches:
+        # Launches only when nothing else is due: most overdue first, LAUNCH_ORDER on ties (first pass).
+        launches.sort(key=lambda j: (due[j.name] or never, JOBS.index(j)))
+        pick = launches[0]
+    else:
+        reason = "nothing due"
+        if launches_on and backoff is not None:
+            reason += f" (launches paused until {backoff.isoformat()} after a failed launch attempt)"
+        return {**state, "action": "idle", "reason": reason}
+    return {**state, "action": "run", "job": pick.name, "kind": pick.kind, "reason": "due"}
 
 
 async def read_state(conn: Any) -> dict | None:
@@ -123,15 +177,26 @@ async def last_attempts(conn: Any) -> dict[str, dict | None]:
     rows = await conn.fetch(
         """
         SELECT DISTINCT ON (f.feed_group) f.feed_group, f.started_at AS at, f.status AS fetch_status,
+               f.http_status,
                EXISTS (SELECT 1 FROM ingestion_runs n
-                       WHERE n.run_id = f.run_id AND n.stage = 'normalize' AND n.status = 'success') AS normalized
+                       WHERE n.run_id = f.run_id AND n.stage = 'normalize' AND n.status = 'success') AS normalized,
+               EXISTS (SELECT 1 FROM ingestion_runs n
+                       WHERE n.run_id = f.run_id AND n.stage = 'normalize'
+                         AND n.status IN ('failed', 'running')) AS write_incomplete
         FROM ingestion_runs f
         WHERE f.stage = 'fetch' AND f.source = 'celestrak'
         ORDER BY f.feed_group, f.started_at DESC
         """
     )
-    found = {r["feed_group"]: {"at": r["at"], "ok": bool(r["normalized"]) or r["fetch_status"] == "not_modified",
-                               "fetch_status": r["fetch_status"]} for r in rows}
+    kinds = {j.name: j.kind for j in JOBS}
+    found = {}
+    for r in rows:
+        r = dict(r)
+        ok = bool(r["normalized"]) or r["fetch_status"] == "not_modified"
+        if kinds.get(r["feed_group"]) == "launch":
+            # CelesTrak answered (data, empty or unparseable): done for 72 h unless our own write failed.
+            ok = bool(r["normalized"]) or (r.get("http_status") == 200 and not r.get("write_incomplete"))
+        found[r["feed_group"]] = {"at": r["at"], "ok": ok, "fetch_status": r["fetch_status"]}
     return {j.name: found.get(j.name) for j in JOBS}
 
 
@@ -172,17 +237,20 @@ async def _record_tick(conn: Any, now: datetime, result: dict, halt_reason: str 
 
 
 async def run_tick(conn: Any, http_client: Any, *, now: datetime | None = None,
-                   environ: dict | None = None) -> dict:
+                   environ: dict | None = None, only_launches: bool = False) -> dict:
     """One tick. Returns the decision plus the job outcome (if a job ran)."""
     now = now or datetime.now(timezone.utc)
     env_on, db_row = env_enabled(environ), await read_state(conn)
-    gate = plan_tick(now, {j.name: None for j in JOBS}, env_on=env_on, db_row=db_row)
+    launches_on = launches_enabled(environ)
+    gate = plan_tick(now, {j.name: None for j in JOBS}, env_on=env_on, db_row=db_row,
+                     launches_on=launches_on, only_launches=only_launches)
     if gate["action"] in ("disabled", "halted"):
         return gate                                  # paused: no request and no ledger writes
     # Recover interrupted stages first (listed in the tick output before/with the update), so a killed run
     # can neither look in progress forever nor hold back the next attempt.
     recovery = await recover_stuck_runs(conn, now, apply=True)
-    decision = plan_tick(now, await last_attempts(conn), env_on=env_on, db_row=db_row)
+    decision = plan_tick(now, await last_attempts(conn), env_on=env_on, db_row=db_row,
+                         launches_on=launches_on, only_launches=only_launches)
     decision["recovered_stuck_runs"] = recovery
     if decision["action"] != "run":
         if recovery["updated_ids"]:
@@ -207,7 +275,13 @@ async def run_tick(conn: Any, http_client: Any, *, now: datetime | None = None,
                    "skipped_reason": res.skipped_reason}
     halt = None
     stopped = False
-    if status == "http_error" and http_status is not None:
+    if decision["kind"] == "launch" and http_status in HALTING_HTTP:
+        # Per-launch rule: ANY 403 (even CelesTrak's "not updated") or 429 stops everything.
+        halt = f"HTTP {http_status} on '{job}' at {now.isoformat()}; owner must clear halted_at to resume"
+        stopped = True
+    elif decision["kind"] == "launch" and status == "http_error":
+        stopped = True                              # network / 5xx: all launches pause for MIN_GAP
+    elif status == "http_error" and http_status is not None:
         if http_status in HALTING_HTTP:
             halt = f"HTTP {http_status} on '{job}' at {now.isoformat()}; owner must clear halted_at to resume"
             stopped = True
@@ -228,9 +302,13 @@ async def _main(argv: list[str]) -> int:
     g.add_argument("--recover-stuck", action="store_true",
                    help="list stages stuck in 'running' > 30 min (dry run); add --apply to mark them failed")
     ap.add_argument("--apply", action="store_true", help="with --recover-stuck: perform the guarded update")
+    ap.add_argument("--launches-only", action="store_true",
+                    help=f"with --once: the tick may only run a per-launch job (needs {LAUNCH_ENV_SWITCH}=true)")
     args = ap.parse_args(argv)
     if args.apply and not args.recover_stuck:
         ap.error("--apply is only valid with --recover-stuck")
+    if args.launches_only and not args.once:
+        ap.error("--launches-only is only valid with --once")
 
     import asyncpg
     from backend.config import load_settings
@@ -242,7 +320,8 @@ async def _main(argv: list[str]) -> int:
     try:
         now = datetime.now(timezone.utc)
         if args.status:
-            d = plan_tick(now, await last_attempts(conn), env_on=env_enabled(), db_row=await read_state(conn))
+            d = plan_tick(now, await last_attempts(conn), env_on=env_enabled(), db_row=await read_state(conn),
+                          launches_on=launches_enabled())
             d["stuck_runs"] = await find_stuck_runs(conn, now)
             print(json.dumps(d, indent=1, default=str))
             return 0
@@ -257,7 +336,7 @@ async def _main(argv: list[str]) -> int:
             return 0
         import httpx
         async with httpx.AsyncClient() as http_client:
-            res = await run_tick(conn, http_client)
+            res = await run_tick(conn, http_client, only_launches=args.launches_only)
         print(json.dumps(res, indent=1, default=str))
         return 2 if res.get("stopped") else 0
     finally:
