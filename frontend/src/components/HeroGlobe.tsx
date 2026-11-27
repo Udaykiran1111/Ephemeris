@@ -9,9 +9,9 @@ import {
   EARTH_TEXTURES,
   EARTH_VERTEX,
   eciToScene,
-  OBJECT_COLORS,
   sunDirectionEci,
 } from "./Globe";
+import { OBJECT_COLORS, WHITE_DOT_OUTLINE } from "../lib/objectColors";
 
 /**
  * Landing-page hero globe (Step 12): our own live globe, real positions from the API.
@@ -105,9 +105,19 @@ export default function HeroGlobe({ onStatus }: { onStatus?: (s: HeroStatus) => 
     });
     scene.add(new THREE.Mesh(atmoGeo, atmoMat));
 
-    // Objects: one point cloud (cheap), categorical colours shared with the workspace globe
+    // Objects: one point cloud (cheap), colours from lib/objectColors.ts (shared with the workspace globe).
+    // White payload points get a faint dark ring: a second, larger dark cloud of the same points, drawn first.
+    const POINT_PX = 1.6;
+    const outlineGeo = new THREE.BufferGeometry();
+    const outlineMat = new THREE.PointsMaterial({
+      size: POINT_PX * WHITE_DOT_OUTLINE.scale + 1, sizeAttenuation: false, color: WHITE_DOT_OUTLINE.color,
+      transparent: true, opacity: WHITE_DOT_OUTLINE.opacity, depthWrite: false,
+    });
+    const outline = new THREE.Points(outlineGeo, outlineMat);
+    outline.renderOrder = -1;
+    scene.add(outline);
     const pointGeo = new THREE.BufferGeometry();
-    const pointMat = new THREE.PointsMaterial({ size: 1.6, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0.9 });
+    const pointMat = new THREE.PointsMaterial({ size: POINT_PX, sizeAttenuation: false, vertexColors: true, transparent: true, opacity: 0.9 });
     const cloud = new THREE.Points(pointGeo, pointMat);
     scene.add(cloud);
 
@@ -148,12 +158,17 @@ export default function HeroGlobe({ onStatus }: { onStatus?: (s: HeroStatus) => 
         const pos = new Float32Array(n * 3);
         const col = new Float32Array(n * 3);
         const c = new THREE.Color();
+        const ring: number[] = [];
         for (let i = 0; i < n; i++) {
           const v = eciToScene(data.xyz[i * 3], data.xyz[i * 3 + 1], data.xyz[i * 3 + 2]);
           pos.set([v.x, v.y, v.z], i * 3);
-          c.set(OBJECT_COLORS[TYPE_BY_LETTER[data.types[i]] ?? "unknown"]);
+          const hex = OBJECT_COLORS[TYPE_BY_LETTER[data.types[i]] ?? "unknown"];
+          c.set(hex);
           col.set([c.r, c.g, c.b], i * 3);
+          if (hex === OBJECT_COLORS.payload) ring.push(v.x, v.y, v.z);
         }
+        outlineGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(ring), 3));
+        outlineGeo.computeBoundingSphere();
         pointGeo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
         pointGeo.setAttribute("color", new THREE.BufferAttribute(col, 3));
         pointGeo.computeBoundingSphere();
@@ -217,8 +232,8 @@ export default function HeroGlobe({ onStatus }: { onStatus?: (s: HeroStatus) => 
       ro.disconnect();
       document.removeEventListener("visibilitychange", onVis);
       host.removeChild(renderer.domElement);
-      [starGeo, earthGeo, atmoGeo, pointGeo].forEach((g) => g.dispose());
-      [starMat, earthMat, atmoMat, pointMat].forEach((m) => m.dispose());
+      [starGeo, earthGeo, atmoGeo, pointGeo, outlineGeo].forEach((g) => g.dispose());
+      [starMat, earthMat, atmoMat, pointMat, outlineMat].forEach((m) => m.dispose());
       owned.forEach((t) => t.dispose());
       blank.dispose();
       renderer.dispose();

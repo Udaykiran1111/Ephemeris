@@ -1,6 +1,6 @@
 /* Landing page (Step 12). Layout patterns only; our own copy and imagery. */
 .lp-root { height: 100svh; overflow-y: auto; scroll-snap-type: y mandatory; scroll-behavior: smooth;
-  background: #03050a; color: #fff; font-family: var(--font-body, system-ui, sans-serif); letter-spacing: -.01em; }
+  background: #000000; color: #fff; font-family: var(--font-body, system-ui, sans-serif); letter-spacing: -.01em; }
 .lp-root--still { scroll-behavior: auto; }
 @media (prefers-reduced-motion: reduce) { .lp-root { scroll-behavior: auto; } }
 
@@ -39,7 +39,7 @@
 .lp-actions { display: flex; flex-wrap: wrap; gap: .9rem; }
 .lp-btn { display: inline-flex; align-items: center; border: 1px solid #fff; padding: .85rem 1.25rem; color: #fff; background: transparent;
   text-decoration: none; text-transform: uppercase; letter-spacing: .1em; font-size: .74rem; font-weight: 700; cursor: pointer; transition: background .2s, color .2s; }
-.lp-btn:hover { background: #fff; color: #03050a; }
+.lp-btn:hover { background: #fff; color: #000000; }
 .lp-btn:focus-visible { outline: 2px solid #7fb2f0; outline-offset: 3px; }
 .lp-btn--ghost { border-color: rgba(255,255,255,.4); }
 .lp-btn--small { padding: .5rem .8rem; font-size: .64rem; }
@@ -98,3 +98,8 @@
   .lp-launches li { grid-template-columns: 1fr; gap: .6rem; }
   .lp-bar__links { font-size: .66rem; }
 }
+
+/* UI Batch 1: hero legend dot (colours from lib/objectColors.ts) and tabular figures for numbers. */
+.lp-legend { white-space: nowrap; }
+.lp-legend__dot { display: inline-block; width: .5rem; height: .5rem; border-radius: 9999px; margin: 0 .3rem 0 .15rem; vertical-align: .05rem; }
+.lp-hero__caption, .lp-stat, .lp-stat__label { font-variant-numeric: tabular-nums; }

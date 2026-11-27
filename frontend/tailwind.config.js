@@ -17,11 +17,8 @@ export default {
         // Reserved strictly for genuine anomaly/danger states -- never
         // used as a general UI color.
         danger: "#c23b3b",
-        // Object-type colors on the globe -- distinct, no blue.
-        payload: "#f2f2f2",
-        rocketbody: "#e8873a",
-        debris: "#c23b3b",
-        unknownobj: "#6b6b6b",
+        // Object-type colours are NOT defined here: the one source is src/lib/objectColors.ts
+        // (tests/test_ui_object_colors.py fails if a second definition appears).
       },
       fontFamily: {
         // Condensed, bold, uppercase-friendly using San Francisco system fonts

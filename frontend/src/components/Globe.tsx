@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { fetchBulkPositions, LivePosition } from "../api";
 import { gmstRadians } from "../lib/gmst";
+import { OBJECT_COLORS, WHITE_DOT_OUTLINE, objectColor } from "../lib/objectColors";
 
 /**
  * Full-bleed globe (Step 8b).
@@ -16,8 +17,9 @@ import { gmstRadians } from "../lib/gmst";
  * share one handedness. The previous mapping (x, z, y) was a reflection, which
  * mirrored every object east-west relative to the map.
  *
- * Point colours: categorical slots 1-3 (dark steps), validated all-pairs on the
- * space background: payload blue, rocket body orange, debris aqua.
+ * Point colours: lib/objectColors.ts (the one shared source; UI Batch 1): payloads white, rocket bodies
+ * blue, debris coral. White payload dots carry a faint dark ring (a slightly larger dark copy behind each
+ * one) so they stay visible over clouds and ice on the day side.
  */
 
 const EARTH_RADIUS_KM = 6378.137;
@@ -26,12 +28,8 @@ const EARTH_RADIUS_SCENE = 2;
 const DEFAULT_CAMERA_RADIUS = 8.6;
 const FOCUS_CAMERA_RADIUS = 7.2;
 
-export const OBJECT_COLORS = {
-  payload: "#3987e5",
-  rocket_body: "#d95926",
-  debris: "#199e70",
-  unknown: "#8a8f98",
-} as const;
+// Re-exported for older imports; the values live only in lib/objectColors.ts.
+export { OBJECT_COLORS };
 
 // NASA Blue Marble NG (Dec 2004) / Black Marble 2016; sizes and credits: docs/image_credits.md.
 export const EARTH_TEXTURES = {
@@ -42,7 +40,7 @@ const DAY_TEXTURE = EARTH_TEXTURES.day[4096];
 const NIGHT_TEXTURE = EARTH_TEXTURES.night[4096];
 
 function colorFor(pos: LivePosition): string {
-  return OBJECT_COLORS[pos.object_type] ?? OBJECT_COLORS.unknown;
+  return objectColor(pos.object_type);
 }
 
 /** ECI km -> scene units, as a proper rotation (see header). */
@@ -313,6 +311,13 @@ export default function Globe({ selectedEntity, selectedEntityId, onSelectEntity
 
     let instancedMesh: THREE.InstancedMesh | null = null;
     const markerGeometry = new THREE.SphereGeometry(0.0072, 6, 6);
+    // Dark ring behind white payload dots: back faces of a slightly larger sphere, never picked by the raycaster.
+    let outlineMesh: THREE.InstancedMesh | null = null;
+    let outlineIndex: number[] = [];               // marker index for each outline instance
+    const outlineMaterial = new THREE.MeshBasicMaterial({
+      color: WHITE_DOT_OUTLINE.color, transparent: true, opacity: WHITE_DOT_OUTLINE.opacity,
+      side: THREE.BackSide, depthWrite: false,
+    });
 
     function paintMarkers(mesh: THREE.InstancedMesh, list: LivePosition[], selectedId: number | null | undefined) {
       const m = new THREE.Matrix4();
@@ -332,6 +337,15 @@ export default function Globe({ selectedEntity, selectedEntityId, onSelectEntity
       });
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      if (outlineMesh) {
+        const o = new THREE.Matrix4();
+        outlineIndex.forEach((idx, j) => {
+          mesh.getMatrixAt(idx, o);
+          o.multiply(new THREE.Matrix4().makeScale(WHITE_DOT_OUTLINE.scale, WHITE_DOT_OUTLINE.scale, WHITE_DOT_OUTLINE.scale));
+          outlineMesh!.setMatrixAt(j, o);
+        });
+        outlineMesh.instanceMatrix.needsUpdate = true;
+      }
     }
 
     function rebuildMarkers(list: LivePosition[]) {
@@ -341,6 +355,11 @@ export default function Globe({ selectedEntity, selectedEntityId, onSelectEntity
         instancedMesh.dispose();
         instancedMesh = null;
       }
+      if (outlineMesh) {
+        scene.remove(outlineMesh);
+        outlineMesh.dispose();
+        outlineMesh = null;
+      }
       instancedPositionsRef.current = list;
       triggerStatsCallback(list);
       if (list.length === 0) {
@@ -349,6 +368,13 @@ export default function Globe({ selectedEntity, selectedEntityId, onSelectEntity
       }
       instancedMesh = new THREE.InstancedMesh(markerGeometry, new THREE.MeshBasicMaterial(), list.length);
       instancedMeshRef.current = instancedMesh;
+      outlineIndex = [];
+      list.forEach((pos, idx) => { if (colorFor(pos) === OBJECT_COLORS.payload) outlineIndex.push(idx); });
+      if (outlineIndex.length) {
+        outlineMesh = new THREE.InstancedMesh(markerGeometry, outlineMaterial, outlineIndex.length);
+        outlineMesh.renderOrder = -1;              // drawn before the dots
+        scene.add(outlineMesh);
+      }
       paintMarkers(instancedMesh, list, selectedEntityIdRef.current);
       scene.add(instancedMesh);
     }
@@ -489,6 +515,8 @@ export default function Globe({ selectedEntity, selectedEntityId, onSelectEntity
       starGeometry.dispose();
       starMaterial.dispose();
       markerGeometry.dispose();
+      if (outlineMesh) outlineMesh.dispose();
+      outlineMaterial.dispose();
       if (instancedMesh) {
         (instancedMesh.material as THREE.Material).dispose();
         instancedMesh.dispose();

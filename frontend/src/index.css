@@ -1,3 +1,4 @@
+@import "./fonts.css";
 @import "./tokens.css";
 
 @tailwind base;
@@ -5,9 +6,22 @@
 @tailwind utilities;
 
 :root {
-  --font-sf: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "San Francisco", "Helvetica Neue", Arial, sans-serif;
+  --font-sf: var(--font-ui);     /* stack defined in fonts.css (self-hosted Inter; SF only as the visitor's system font) */
   --font-body: var(--font-sf);
   --font-display: var(--font-sf);
+}
+
+@layer components {
+  /* UI Batch 1 panel surface (see components/shell/glass.ts): black glass, hairline, light blur. */
+  .glass-surface {
+    background: rgba(0, 0, 0, 0.62);
+    -webkit-backdrop-filter: blur(10px) saturate(115%);
+    backdrop-filter: blur(10px) saturate(115%);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+  }
+  @media (min-resolution: 2dppx) {
+    .glass-surface { border-width: 0.5px; border-color: rgba(255, 255, 255, 0.18); }
+  }
 }
 
 html { font-size: 16px; scroll-behavior: smooth; }
@@ -15,20 +29,20 @@ html, body, #root { min-height: 100%; margin: 0; background: var(--bg-void) !imp
 *, .font-sans, .font-display, .font-mono { font-family: var(--font-sf) !important; }
 
 ::-webkit-scrollbar { width: 7px; height: 7px; }
-::-webkit-scrollbar-track { background: #020205; }
+::-webkit-scrollbar-track { background: #000000; }
 ::-webkit-scrollbar-thumb { background: #52525b; border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: #a1a1aa; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
 .home-page { overflow: clip; letter-spacing: -.01em; }
-.home-nav { position: fixed; z-index: 30; top: 0; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; padding: 1.7rem 3.5rem; background: linear-gradient(#030307cc, transparent); }
+.home-nav { position: fixed; z-index: 30; top: 0; left: 0; right: 0; display: flex; align-items: center; justify-content: space-between; padding: 1.7rem 3.5rem; background: linear-gradient(#000000cc, transparent); }
 .home-brand img, .home-footer img { display: block; width: auto; height: 1.55rem; max-width: 13rem; object-fit: contain; }
 .home-nav__links { display: flex; align-items: center; gap: 2.35rem; font-size: .76rem; text-transform: uppercase; letter-spacing: .1em; font-weight: 700; }
 .home-nav__links a, .home-footer a { color: #fff; text-decoration: none; opacity: .88; transition: opacity .2s ease; }
 .home-nav__links a:hover, .home-footer a:hover { opacity: 1; }
 
-.home-hero { position: relative; display: flex; min-height: 100svh; align-items: end; overflow: hidden; background: #050509; }
+.home-hero { position: relative; display: flex; min-height: 100svh; align-items: end; overflow: hidden; background: #000000; }
 .home-hero__media { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; animation: home-scale 18s ease-in-out infinite alternate; }
 .home-hero__video { border: 0; transform: scale(1.08); pointer-events: none; }
 .home-hero__veil { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,.86), rgba(0,0,0,.35) 58%, rgba(0,0,0,.12)), linear-gradient(0deg, rgba(0,0,0,.75), transparent 45%); }
@@ -37,7 +51,7 @@ html, body, #root { min-height: 100%; margin: 0; background: var(--bg-void) !imp
 .home-hero h1, .orbit-section h2, .home-platform h2 { margin: 0; color: #fff; font-size: clamp(2.8rem, 6.3vw, 6.4rem); line-height: .94; letter-spacing: -.065em; font-weight: 800; }
 .home-lede { max-width: 38rem; margin: 1.8rem 0 2.2rem; color: #e5e7eb; font-size: clamp(1rem, 1.3vw, 1.22rem); line-height: 1.55; font-weight: 450; }
 .home-button { display: inline-flex; align-items: center; gap: 1.4rem; border: 1px solid #fff; padding: .9rem 1.2rem; color: #fff; text-decoration: none; text-transform: uppercase; letter-spacing: .09em; font-size: .76rem; font-weight: 700; background: rgba(0,0,0,.22); transition: background .2s, color .2s; }
-.home-button:hover { background: #fff; color: #050509; }
+.home-button:hover { background: #fff; color: #000000; }
 .home-button--small { padding: .55rem .7rem; font-size: .62rem; cursor: pointer; }
 .home-hero__meta { position: absolute; right: 3.5rem; bottom: 2.1rem; z-index: 1; color: #e5e7eb; font-size: .65rem; letter-spacing: .15em; font-weight: 700; }
 .home-hero__meta span { margin-left: .7rem; font-size: 1.2rem; }
@@ -59,7 +73,7 @@ html, body, #root { min-height: 100%; margin: 0; background: var(--bg-void) !imp
 .story-panel--wide { width: min(100%, 69rem); }
 .story-panel h2 { font-size: clamp(2.2rem, 4vw, 4.8rem); }
 .news-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; margin-top: 2.3rem; background: rgba(255,255,255,.22); }
-.news-card { min-width: 0; color: #fff; text-decoration: none; background: #050509; transition: background .2s; }
+.news-card { min-width: 0; color: #fff; text-decoration: none; background: #000000; transition: background .2s; }
 .news-card:hover { background: #111827; }
 .news-card img { display: block; width: 100%; height: 10rem; object-fit: cover; filter: saturate(1.2) contrast(1.05); }
 .news-card div { padding: 1.2rem; }
@@ -73,7 +87,7 @@ html, body, #root { min-height: 100%; margin: 0; background: var(--bg-void) !imp
 .launch-row p { margin: .35rem 0 0; color: #d1d5db; font-size: .9rem; }
 .launch-row__time { min-width: 9rem; text-align: right; font-size: 1.15rem; font-weight: 700; }
 .home-link { margin-top: .5rem; color: #fff; background: none; border: 0; text-transform: uppercase; letter-spacing: .08em; font-size: .7rem; font-weight: 700; cursor: pointer; }
-.home-input { width: 10rem; border: 1px solid #6b7280; padding: .4rem .55rem; color: #fff; background: #030307; font-size: .8rem; }
+.home-input { width: 10rem; border: 1px solid #6b7280; padding: .4rem .55rem; color: #fff; background: #000000; font-size: .8rem; }
 .home-button:focus-visible, .home-input:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 
 .story-panel--media { max-width: 52rem; }
@@ -86,7 +100,7 @@ html, body, #root { min-height: 100%; margin: 0; background: var(--bg-void) !imp
 .home-platform { position: relative; min-height: 78svh; display: flex; align-items: center; background-position: center; background-size: cover; background-attachment: fixed; }
 .home-platform__content { position: relative; z-index: 1; width: min(100% - 7rem, 82rem); margin: 0 auto; }
 .home-platform__content .home-lede { max-width: 32rem; }
-.home-footer { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; padding: 2.5rem 3.5rem; border-top: 1px solid #30303a; color: #9ca3af; background: #030307; font-size: .75rem; text-transform: uppercase; letter-spacing: .07em; }
+.home-footer { display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; padding: 2.5rem 3.5rem; border-top: 1px solid #30303a; color: #9ca3af; background: #000000; font-size: .75rem; text-transform: uppercase; letter-spacing: .07em; }
 .home-footer div { display: flex; flex-wrap: wrap; gap: 1.3rem; }
 .home-footer img { height: 1.1rem; }
 @keyframes home-scale { from { transform: scale(1); } to { transform: scale(1.06); } }
@@ -131,7 +145,7 @@ html, body, #root { min-height: 100%; margin: 0; background: var(--bg-void) !imp
 .home-platform { background-position: center; }
 
 /* Access screen */
-.login-page { position: relative; min-height: 100svh; display: flex; align-items: center; justify-content: center; padding: 2rem; overflow: hidden; color: #fff; background: #030307 url("/textures/earth_night_4096.jpg") center / cover no-repeat; } /* NASA Black Marble 2016 — docs/image_credits.md */
+.login-page { position: relative; min-height: 100svh; display: flex; align-items: center; justify-content: center; padding: 2rem; overflow: hidden; color: #fff; background: #000000 url("/textures/earth_night_4096.jpg") center / cover no-repeat; } /* NASA Black Marble 2016 — docs/image_credits.md */
 .login-page__veil { position: absolute; inset: 0; background: radial-gradient(circle at 72% 35%, rgba(18,33,57,.22), transparent 42%), rgba(1,2,7,.74); }
 .login-brand { position: absolute; z-index: 1; top: 2.2rem; left: 3rem; display: flex; align-items: center; gap: .85rem; }
 .login-brand img:first-child { width: 2.5rem; height: 2.5rem; object-fit: contain; }
@@ -147,7 +161,7 @@ html, body, #root { min-height: 100%; margin: 0; background: var(--bg-void) !imp
 .password-field:focus-within { border-color: #fff; box-shadow: 0 0 0 2px rgba(255,255,255,.13); }
 .password-field input { width: 100%; border: 0; box-shadow: none !important; }
 .password-field button { padding: 0 .9rem; border: 0; border-left: 1px solid #52525b; color: #d1d5db; background: transparent; font-size: .7rem; font-weight: 700; cursor: pointer; text-transform: uppercase; }
-.login-submit { display: flex; align-items: center; justify-content: space-between; margin-top: .5rem; border: 1px solid #fff; padding: .9rem 1rem; color: #050509; background: #fff; font-size: .8rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; cursor: pointer; }
+.login-submit { display: flex; align-items: center; justify-content: space-between; margin-top: .5rem; border: 1px solid #fff; padding: .9rem 1rem; color: #000000; background: #fff; font-size: .8rem; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; cursor: pointer; }
 .login-submit:hover { color: #fff; background: transparent; }
 .login-error { color: #fca5a5; font-size: .8rem; }
 .login-back { display: inline-block; margin-top: 1.75rem; color: #d1d5db; font-size: .8rem; text-decoration: none; }

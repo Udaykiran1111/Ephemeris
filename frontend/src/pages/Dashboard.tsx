@@ -10,7 +10,7 @@ import ObjectsPanel from "../components/shell/ObjectsPanel";
 import IconRail, { RailView } from "../components/shell/IconRail";
 import SidePanel from "../components/shell/SidePanel";
 import TimeScrubber from "../components/shell/TimeScrubber";
-import { PANEL } from "../components/shell/glass";
+import { GLASS, PANEL } from "../components/shell/glass";
 import {
   fetchBulkPositions,
   LivePosition,
@@ -376,7 +376,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
       {/* Rounded outer frame; the globe fills it edge to edge. */}
       <div
         className="relative h-full w-full rounded-[28px] border border-white/10 overflow-hidden"
-        style={{ background: "radial-gradient(ellipse at 50% 45%, #0a1220 0%, #04060b 55%, #010204 100%)" }}
+        style={{ background: "#000000" }}
       >
         <Globe
           selectedEntity={selectedObject?.position}
@@ -401,7 +401,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
         {!isGuest && (
           <nav
             aria-label="Workspace"
-            className="absolute left-1/2 -translate-x-1/2 top-0 z-30 flex items-center gap-1 px-2 pt-1.5 pb-1.5 rounded-b-2xl bg-[#0c1018]/80 backdrop-blur-xl border border-t-0 border-white/[0.09] shadow-[0_10px_40px_rgba(0,0,0,0.5)]"
+            className={`${GLASS} absolute left-1/2 -translate-x-1/2 top-0 z-30 flex items-center gap-1 px-2 pt-1.5 pb-1.5 rounded-b-2xl border-t-0`}
           >
             {TABS.map((t) => (
               <button
@@ -440,7 +440,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
         {/* Every tab except Global dims the globe behind its panels. */}
         <div
           aria-hidden="true"
-          className={`absolute inset-0 z-10 pointer-events-none transition-opacity duration-300 bg-[#02040a]/70 ${
+          className={`absolute inset-0 z-10 pointer-events-none transition-opacity duration-300 bg-black/70 ${
             activeTab === "global" ? "opacity-0" : "opacity-100"
           }`}
         />

@@ -15,6 +15,7 @@ import {
 } from "../api";
 import Countdown from "../components/Countdown";
 import HeroGlobe, { HeroStatus, prefersReducedMotion } from "../components/HeroGlobe";
+import { OBJECT_COLORS, WHITE_DOT_OUTLINE } from "../lib/objectColors";
 import "./landing.css";
 
 /**
@@ -117,6 +118,11 @@ export default function Home() {
                 Live · {hero.objects.toLocaleString()}
                 {active && active.total > hero.objects ? ` of ${active.total.toLocaleString()}` : ""} active payloads shown
                 {" "}· positions {hero.positionsAt?.slice(11, 16)} UTC
+                {/* Legend: the dot colour is never the only cue (lib/objectColors.ts). */}
+                <span className="lp-legend">
+                  {" "}· <i className="lp-legend__dot" style={{ background: OBJECT_COLORS.payload, boxShadow: WHITE_DOT_OUTLINE.css }} aria-hidden="true" />
+                  white dot = active payload
+                </span>
               </>
             : "Loading live positions…"}
           <span> · Earth: NASA Blue Marble / Black Marble</span>

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CatalogEntity, CatalogFilterTier, LivePosition } from "../../api";
-import { OBJECT_COLORS } from "../Globe";
+import { OBJECT_COLORS, OBJECT_TYPE_LABEL, ObjectType, WHITE_DOT_OUTLINE, objectColor } from "../../lib/objectColors";
 import { PANEL } from "./glass";
 
 export type TierStats = {
@@ -16,25 +16,24 @@ export type TierStats = {
 
 type Result = { entity: CatalogEntity; position: LivePosition | null };
 
-const TYPE_LABEL: Record<string, string> = {
-  payload: "Payload",
-  rocket_body: "Rocket body",
-  debris: "Debris",
-  unknown: "Unknown",
-};
+const TYPE_LABEL: Record<string, string> = OBJECT_TYPE_LABEL;
 
-function Dot({ type, size = 8 }: { type: keyof typeof OBJECT_COLORS; size?: number }) {
+/** Colour dot for an object type (lib/objectColors.ts); the white payload dot carries the same faint
+ *  dark ring as on the globe. Always shown next to the type's name: colour is never the only cue. */
+function Dot({ type, size = 8 }: { type: ObjectType; size?: number }) {
+  const colour = objectColor(type);
   return (
     <span
       aria-hidden="true"
       className="inline-block rounded-full shrink-0"
-      style={{ width: size, height: size, background: OBJECT_COLORS[type] ?? OBJECT_COLORS.unknown }}
+      style={{ width: size, height: size, background: colour,
+               boxShadow: colour === OBJECT_COLORS.payload ? WHITE_DOT_OUTLINE.css : undefined }}
     />
   );
 }
 
 /** Count row that doubles as the legend (colour dot + word + number: never colour alone). */
-function CountRow({ type, label, value }: { type: keyof typeof OBJECT_COLORS; label: string; value: number }) {
+function CountRow({ type, label, value }: { type: ObjectType; label: string; value: number }) {
   return (
     <div className="flex items-center gap-2 text-[11.5px] py-0.5">
       <Dot type={type} />
@@ -133,8 +132,11 @@ export default function ObjectsPanel({
                   <CountRow type="debris" label="Debris" value={stats.debris} />
                 </>
               )}
+              <p className="text-[10px] text-gray-500 leading-snug pt-0.5">
+                Dot colour on the globe = object type, named in each row above; the selected object is ringed.
+              </p>
             </div>
-            <div className="mt-2 pt-2 border-t border-white/10 text-[10.5px] text-gray-400 space-y-0.5 font-mono">
+            <div className="mt-2 pt-2 border-t border-white/10 text-[10.5px] text-gray-400 space-y-0.5 font-mono tabular-nums">
               <div className="flex justify-between" title="Newest usable element set at most 3 days old">
                 <span>current elements (≤3 d)</span>
                 <span className="text-gray-200">{stats.with_current.toLocaleString()}</span>
@@ -187,7 +189,7 @@ export default function ObjectsPanel({
                         selected ? "bg-white/[0.12] ring-1 ring-white/25" : "hover:bg-white/[0.06]"
                       }`}
                     >
-                      <Dot type={(entity.object_type as keyof typeof OBJECT_COLORS) || "unknown"} />
+                      <Dot type={(entity.object_type as ObjectType) || "unknown"} />
                       <span className="flex-1 min-w-0">
                         <span className="block text-[12px] text-gray-100 truncate">{entity.name}</span>
                         <span className="block text-[10px] text-gray-500 font-mono">

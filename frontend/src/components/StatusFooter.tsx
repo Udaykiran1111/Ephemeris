@@ -69,7 +69,7 @@ export default function StatusFooter({ variant = "bar" }: { variant?: "bar" | "o
     <footer
       className={`${
         variant === "overlay" ? "h-9 bg-gradient-to-t from-black/80 to-transparent" : "h-10 shrink-0 border-t border-white/5 bg-black"
-      } flex items-center gap-6 font-mono text-[10px] text-gray-400 px-6 select-none`}
+      } flex items-center gap-6 font-mono text-[10px] text-gray-400 px-6 select-none tabular-nums`}
       aria-label="System status"
     >
       <div className="flex items-center gap-2 shrink-0" role="status">

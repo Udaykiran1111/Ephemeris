@@ -86,13 +86,13 @@ export default function TimeScrubber({
         aria-valuetext={offsetLabel(offsetMin)}
         className="scrubber mt-2.5 w-full"
       />
-      <div className="mt-0.5 flex justify-between text-[9px] font-mono text-gray-400" aria-hidden="true">
+      <div className="mt-0.5 flex justify-between text-[9px] font-mono text-gray-400 tabular-nums" aria-hidden="true">
         {ticks.map((t) => (
           <span key={t}>{t === 0 ? "now" : `${t > 0 ? "+" : ""}${t}h`}</span>
         ))}
       </div>
 
-      <p className="mt-1.5 text-[10px] text-gray-500 text-center leading-[14px] h-[28px] overflow-hidden">
+      <p className="mt-1.5 text-[10px] text-gray-500 text-center leading-[14px] h-[28px] overflow-hidden tabular-nums">
         {error ? (
           <span className="text-amber-300">{error}</span>
         ) : (

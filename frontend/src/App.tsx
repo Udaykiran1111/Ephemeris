@@ -23,7 +23,7 @@ function AppShell() {
 }
 
 function Loading() {
-  return <div style={{ minHeight: "100vh", background: "#03050a" }} aria-busy="true" />;
+  return <div style={{ minHeight: "100vh", background: "#000000" }} aria-busy="true" />;
 }
 
 export default function App() {
