@@ -65,7 +65,7 @@ export default function Scope() {
         </li>
         <li>
           <strong className="text-white">CLEAR</strong>: no qualifying encounter in the available catalogue, at this
-          sampling resolution. It never means "safe" or "cleared".
+          sampling resolution. It is not a statement that the launch time is free of risk, and not an approval to launch.
         </li>
       </ul>
 
