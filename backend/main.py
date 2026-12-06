@@ -234,4 +234,23 @@ app.include_router(catalog.router)
 
 @app.get("/health")
 async def health():
-    return {"status": "ok"}
+    """Liveness + database ping (backend/health.py). 503 when the database does not answer within 2 s."""
+    from fastapi.responses import JSONResponse
+
+    from backend import health as _health
+    from backend.db import get_pool
+    if await _health.db_ok(get_pool()):
+        return {"status": "ok", "db": "ok"}
+    return JSONResponse({"status": "error", "db": "unreachable"}, status_code=503)
+
+
+@app.get("/health/status")
+async def health_status():
+    """One plain-text status line (ingestion, scheduler, monitors) for uptime keyword checks and the owner."""
+    from fastapi.responses import PlainTextResponse
+
+    from backend import health as _health
+    from backend.db import get_pool
+    level, line = await _health.status_line(get_pool())
+    return PlainTextResponse(line + "
+", status_code=200 if level != "FAIL" else 503)

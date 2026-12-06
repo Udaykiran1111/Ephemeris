@@ -1,0 +1,9 @@
+[Unit]
+Description=Ephemeris disk-space and backup-age check
+
+[Service]
+Type=oneshot
+User=ubuntu
+WorkingDirectory=/opt/ephemeris
+ExecStart=/opt/ephemeris/deploy/disk_alert.sh
+SuccessExitStatus=0 1
