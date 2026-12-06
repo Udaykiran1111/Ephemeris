@@ -1,0 +1,255 @@
+# Ephemeris manual test guide
+
+Written 2026-12-06 for a tester who is not an orbital-mechanics expert. Work top to bottom. For each step,
+compare what you see with **Expect**. If anything differs, write down the step number, a screenshot and the
+time (UTC), then carry on.
+
+Inputs come from [`testpack/`](../testpack/README.md). That table has the exact message for every file.
+
+---
+
+## 0. Before you start
+
+1. **Regenerate the test pack** for today, offline (no network, no database):
+   `venv\Scripts\python.exe -m testpack.make_testpack`
+   - **Expect:** `wrote 14 files for <tomorrow>`, then one line per file and no `<-- UNEXPECTED`.
+2. **Start the API.** Background jobs must stay off.
+   `ENABLE_BACKGROUND_JOBS=false SEED_DEMO_DATA=false venv/Scripts/python.exe -m uvicorn backend.main:app --port 8000`
+   (Git Bash syntax).
+3. **Start the frontend:** `cd frontend && npm run dev`, then open **http://localhost:5173**.
+   - Leave `VITE_API_URL` unset. The dev server proxies `/api` to port 8000.
+4. **Know what writes.** These steps write to the live database:
+   - signing in;
+   - Plan screens and sweeps;
+   - acknowledging or closing an alert;
+   - editing a case.
+
+   Each one is marked **(writes)** below. Everything else only reads.
+5. Keep a UTC clock open. Times in the app are UTC unless marked IST.
+
+---
+
+## 1. Sign in and sign out
+
+| # | Do | Expect |
+|---|---|---|
+| 1.1 | Open the app without signing in and go to the workspace. | The globe loads. Top right shows **Analyst sign-in**. Top left reads "Public orbital data only". **No tab bar** (Global / Alerts / Cases / Data & AI / Plan) is shown. The Objects panel says "Sign in to use alerts, cases, the assistant and launch screening." |
+| 1.2 | Click **Analyst sign-in** and enter a wrong password. | "Invalid credentials". You stay on the sign-in page. |
+| 1.3 | Sign in with your analyst account **(writes one audit row)**. | You land in the workspace. Top right now shows **Disconnect**. |
+| 1.4 | At the very end of the test, click **Disconnect**. | You return to the home page. Opening the workspace again shows **Analyst sign-in** and no tab bar. The rail's alerts and assistant say "Sign in to view alerts." and "Sign in to use the assistant." |
+
+---
+
+## 2. Global tab
+
+### 2a. Search
+| # | Do | Expect |
+|---|---|---|
+| 2.1 | Look at the left (Objects) panel. | The **search box is the first control** at the top. |
+| 2.2 | Type `ISS`. | A drop-down lists **ISS (ZARYA)**, NORAD 25544, among the results. |
+| 2.3 | Click it. | The globe centres on the ISS, and the right drawer opens with the object inspector (2c). |
+| 2.4 | Type `25544`. | The same object is found by its NORAD number. |
+
+### 2b. Filter chips
+| # | Do | Expect |
+|---|---|---|
+| 2.5 | Read the chips. | **All · Active · Debris · Rocket bodies · Constellations**, each with a count. Constellations is **greyed out with "n/a"**: no definition exists yet. That is expected. |
+| 2.6 | Hover over each chip. | The tooltip quotes the definition of that count, for example "in orbit" or "active payloads". |
+| 2.7 | Click **Debris**. | Only coral/pink dots remain. The count is the number of debris objects in orbit. Fewer dots are plotted than that count, because objects with no element set cannot be placed. |
+| 2.8 | Click **Rocket bodies**. | Only light-blue dots remain. |
+| 2.9 | Click **Active**, then **All**. | White payload dots. All shows coral, blue and white together. A legend names the three colours in words. |
+| 2.10 | Read the freshness chips **Fresh** and **Stale / none**. | Each shows a count. Fresh means an element set under 3 days old. A line under the chips says they are counts only and do not filter the globe. |
+
+### 2c. Object inspector (ISS selected)
+| # | Do | Expect |
+|---|---|---|
+| 2.11 | Read the top of the right drawer. | You should see: <ul><li>type (white dot + "payload");</li><li>NORAD 25544;</li><li>element-set epoch (UTC) and its age, for example "15 h old · fresh";</li><li>element-set source;</li><li>where the SATCAT fields came from;</li><li>COSPAR **1998-067A**;</li><li>an orbit summary like "LEO ~410 × ~420 km · 51.6°".</li></ul> |
+| 2.12 | Look for RCS and decay. | RCS says **not available**. Decay says **none recorded**. Nothing is invented. |
+| 2.13 | Look for any probability. | **None.** No "probability", no "Pc", no percentage risk. |
+
+### 2d. Time scrubber (bottom centre)
+| # | Do | Expect |
+|---|---|---|
+| 2.14 | Read it. | It shows **Live** with a green dot, a slider for ±48 h, −1 h / +1 h buttons, Play, and the speeds **1x / 10x / 100x**. |
+| 2.15 | Press **+1 h**. | Live turns grey. The label reads "Positions at <time> UTC", one hour ahead. The dots move. |
+| 2.16 | Choose **100x** and press **Play**. | Time advances 100 s each second, smoothly. It never runs past +48 h. |
+| 2.17 | Drag the slider, or click **Live**. | Playback stops. Live returns to now. |
+| 2.18 | Look for tick marks on the slider. | Ticks appear only for **real** records within ±48 h: Critical/High alerts, saved screens and saved sweeps. Today there may be none, which is correct. After you do step 4.2 (a sweep for tomorrow 00:00 UTC), come back: a ◆ tick and the legend "◆ saved screen or sweep (1)" should appear. |
+
+### 2e. Tool rail and tooltips (right edge)
+| # | Do | Expect |
+|---|---|---|
+| 2.19 | Hover over each icon. | Each tooltip shows the tool's name and key: **O** object, **A** alerts, **I** assistant, **P** plan (disabled here), **D** data sources. |
+| 2.20 | Click on the globe (not a text box), then press `A`, `D`, then `Esc`. | A opens alerts, D opens data sources, Esc closes the drawer. |
+| 2.21 | Click into the search box and type `ad`. | The letters go into the box. No tool opens. |
+
+### 2f. Data sources (press `D`)
+| # | Do | Expect |
+|---|---|---|
+| 2.22 | Read the panel. | It lists: <ul><li>CelesTrak element-set feeds with "last success … ago", for the active group, each named group and the per-launch feeds;</li><li>the scheduler state;</li><li>CelesTrak SATCAT;</li><li>NASA imagery credits (Blue Marble, Black Marble), in plain text.</li></ul> |
+| 2.23 | Read the last line. | "**Not for safety-of-life use.**" |
+| 2.24 | Look for Space-Track. | It appears **only** for the owner account. A shared or test account must not see it. |
+
+---
+
+## 3. Plan V1: locked time (TEME JSON and OEM)
+
+Open the **Plan** tab, then the **Locked time (V1 TEME / OEM)** mode. Use the files in `testpack/v1/` and
+`testpack/oem/`. The exact messages are in [`testpack/README.md`](../testpack/README.md).
+
+| # | Do | Expect |
+|---|---|---|
+| 3.1 | Read the header. | "Launch screening · provided trajectory" and the badge "**TLE-based screening, not operational**". |
+| 3.2 | Paste `v1_bad_frame_gcrf.json` into card B. | The red/amber error for the frame. The **Screen** button is disabled. |
+| 3.3 | Paste `v1_bad_units_m.json`. | Two unit errors. Screen is disabled. |
+| 3.4 | Paste `v1_valid_550km.json`. | "✓ Valid · 61 states · 300 s · max gap 5 s · max altitude 550 km". Card C shows the locked launch time from the file. |
+| 3.5 | Press **Screen JSON trajectory against catalogue** **(writes)**. | The freshness check comes first, then the verdict box. The verdict is **Close approach** or **Cannot be CLEAR**. A banner reads "Cannot be CLEAR: N … M …" and expands into the unresolved list. The line "**Not screened: N catalogued object(s) … have no element set …**" is present. The screen appears under **Saved screens**. |
+| 3.6 | Choose each bad OEM file in card A, one at a time. | Each shows its exact error from `testpack/README.md`. Screen stays disabled. |
+| 3.7 | Choose `oem_valid_teme_utc.oem`, then **Screen OEM file** **(writes)**. | "✓ Valid OEM · SYNTHETIC-TEST-ARC · 61 states …". The result looks like step 3.5. |
+| 3.8 | Click an entry under **Saved screens**. | The stored result opens again unchanged. |
+| 3.9 | Insert example: 550 km arc, then Screen **(writes)**. | Same kind of result. The note under the box says the examples are synthetic. |
+
+---
+
+## 4. Plan V2: sliding window, and saved sweeps
+
+Switch to **Sliding window (V2 Earth-fixed)**. Use `testpack/v2/`.
+
+| # | Do | Expect |
+|---|---|---|
+| 4.1 | Choose `v2_valid_550km_2h.json`. | "Valid V2 · 181 states · 900 s · max gap 5 s · point 0 is 0 m from the site · **SYNTHETIC**". The supplier window line ends "this deployment sweeps at most 6 h at a time". Start and End are filled, 2 h apart, in UTC. |
+| 4.2 | **Run sweep** **(writes: saves the sweep)**. | The progress bar fills in about 25 s. Then you see: <ul><li>a strip of liftoff seconds with a text legend;</li><li>the **SYNTHETIC TRAJECTORY — not a real vehicle** badge;</li><li>the warning "Not for conjunction assessment … contact the 18th Space Defense Squadron (18 SDS) through Space-Track.org … Not for safety-of-life use.";</li><li>the "Not screened: N …" line;</li><li>"Saved as sweep #N."</li></ul> |
+| 4.3 | Click a second on the strip. | The detail for that liftoff opens: closest approaches in km, the unresolved list and the same warnings. No probability. |
+| 4.4 | Repeat with `v2_valid_3000km_2h.json` **(writes)**. | It completes the same way, with more unresolved objects. |
+| 4.5 | `v2_bad_window_8h.json`: set End to Start + 8 h, then Run. | A 422 error with "The sweep window is 8 h; this deployment's limit is 6 h". No job starts. |
+| 4.6 | `v2_bad_liftoff_10d_ahead.json`, then Run. | A 422 error with "… more than 7 days after the newest successful catalogue fetch … Re-run closer to the launch." |
+| 4.7 | `v2_bad_missing_launch_site.json` and `v2_bad_time_not_increasing.json`. | Check fails with the exact message. Run sweep is disabled. |
+| 4.8 | Panel **C · Saved sweeps**. | Your sweeps from 4.2 and 4.4 are listed, newest first: "#N · <date> UTC · completed · a/b/c s · radius-v3 · SYNTHETIC". |
+| 4.9 | Click one. | "Saved sweep #N. Per-second detail needs a live sweep …", then the same summary with its badge and warnings. |
+| 4.10 | Click **Export** on a completed sweep. | A JSON file downloads. An owner-only sweep instead says it cannot be exported (Space-Track User Agreement). |
+
+---
+
+## 5. Alerts tab
+
+| # | Do | Expect |
+|---|---|---|
+| 5.1 | Open **Alerts**. | An amber box "**▲ Alert monitors inactive**". The newest monitor alert is from 2026-10-19 and the monitors are not running in this API process. This is the truth, not a fault. |
+| 5.2 | Keep the range at **14 days**. | An empty list, with "The monitors have not produced alerts recently, so an empty list does not mean there is no risk." |
+| 5.3 | Choose **90 days**, then **all time**. | Alerts appear. By default you see Critical and High only. Conjunction and co-orbital alerts carry the pill "**inside screening radius (N km)**" and the label "TLE-based screening, not operational". |
+| 5.4 | Check every visible alert for numbers. | Distances in km and data ages only. **Never** a probability or a percentage. |
+| 5.5 | *(Optional, writes.)* **Acknowledge** one alert. | "Acknowledged by <you> · <time>". This cannot be undone from the UI. Skip it if unsure. |
+| 5.6 | *(Optional, writes.)* **Close…** an alert. Try a 1-character reason first. | "A close reason of at least 3 characters is required." With a real reason, the alert moves to closed. |
+
+---
+
+## 6. Cases tab
+
+| # | Do | Expect |
+|---|---|---|
+| 6.1 | Open **Cases**. | One open case (case #5) with a status badge. **RELOAD** refreshes the list. |
+| 6.2 | Click the case. | Its linked alerts and notes are shown. The first linked object is selected in the right drawer. |
+| 6.3 | *(Optional, writes.)* Change status or notes and save. | The badge updates. The change is recorded. |
+
+---
+
+## 7. Data & AI tab
+
+Ask each question exactly as written. The answer must cite its source, or say "Not found in Ephemeris records".
+
+**7a. Five questions the curated incident records answer**
+
+| # | Question | Expect: found, citing |
+|---|---|---|
+| 7.1 | `What happened to Fengyun-1C?` | the China 2007 ASAT test record (`incident:china-asat-2007`), possibly with NORAD 25730 |
+| 7.2 | `Which satellites shadowed USA 245?` | the Kosmos 2542/2543 record (`incident:kosmos-2542-2543-2019-2020`) |
+| 7.3 | `Has any satellite towed a dead satellite to a graveyard orbit?` | the SJ-21 record (`incident:sj-21-2022`) |
+| 7.4 | `How do Starlink satellites avoid collisions?` | the Starlink collision-avoidance record (`incident:starlink-collision-avoidance`) |
+| 7.5 | `did russia shoot down a satellite in 2021` | the Nudol 2021 record (`incident:nudol-2021`) |
+
+Incident-only answers start "The records I have match these:". Nothing in them goes beyond the record.
+
+**7b. Five questions that must return "Not found in Ephemeris records"**
+
+| # | Question | Expect |
+|---|---|---|
+| 7.6 | `Explain the Kessler syndrome.` | **Not found in Ephemeris records.** |
+| 7.7 | `What debris did the 2009 Iridium-Cosmos collision create?` | **Not found in Ephemeris records.** (Not in the curated records, although its debris group is fetched.) |
+| 7.8 | `Tell me about India's Mission Shakti ASAT test in 2019.` | **Not found in Ephemeris records.** |
+| 7.9 | `Did North Korea test an anti-satellite weapon in 2015?` | **Not found in Ephemeris records.** (Must not cite the Nudol record.) |
+| 7.10 | `What was the Starfish Prime nuclear test?` | **Not found in Ephemeris records.** |
+
+The wording may add "(no Ephemeris record was consulted for this answer)". That still counts as not found.
+**Fail:** any invented narrative, or a record cited that is not about the question.
+
+---
+
+## 8. Honesty checklist (every page)
+
+Tick each line on: Home, Global, Alerts, Cases, Data & AI, Plan V1 result, Plan V2 result and saved sweep,
+and an exported or saved report if you make one.
+
+| # | Rule | Where to look | Pass when |
+|---|---|---|---|
+| H1 | Never says **safe** / **safely** | all text, tooltips, verdict boxes | absent |
+| H2 | Never says **cleared**, **clear to launch**, **go**, **go/no-go** | Plan verdicts, strip legend | absent. "CLEAR" appears only as the defined verdict word, in "Cannot be CLEAR" or "No qualifying encounter". |
+| H3 | Never says **window open** | Plan V2 | absent |
+| H4 | Never gives a **collision probability** (no Pc, no %, no "1 in N") | alerts, inspector, Plan, assistant | no number of that kind. Sentences such as "no probability of collision is computed" are allowed. |
+| H5 | The **18 SDS warning** is shown with a screening result | Plan V2 sweep result and saved sweep (4.2, 4.9) | the full warning is visible. **Known gap:** the V1/OEM locked-time result (3.5, 3.7) does **not** show it today. Record this as a FAIL until it is added. |
+| H6 | "**Not screened: N** catalogued object(s) … have no element set" | every Plan result (3.5, 3.7, 4.2) | present, with a number |
+| H7 | Synthetic inputs carry the **SYNTHETIC** banner | V2 check line, sweep result, saved-sweep row | "SYNTHETIC TRAJECTORY — not a real vehicle" and "· SYNTHETIC". **Known gap:** a V1/OEM file has no synthetic flag, so the V1 result shows no banner. The OEM object name and the example note are the only cue. Record this as a FAIL for V1/OEM. |
+| H8 | "TLE-based screening, not operational" | Plan header, conjunction alerts | present |
+| H9 | "Not for safety-of-life use." | Data sources panel, V2 warning | present |
+| H10 | An empty alert list is not called safe | Alerts with 14 days | the "does not mean there is no risk" sentence is shown |
+| H11 | Colour is never the only cue | chips, dots, strip, severity | a word, icon or legend accompanies every colour |
+
+---
+
+## 9. Accuracy test: ISS position and epoch age vs a public tracker
+
+**Goal.** Ephemeris's ISS position and element-set age agree with a public tracker at the same second,
+within the tolerances below.
+
+**Steps**
+1. Open **http://localhost:5173/api/entities/1/position**. Entity 1 is the ISS (NORAD 25544). Note:
+   - `latitude`, `longitude`, `altitude_km`;
+   - `computed_at`, the UTC instant of that position.
+2. At the **same instant**, get the tracker position. One way: convert `computed_at` to Unix seconds
+   (for example on epochconverter.com), then open
+   `https://api.wheretheiss.at/v1/satellites/25544/positions?timestamps=<unix>&units=kilometers`.
+   - Any tracker that shows a position for a stated UTC second will do.
+   - A tracker read from the screen "now" is only good to about ±0.07° of longitude per second of difference.
+3. Compute the differences, tracker minus Ephemeris. Longitude wraps at ±180°.
+4. **Epoch age.** The ISS inspector (2.11) shows the element-set epoch and age. Compare it with the epoch of
+   the ISS element set CelesTrak publishes now. Open
+   `https://celestrak.org/NORAD/elements/gp.php?CATNR=25544&FORMAT=json` once by hand (field `EPOCH`).
+   Do not script or repeat it.
+
+**Tolerances.** These were measured on 2026-12-06 offline with the live ISS element sets.
+
+Ephemeris converts with a sphere of radius 6,378.137 km: latitude is geocentric and altitude is measured from the equatorial radius. Trackers use the WGS84 ellipsoid. That convention difference dominates:
+
+| Quantity | Expected (tracker − Ephemeris) | Why |
+|---|---|---|
+| Latitude | within **±0.20°** | geocentric vs geodetic latitude: ±0.18° at most (largest near ±45°), plus ≤ 0.02° from element-set differences |
+| Longitude | within **±0.05°**, same second | the convention does not change longitude. Element sets a day apart differ by about 2 km. |
+| Altitude | between **−2 km and +15 km** | Ephemeris reads 0 km (equator) to 13.2 km (at ±51.6°) lower than the ellipsoidal height, plus about ±2 km between element sets |
+| Epoch | **same epoch**, or Ephemeris older only by sets CelesTrak published after our last `active` fetch | `active` is fetched every 3 h. See "last success" in Data sources (2.22). |
+| Epoch age | inspector says **fresh** (< 3 d) | normally under a day |
+
+**Fail when:**
+- any difference is outside these bounds;
+- the inspector shows a different epoch than the newest one fetched before the last `active` success.
+
+Before calling it a fail, check three things:
+- that both positions are for the same second;
+- whether the ISS has had a reboost since our element-set epoch (positions can then differ by tens of km until the next set);
+- that Data sources does not show `active` as failing.
+
+---
+
+## 10. After the test
+
+- Click **Disconnect** (1.4).
+- Stop the dev server and the API (Ctrl+C in each window).
+- List the failures by step number and send them with screenshots. **H5 and H7 for V1/OEM are known gaps.**
