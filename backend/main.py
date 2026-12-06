@@ -215,6 +215,10 @@ async def _rate_limit(request, call_next):
                             headers={"Retry-After": str(wait)})
     return await call_next(request)
 
+# Outermost: refuse oversized request bodies before anything reads them (backend/bodylimit.py, audit S-01).
+from backend.bodylimit import BodyLimitMiddleware  # noqa: E402
+app.add_middleware(BodyLimitMiddleware)
+
 app.include_router(entities.router)
 app.include_router(alerts.router)
 app.include_router(auth.router)

@@ -25,6 +25,10 @@
 	}
 
 	handle_path /api/* {
+		# Same limit as the API (MAX_REQUEST_BYTES, backend/bodylimit.py): 413 before the body reaches it.
+		request_body {
+			max_size 6MB
+		}
 		# Interactive API docs are not served (also disabled in the API itself when ENV=production).
 		@apidocs path /docs /docs/* /redoc /openapi.json
 		respond @apidocs 404
