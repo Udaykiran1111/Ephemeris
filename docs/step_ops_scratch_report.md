@@ -48,3 +48,41 @@ decayed objects, and label decay alerts.
 **Footer/banner when on:** "Automated alerts on: TLE-based screening, not operational. Conjunctions every 6 h on a
 59-object watchlist; decay every 12 h; maneuvers are an experimental heuristic. No collision probability.
 Last run: <UTC time>."
+
+## 2. Target VM: Oracle Always Free Arm, 2 OCPU / 12 GB, Postgres on the same VM
+
+`backend.main` on scratch, `SEED_DEMO_DATA=false`, `ENABLE_BACKGROUND_JOBS=false`, engine limited with
+`EPHEMERIS_PLAN_V2_WORKERS` = 1, then 2 (workers start with `OPENBLAS_NUM_THREADS=1`). Memory sampled every
+~3 s from outside: API = working set / private bytes of the whole process tree (uvicorn + engine workers);
+Postgres = `docker stats` of the container. **That container also serves live**, so its figure is an upper bound.
+Sweep: `testpack/v2/v2_valid_550km_2h.json` (liftoff window widened to 6 h), window starting 2026-12-07 00:00Z.
+
+| Request | 1 worker | 2 workers |
+|---|---|---|
+| `GET /entities/positions/compact` | 0.04–0.20 s, 113 KB gzip (293 KB raw) | 0.04–0.18 s |
+| `GET /entities/positions/bulk?filter=active` | 0.76 s, 239 KB gzip (981 KB raw) | 0.70 s |
+| `GET /catalog/counts` | 0.35 s | 0.52 s |
+| V1 screen (`v1_valid_550km.json`, 61 points) | **85.0 s** | **82.0 s** (single process either way) |
+| V2 sweep 1 h (76 blocks) | 30.4 s | 19.4 s |
+| V2 sweep 4 h (256 blocks) | 85.1 s | 47.2 s |
+| 3 concurrent 1 h sweeps | 1st 33.3 s; 2nd queued 32.8 s, done at 60.0 s; 3rd HTTP 409 at 3.9 s | 1st 20.8 s; 2nd queued 20.6 s, done at 37.9 s; 3rd 409 at 3.2 s |
+| API tree memory: idle / peak / after load | 452 / 1,086 MB working set (1,175 MB private) / 999 MB | 474 / 1,201 MB (1,291 MB private) / 994 MB |
+| Postgres container peak (incl. live) | 1,502 MB | 1,338 MB |
+
+Queue behaviour as designed (one running + one queued; a third request is refused at once, nothing waits
+unbounded); the engine pool stays resident after a sweep (≈ 1 GB tree). No errors in either API log.
+V1 is slower than a 4-h sweep: its path rebuilds the catalogue objects for every sample (known since B4,
+then 15–25 s with a smaller catalogue); it now scales with the 35k in-orbit objects.
+
+**On the VM (estimate, not measured):** memory ≈ API 1.3 GB + Postgres 1.5 GB (+ 1 GB `shared_buffers`) + OS 0.5 GB
+≈ 3–4 GB, well under 8 GB; CPU is the limit. Assuming an Ampere A1 core ≈ 1.5× slower than this laptop's
+cores: 1-h sweep ≈ 30 s, 4-h ≈ 70 s with 2 workers; the V1 test file ≈ 125 s.
+
+**Recommended public limits**
+- `EPHEMERIS_PLAN_V2_WORKERS=2`; hard stop `EPHEMERIS_PLAN_V2_MAX_SWEEP_S=300` (unchanged).
+- Sweep window ≤ 4 h (the existing public default); stated time "≤ 90 s per sweep".
+- Concurrency 1 running + queue of 1 (as built); stated wait "≤ one sweep (≈ 90 s)"; a third request gets 409.
+- Per user: 1 job at a time, ≤ 6 sweeps/hour, ≤ 30/day (not built: needs a small counter on `plan_sweep_runs`).
+- V1: concurrency 1 on public (constant `V1_CONCURRENCY = 2` today), ≤ 120 points, and fix the per-sample
+  rebuild before opening V1 publicly; until then state "V1 screens can take up to 3 minutes".
+- Postgres: `shared_buffers = 1GB`, `effective_cache_size = 4GB`, `work_mem = 16MB`; the whole DB (≈ 1 GB) fits in cache.
