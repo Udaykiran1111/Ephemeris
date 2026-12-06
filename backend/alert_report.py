@@ -458,7 +458,7 @@ def render(data: dict, hours: int, now: datetime | None = None) -> bytes:
     story.append(Paragraph(f"Appendix — Experimental maneuver alerts ({len(experimental):,} in window)", H2))
     story.append(Paragraph(
         MANEUVER_LABEL + ". Two-element-set inclination-rate heuristic (≥ 0.1 deg/day); no validated "
-        "precision or recall; an alert is not a confirmed maneuver. Severity is capped at Medium, so these are not "
+        "precision or recall; an alert is not a confirmed maneuver. Constellations and decayed objects are not checked. Severity is capped at Medium, so these are not "
         "in the main view.", SMALL))
     if experimental:
         shown = experimental[:APPENDIX_CAP]

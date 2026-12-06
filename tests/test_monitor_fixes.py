@@ -91,6 +91,16 @@ class DecayRules(unittest.TestCase):
         n, st, _ = decay_run(row)
         self.assertEqual(st["maneuver_written"], 0)
 
+    def test_maneuver_skips_constellations_and_decayed(self):
+        for kw, key in ((dict(name="STARLINK-1007"), "maneuver_excluded_constellation"),
+                        (dict(name="IRIDIUM 106"), "maneuver_excluded_constellation"),
+                        (dict(decay_date=date(2026, 12, 1)), "maneuver_excluded_decayed")):
+            row = pair(has_prev=False, **kw)
+            row.update(prev_inc=51.0, curr_inc=51.6, days_elapsed=1.0)
+            n, st, _ = decay_run(row)
+            self.assertEqual((n, st["maneuver_written"], st[key]), (0, 0, 1), kw)
+        self.assertTrue(classify("maneuver_detected", 0.5).experimental)        # still "Experimental"
+
     def test_production_call_is_unchanged_without_as_of(self):
         conn = Conn([])
         asyncio.run(anomaly.check_orbit_decay_and_maneuvers(conn))

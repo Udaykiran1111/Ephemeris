@@ -177,7 +177,8 @@ def decay_exclusion(name: str | None, decay_date, as_of: datetime) -> str | None
 async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection, *, as_of: datetime | None = None,
                                           stats: dict | None = None) -> int:
     """
-    Maneuver: for each entity compare its two MOST RECENT element sets (>= 1 h apart), unchanged.
+    Maneuver: for each entity compare its two MOST RECENT element sets (>= 1 h apart); constellations
+    (station-keeping is routine there) and decayed objects are excluded, as for decay (2026-12-06).
     Decay: compare the most recent set with the most recent set >= DECAY_MIN_GAP_HOURS older; constellations,
     decayed objects and perigees >= DECAY_MAX_PERIGEE_KM are excluded. An alert is inserted only if the rate exceeds the threshold and the entity has
     no alert of the same rule in the last COOLDOWN_DAYS.
@@ -187,7 +188,8 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection, *, as_of: da
     """
     st = stats if stats is not None else {}
     for k in ("pairs", "maneuver_written", "decay_written", "decay_excluded_constellation", "decay_excluded_decayed",
-              "decay_no_set_12h_older", "decay_excluded_high_perigee", "decay_cooldown", "maneuver_cooldown"):
+              "decay_no_set_12h_older", "decay_excluded_high_perigee", "decay_cooldown", "maneuver_cooldown",
+              "maneuver_excluded_constellation", "maneuver_excluded_decayed"):
         st.setdefault(k, 0)
     when = as_of or datetime.now(timezone.utc)
 
@@ -212,14 +214,18 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection, *, as_of: da
         curr_epoch = row["curr_epoch"]
         curr_per   = float(row["curr_perigee"]) if row["curr_perigee"] is not None else None
 
-        # ── Inclination maneuver check (unchanged: latest vs previous set, > 1 h apart) ──────────────
+        excluded = decay_exclusion(row["entity_name"], row["entity_decay_date"], when)
+
+        # ── Inclination maneuver check: latest vs previous set, > 1 h apart; same exclusions as decay ──
         days_elapsed = float(row["days_elapsed"]) if row["days_elapsed"] is not None else None
         curr_inc   = float(row["curr_inc"])   if row["curr_inc"]   is not None else None
         prev_inc   = float(row["prev_inc"])   if row["prev_inc"]   is not None else None
         if (days_elapsed and days_elapsed * 86400.0 > MANEUVER_MINIMUM_GAP_SECONDS
                 and curr_inc is not None and prev_inc is not None):
             inc_rate = abs(curr_inc - prev_inc) / days_elapsed
-            if inc_rate >= INCLINATION_RATE_DEG_PER_DAY_THRESHOLD:
+            if inc_rate >= INCLINATION_RATE_DEG_PER_DAY_THRESHOLD and excluded:
+                st["maneuver_excluded_" + excluded] += 1          # would have fired; not checked
+            elif inc_rate >= INCLINATION_RATE_DEG_PER_DAY_THRESHOLD:
                 already = await conn.fetchval(COOLDOWN_SQL, entity_id, "maneuver_detected",
                                               str(MANEUVER_COOLDOWN_DAYS), as_of)
                 if already:
@@ -266,7 +272,6 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection, *, as_of: da
                     st["maneuver_written"] += 1
 
         # ── Orbit decay check: newest set vs the newest set >= 12 h older ─────────────────────────────
-        excluded = decay_exclusion(row["entity_name"], row["entity_decay_date"], when)
         if excluded:
             st["decay_excluded_" + excluded] += 1
             continue
