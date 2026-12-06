@@ -1,0 +1,11 @@
+# Rehearsal-only override (deploy/rehearse.sh, deploy/smoke_test.py): memory caps so the laptop stays usable.
+# Total ~5.3 GB worst case; the VM uses deploy/docker-compose.prod.yml alone (no caps; 12 GB host).
+services:
+  db:        {mem_limit: 1g}
+  migrate:   {mem_limit: 1536m}
+  api:       {mem_limit: 2560m}
+  scheduler: {mem_limit: 768m}
+  monitors:  {mem_limit: 768m}
+  web:       {mem_limit: 256m}
+  backup:    {mem_limit: 512m}
+  restore:   {mem_limit: 512m}

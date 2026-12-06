@@ -7,14 +7,13 @@ ROOT = Path(__file__).resolve().parent.parent
 DOCS = {n: (ROOT / "docs" / n).read_text(encoding="utf-8")
         for n in ("DEPLOY_ORACLE.md", "RUNBOOK.md", "LAUNCH_CHECKLIST.md", "MONITORING.md")}
 RUNTIME = ("deploy/.env.production", "deploy/seed", "deploy/backups", "deploy/rclone")   # made on the VM, not in git
-PENDING = {"deploy/smoke_test.sh", "deploy/rehearsal.md"}            # added by item 10
 
 
 class DeployDocs(unittest.TestCase):
     def test_every_named_deploy_file_exists(self):
         for name, text in DOCS.items():
             for path in set(re.findall(r"deploy/[A-Za-z0-9_./-]*[A-Za-z0-9_]", text)):
-                if path.startswith(RUNTIME) or path in PENDING or path == "deploy/systemd/ephemeris":
+                if path.startswith(RUNTIME) or path == "deploy/systemd/ephemeris":
                     continue
                 self.assertTrue((ROOT / path).exists(), f"{name}: {path}")
 

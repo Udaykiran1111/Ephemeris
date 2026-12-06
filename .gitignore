@@ -48,3 +48,4 @@ frontend/dev-fixtures/
 deploy/backups/
 deploy/seed/
 deploy/rclone/
+deploy/.rehearsal/

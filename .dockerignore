@@ -42,3 +42,4 @@ frontend/tsconfig.tsbuildinfo
 frontend/tsc_check.txt
 deploy/rclone
 deploy/backups
+deploy/.rehearsal
