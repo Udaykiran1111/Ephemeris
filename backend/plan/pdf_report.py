@@ -17,7 +17,9 @@ from datetime import datetime, timezone
 
 from reportlab.lib.pagesizes import letter
 from reportlab.lib import colors
-from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.platypus import SimpleDocTemplate, Spacer, Table, TableStyle
+
+from backend.pdf_text import SafeParagraph as Paragraph
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
 from backend.plan.models import MissionRequest, MasterBatchPlanResponse, EvaluatedPlanSummary, BestHourResult

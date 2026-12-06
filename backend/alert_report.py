@@ -187,7 +187,9 @@ def render(data: dict, hours: int, now: datetime | None = None) -> bytes:
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
-    from reportlab.platypus import CondPageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    from reportlab.platypus import CondPageBreak, SimpleDocTemplate, Spacer, Table, TableStyle
+
+    from backend.pdf_text import SafeParagraph as Paragraph
 
     now = now or datetime.now(timezone.utc)
     C = {k: colors.HexColor(v) for k, v in HEX.items()}

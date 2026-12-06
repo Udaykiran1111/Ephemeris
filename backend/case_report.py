@@ -160,8 +160,9 @@ def _build_case_report_pdf(data: dict) -> bytes:
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.lib.units import mm
     from reportlab.platypus import (
-        SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable,
+        SimpleDocTemplate, Spacer, Table, TableStyle, HRFlowable,
     )
+    from backend.pdf_text import SafeParagraph as Paragraph, esc
 
     case        = data["case"]
     alerts      = data["alerts"]
@@ -208,7 +209,7 @@ def _build_case_report_pdf(data: dict) -> bytes:
     story.append(Paragraph(
         f"Generated: {now.strftime('%Y-%m-%d %H:%M UTC')} | "
         f"Status: {case['status'].replace('_', ' ').title()} | "
-        f"Created by: {case['created_by']}",
+        f"Created by: {esc(case['created_by'])}",
         META,
     ))
     story.append(HRFlowable(width="100%", thickness=1, color=C_HEADER, spaceAfter=5))
@@ -248,7 +249,7 @@ def _build_case_report_pdf(data: dict) -> bytes:
 
     # ── Investigation notes ───────────────────────────────────────────────────
     story.append(Paragraph("Investigation Notes", H2))
-    notes_text = (case["notes"] or "(No notes recorded)").replace("\n", "<br/>")
+    notes_text = esc(case["notes"] or "(No notes recorded)").replace("\n", "<br/>")   # user text: escaped
     notes_tbl = Table(
         [[Paragraph(notes_text, NOTES)]],
         colWidths=[180*mm],

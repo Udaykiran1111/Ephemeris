@@ -63,9 +63,10 @@ def _build_pdf_reportlab(data: Dict[str, Any]) -> bytes:
     from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
     from reportlab.lib.units import mm
     from reportlab.platypus import (
-        SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, HRFlowable, KeepTogether
+        SimpleDocTemplate, Spacer, Table, TableStyle, HRFlowable, KeepTogether
     )
     from reportlab.platypus import Image as RLImage
+    from backend.pdf_text import SafeParagraph as Paragraph
     from reportlab.graphics.shapes import Drawing, Rect, String, Line, Group
     from reportlab.graphics.charts.barcharts import VerticalBarChart, HorizontalBarChart
     from reportlab.graphics.charts.piecharts import Pie
