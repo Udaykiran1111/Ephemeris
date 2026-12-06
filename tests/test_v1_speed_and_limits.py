@@ -5,7 +5,7 @@ unchanged: (1) the prepared propagation returns exactly the states propagate_pos
 (2) the vectorised candidate pre-filter never changes a report (compared with the pre-filter disabled, for
 radius-v3, radius-v2 and the legacy rule); (3) Satrec objects are built O(objects), not O(objects x samples).
 End-to-end identity on the live catalogue snapshot is recorded in docs/PLAN_AND_STATE.md.
-Limits: <= 120 points (422) and one running screen per user (409). Offline."""
+Limits: <= MAX_SCREEN_POINTS (2,000) points (422) and one running screen per user (409). Offline."""
 import asyncio
 import json
 import math
@@ -123,34 +123,39 @@ class SameNumbers(unittest.TestCase):
 
 class Limits(unittest.TestCase):
     def test_point_limit_wording(self):
-        self.assertIsNone(screen_limits.point_limit_error(120))
-        msg = screen_limits.point_limit_error(121)
-        self.assertIn("121 points", msg)
-        self.assertIn("at most 120", msg)
+        self.assertEqual(screen_limits.MAX_SCREEN_POINTS, 2000)
+        self.assertIsNone(screen_limits.point_limit_error(2000))
+        msg = screen_limits.point_limit_error(2001)
+        self.assertIn("2001 points", msg)
+        self.assertIn("at most 2000", msg)
+        self.assertIn("Resample it to fewer states", msg)
+        ts = (ROOT / "frontend/src/components/plan/providedValidation.ts").read_text(encoding="utf-8")
+        self.assertIn("export const MAX_SCREEN_POINTS = 2000;", ts)
 
-    def test_v1_json_and_oem_validation_refuse_121_points(self):
+    def test_v1_json_and_oem_validation_refuse_one_over_the_limit(self):
         from backend.plan.oem import parse_oem
         from backend.plan.screen_store import validate_raw
+        N = screen_limits.MAX_SCREEN_POINTS + 1
         doc = json.loads((ROOT / "testpack/v1/v1_valid_550km.json").read_text(encoding="utf-8"))
         base = doc["points"]
-        doc["points"] = [dict(base[k % len(base)], t_sec=float(k) * 10) for k in range(121)]
+        doc["points"] = [dict(base[k % len(base)], t_sec=float(k) * 10) for k in range(N)]
         for k, p in enumerate(doc["points"]):                     # keep a plausible orbit: reuse real states
             p["pos_eci_km"], p["vel_eci_kms"] = base[k % len(base)]["pos_eci_km"], base[k % len(base)]["vel_eci_kms"]
         out = validate_raw(json.dumps(doc).encode(), "json")
         self.assertFalse(out["ok"])
-        self.assertIn("at most 120", " ".join(out["errors"]))
+        self.assertIn("at most 2000", " ".join(out["errors"]))
         oem = (ROOT / "testpack/oem/oem_valid_teme_utc.oem").read_text(encoding="utf-8").splitlines()
         header = [ln for ln in oem if not ln[:4].isdigit()]
         data = [ln.split() for ln in oem if ln[:4].isdigit()]
         t0 = datetime(2026, 12, 7, tzinfo=timezone.utc)
         rows = [" ".join([(t0 + timedelta(seconds=2.5 * k)).strftime("%Y-%m-%dT%H:%M:%S.%f")] + data[k % len(data)][1:])
-                for k in range(121)]
-        header = [("STOP_TIME            = " + (t0 + timedelta(seconds=300)).strftime("%Y-%m-%dT%H:%M:%S.000"))
+                for k in range(N)]
+        header = [("STOP_TIME            = " + (t0 + timedelta(seconds=2.5 * (N - 1))).strftime("%Y-%m-%dT%H:%M:%S.000"))
                   if ln.startswith("STOP_TIME") else ln for ln in header]
         big = "\n".join(header + rows) + "\n"
         res = parse_oem(big.encode())
         self.assertFalse(res.ok)
-        self.assertIn("at most 120", " ".join(res.errors))
+        self.assertIn("at most 2000", " ".join(res.errors))
 
     def test_one_running_screen_per_user(self):
         with screen_limits.user_screen_slot("alice"):
@@ -175,7 +180,7 @@ class Limits(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 409)
         self.assertEqual(ctx.exception.detail, screen_limits.BUSY_MESSAGE)
         with self.assertRaises(HTTPException) as ctx:
-            asyncio.run(plan._v1_screen(rider(n=121, step=5), [], OK, user="alice"))
+            asyncio.run(plan._v1_screen(rider(n=screen_limits.MAX_SCREEN_POINTS + 1, step=5), [], OK, user="alice"))
         self.assertEqual(ctx.exception.status_code, 422)
         import inspect
         self.assertIn("_v1_screen_checks(body.trajectory)", inspect.getsource(plan.screen_provided))
@@ -183,7 +188,7 @@ class Limits(unittest.TestCase):
 
     def test_frontend_mirrors_the_limit(self):
         s = (ROOT / "frontend/src/components/plan/providedValidation.ts").read_text(encoding="utf-8")
-        self.assertIn("export const MAX_SCREEN_POINTS = 120;", s)
+        self.assertIn("export const MAX_SCREEN_POINTS = 2000;", s)
         self.assertIn("a screen accepts at most ${MAX_SCREEN_POINTS}", s)
 
 

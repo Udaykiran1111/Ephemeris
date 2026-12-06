@@ -6,7 +6,7 @@ import { ProvidedTrajectoryV1 } from "../../api";
  * this only gives inline feedback before submitting.
  */
 /** At most this many states per V1/OEM screen (server: backend/plan/screen_limits.py MAX_SCREEN_POINTS). */
-export const MAX_SCREEN_POINTS = 120;
+export const MAX_SCREEN_POINTS = 2000;
 
 export type ValidationResult = {
   ok: boolean;
@@ -50,7 +50,7 @@ export function validateProvidedText(text: string): ValidationResult {
     // Same limit and wording as the server (backend/plan/screen_limits.py).
     if (pts.length > MAX_SCREEN_POINTS) {
       errors.push(`The trajectory has ${pts.length} points; a screen accepts at most ${MAX_SCREEN_POINTS}. ` +
-        `Resample it (for example one state every 10–15 s) or split it into parts of at most ${MAX_SCREEN_POINTS} points.`);
+        `Resample it to fewer states (for example one every 10–15 s) or split it into parts of at most ${MAX_SCREEN_POINTS} points.`);
     }
     let prev = -1;
     pts.forEach((p: any, i: number) => {

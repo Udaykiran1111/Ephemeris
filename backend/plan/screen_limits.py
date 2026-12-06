@@ -2,6 +2,7 @@
 
 * At most MAX_SCREEN_POINTS states per screened trajectory: checked when a file is validated (OEM and V1 JSON)
   and again when a screen starts (422), so a stored trajectory with more points is refused clearly, not slowly.
+  States are never dropped or decimated silently.
   Stored trajectories are never changed.
 * One running V1/OEM screen per user at a time (409 for a second one); the global worker cap
   (backend.plan.workers.V1_CONCURRENCY) still applies on top.
@@ -11,7 +12,11 @@ from __future__ import annotations
 import threading
 from contextlib import contextmanager
 
-MAX_SCREEN_POINTS = 120
+# 2026-12-06 (0b): measured on the owner laptop, frozen 23,556-object catalogue: a screen costs about 3 s fixed
+# (catalogue build, cull) plus about 6-7 ms per state: 61 states 4.1 s, 120 4.5 s, 480 6.6 s, 1,000 8.3 s,
+# 2,000 14-15 s (peak working set 114 MB), 2,400 17.2 s. Arm VM assumed 1.5x slower: 2,000 states ~ 22 s,
+# under the 30 s target with margin for a concurrent screen. Real OEM files (hundreds of states) fit as they are.
+MAX_SCREEN_POINTS = 2000
 BUSY_MESSAGE = "You already have a screen running. Wait for it to finish, then try again."
 
 
@@ -19,7 +24,7 @@ def point_limit_error(n_points: int) -> str | None:
     if n_points <= MAX_SCREEN_POINTS:
         return None
     return (f"The trajectory has {n_points} points; a screen accepts at most {MAX_SCREEN_POINTS}. "
-            f"Resample it (for example one state every 10–15 s) or split it into parts of at most "
+            f"Resample it to fewer states (for example one every 10–15 s) or split it into parts of at most "
             f"{MAX_SCREEN_POINTS} points.")
 
 

@@ -136,8 +136,8 @@ def build(day: date) -> dict[str, str]:
     files["v1/v1_valid_550km.json"] = v1_doc(t0)
     files["v1/v1_bad_frame_gcrf.json"] = v1_doc(t0, reference_frame="GCRF")
     files["v1/v1_bad_units_m.json"] = v1_doc(t0, position_units="m", velocity_units="m/s")
-    # 121 states (10 min at 5 s): one over the screen limit (backend/plan/screen_limits.py, 120)
-    files["v1/v1_bad_121_points.json"] = v1_doc(t0, points=teme_arc(t0, duration_s=600, step_s=5))
+    # 2,001 states (10,000 s at 5 s): one over the screen limit (backend/plan/screen_limits.py, 2,000)
+    files["v1/v1_bad_2001_points.json"] = v1_doc(t0, points=teme_arc(t0, duration_s=10000, step_s=5))
 
     # OEM (KVN)
     files["oem/oem_valid_teme_utc.oem"] = oem_text(t0)
