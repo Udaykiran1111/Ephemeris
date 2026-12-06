@@ -1024,7 +1024,11 @@ export async function screenProvidedTrajectory(trajectory: ProvidedTrajectoryV1,
     const body = await res.json().catch(() => ({}));
     const detail = Array.isArray(body.detail) ? body.detail : [{ msg: String(body.detail ?? "Rejected") }];
     throw new ProvidedTrajectoryRejected(
-      detail.map((d: any) => `${(d.loc || []).filter((x: any) => x !== "body").join(".")}: ${String(d.msg || "").replace(/^Value error, /, "")}`),
+      detail.map((d: any) => {
+        const loc = (d.loc || []).filter((x: any) => x !== "body").join(".");
+        const msg = String(d.msg || "").replace(/^Value error, /, "");
+        return loc ? `${loc}: ${msg}` : msg;           // plain-string details (e.g. the 120-point limit) have no loc
+      }),
     );
   }
   if (!res.ok) throw new Error(await errorText(res, "Screening failed"));

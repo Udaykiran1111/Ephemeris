@@ -136,6 +136,8 @@ def build(day: date) -> dict[str, str]:
     files["v1/v1_valid_550km.json"] = v1_doc(t0)
     files["v1/v1_bad_frame_gcrf.json"] = v1_doc(t0, reference_frame="GCRF")
     files["v1/v1_bad_units_m.json"] = v1_doc(t0, position_units="m", velocity_units="m/s")
+    # 121 states (10 min at 5 s): one over the screen limit (backend/plan/screen_limits.py, 120)
+    files["v1/v1_bad_121_points.json"] = v1_doc(t0, points=teme_arc(t0, duration_s=600, step_s=5))
 
     # OEM (KVN)
     files["oem/oem_valid_teme_utc.oem"] = oem_text(t0)
@@ -187,8 +189,10 @@ def check(files: dict[str, str]) -> list[tuple[str, bool, str]]:
                 out.append((name, False, "NOT FLAGGED SYNTHETIC"))
                 continue
             try:
-                ProvidedTrajectory.model_validate_json(raw)
-                out.append((name, True, "valid (synthetic)"))
+                traj = ProvidedTrajectory.model_validate_json(raw)
+                from backend.plan.screen_limits import point_limit_error
+                too_many = point_limit_error(len(traj.points))
+                out.append((name, too_many is None, too_many or "valid (synthetic)"))
             except ValidationError as exc:
                 e = exc.errors()[0]
                 out.append((name, False, f"{'.'.join(map(str, e['loc']))}: {e['msg']}"))

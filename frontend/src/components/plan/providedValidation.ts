@@ -5,6 +5,9 @@ import { ProvidedTrajectoryV1 } from "../../api";
  * (backend/plan/models.py ProvidedTrajectory). The server remains the authority;
  * this only gives inline feedback before submitting.
  */
+/** At most this many states per V1/OEM screen (server: backend/plan/screen_limits.py MAX_SCREEN_POINTS). */
+export const MAX_SCREEN_POINTS = 120;
+
 export type ValidationResult = {
   ok: boolean;
   errors: string[];
@@ -44,6 +47,11 @@ export function validateProvidedText(text: string): ValidationResult {
   if (!Array.isArray(pts) || pts.length < 2) {
     errors.push("points must be an array of at least 2 states.");
   } else {
+    // Same limit and wording as the server (backend/plan/screen_limits.py).
+    if (pts.length > MAX_SCREEN_POINTS) {
+      errors.push(`The trajectory has ${pts.length} points; a screen accepts at most ${MAX_SCREEN_POINTS}. ` +
+        `Resample it (for example one state every 10–15 s) or split it into parts of at most ${MAX_SCREEN_POINTS} points.`);
+    }
     let prev = -1;
     pts.forEach((p: any, i: number) => {
       if (errors.length > 12) return;

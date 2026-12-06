@@ -70,6 +70,15 @@ server answer is in brackets, for an API test.
 | `v1_valid_550km.json` | Paste it all into card B. Press **Screen JSON trajectory against catalogue**. | `✓ Valid · 61 states · 300 s · max gap 5 s · max altitude 550 km · SYNTHETIC`. Card C is locked to `2026-12-07 00:00:00 UTC`. The result is stored under **Saved screens** (marked `SYNTHETIC`). It shows the **SYNTHETIC TRAJECTORY — not a real vehicle** badge, the 18 SDS warning, "Close approach" or "Cannot be CLEAR", and the "Not screened: N …" line. **Export** downloads JSON that starts with `"warning"` and `"synthetic_banner"`. |
 | `v1_bad_frame_gcrf.json` | Paste it. | `reference_frame must be "TEME" (V1 applies no frame conversion; ECI, GCRF, J2000 and ITRF are rejected).` The Screen button stays disabled. [Server: `reference_frame: Input should be 'TEME'`, 422.] |
 | `v1_bad_units_m.json` | Paste it. | Two lines: `position_units must be "km".` and `velocity_units must be "km/s".` The Screen button stays disabled. [Server: `position_units: Input should be 'km'`, 422.] |
+| `v1_bad_121_points.json` | Paste it. | `The trajectory has 121 points; a screen accepts at most 120. Resample it (for example one state every 10–15 s) or split it into parts of at most 120 points.` The Screen button stays disabled. [Server: the same text, 422; an OEM file with more than 120 states gets the same message when it is chosen.] |
+
+### Limits for V1 and OEM screens (since 2026-12-06)
+
+- At most **120 states** per screened trajectory (`v1_bad_121_points.json` above). A stored trajectory with more
+  states is refused with the same message when you screen it.
+- **One running screen per user.** Pressing Screen again (in a second tab) while your first screen is running gives
+  `You already have a screen running. Wait for it to finish, then try again.` [409]. Different users are not blocked.
+- A V1 or OEM screen takes about **5 s** on the owner machine (61 states; it was 80 s before 2026-12-06).
 
 ## Writes, so you know before you press a button
 

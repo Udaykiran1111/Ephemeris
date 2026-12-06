@@ -348,11 +348,25 @@ class ProvidedScreenRequest(BaseModel):
         return data
 
 
-async def _v1_screen(trajectory, catalog, ingestion, **kwargs) -> dict:
-    """The unchanged V1 screen, run in a worker process so the API is never blocked (Plan V2, B5)."""
+def _v1_screen_checks(trajectory) -> None:
+    """422 above the point limit (before any catalogue work)."""
+    from backend.plan.screen_limits import point_limit_error
+    too_many = point_limit_error(len(trajectory.points))
+    if too_many:
+        raise HTTPException(422, too_many)
+
+
+async def _v1_screen(trajectory, catalog, ingestion, *, user: str | None = None, **kwargs) -> dict:
+    """The unchanged V1 screen, run in a worker process so the API is never blocked (Plan V2, B5).
+    At most 120 points (422) and one running screen per user (409): backend.plan.screen_limits."""
+    from backend.plan.screen_limits import ScreenBusy, user_screen_slot
     from backend.plan.workers import WorkerTimeout, run_v1_screen_in_worker
+    _v1_screen_checks(trajectory)
     try:
-        return await run_v1_screen_in_worker(trajectory, catalog, ingestion, **kwargs)
+        with user_screen_slot(user):
+            return await run_v1_screen_in_worker(trajectory, catalog, ingestion, **kwargs)
+    except ScreenBusy as exc:
+        raise HTTPException(409, str(exc))
     except WorkerTimeout as exc:
         raise HTTPException(503, str(exc))
 
@@ -363,8 +377,10 @@ async def screen_provided(body: ProvidedScreenRequest, response: Response,
     """Screen one Provided Trajectory V1 (TEME JSON) at its reference epoch.
 
     Read-only: freshness check first, then a sampled screen at the supplied states.
-    Invalid trajectories are rejected with 422 by the ProvidedTrajectory contract.
+    Invalid trajectories are rejected with 422 by the ProvidedTrajectory contract; more than 120 points is a
+    422 too, and a second running screen for the same user a 409 (backend.plan.screen_limits).
     """
+    _v1_screen_checks(body.trajectory)
     scope = scope_from_authorization(authorization)
     pool = get_pool()
     async with pool.acquire() as conn:
@@ -373,7 +389,7 @@ async def screen_provided(body: ProvidedScreenRequest, response: Response,
         feeds = await fetch_feed_context(conn)
         no_elements = await fetch_no_element_count(conn, body.trajectory.reference_epoch_utc, scope)
     result = await _v1_screen(body.trajectory, catalog, ingestion, name=body.name, feeds=feeds,
-                              no_elements=no_elements)
+                              no_elements=no_elements, user=_actor(authorization))
     result.update(screen_scope_fields(catalog))
     response.headers.update(response_headers(result["data_scope"]))
     await log_action(_actor(authorization) or "anonymous", "screen_provided", "plan_screen", None,
@@ -701,7 +717,8 @@ async def create_screen(body: ScreenRequest, response: Response, authorization: 
         trajectory = ProvidedTrajectory.model_validate(stored["normalized"])
         no_elements = await fetch_no_element_count(conn, trajectory.reference_epoch_utc, scope)
     name = (stored["source_metadata"] or {}).get("OBJECT_NAME") or "provided-trajectory"
-    result = await _v1_screen(trajectory, catalog, ingestion, name=name, feeds=feeds, no_elements=no_elements)
+    result = await _v1_screen(trajectory, catalog, ingestion, name=name, feeds=feeds, no_elements=no_elements,
+                              user=_actor(authorization))
     result.update(screen_scope_fields(catalog))
     response.headers.update(response_headers(result["data_scope"]))
     async with pool.acquire() as conn:

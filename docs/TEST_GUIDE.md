@@ -110,6 +110,8 @@ Open the **Plan** tab, then the **Locked time (V1 TEME / OEM)** mode. Use the fi
 | 3.9 | Click **Export** next to a saved screen. | A JSON file downloads. It starts with `"warning"` (the 18 SDS text) and `"synthetic_banner"`, which holds the banner for flagged screens and is null otherwise. An owner-only screen says it cannot be exported. |
 | 3.10 | Insert example: 550 km arc, then Screen **(writes)**. | Same kind of result, with the SYNTHETIC badge. The example JSON contains `"synthetic": true`. |
 | 3.11 | Delete the line `"synthetic": true,` from the pasted text, then Screen **(writes)**. | The 18 SDS warning is still shown. There is **no** SYNTHETIC badge, and the row has no SYNTHETIC mark. |
+| 3.12 | Paste `v1_bad_121_points.json`. | "The trajectory has 121 points; a screen accepts at most 120. Resample it …". Screen is disabled. |
+| 3.13 | Paste `v1_valid_550km.json`, press Screen **(writes)**, and press Screen again in a second tab before the first finishes. | The first screen finishes in about 5 s. The second shows "You already have a screen running. Wait for it to finish, then try again." No second result is stored. |
 
 ---
 

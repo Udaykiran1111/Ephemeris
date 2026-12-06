@@ -56,6 +56,11 @@ def validate_raw(raw: bytes, fmt: str) -> dict:
     except ValidationError as exc:
         out["errors"] = _pyd_errors(exc)
         return out
+    from backend.plan.screen_limits import point_limit_error
+    too_many = point_limit_error(len(traj.points))
+    if too_many:
+        out["errors"] = [too_many]
+        return out
     ts = [p.t_sec for p in traj.points]
     out.update(ok=True, trajectory=traj.model_dump(mode="json"), summary={
         "states": len(ts), "duration_s": ts[-1], "max_gap_s": max(b - a for a, b in zip(ts, ts[1:])),

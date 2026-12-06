@@ -328,6 +328,12 @@ def parse_oem(raw: bytes) -> OemResult:
         res.errors.extend(_fmt_pydantic(exc))
         return res
 
+    from backend.plan.screen_limits import point_limit_error
+    too_many = point_limit_error(len(traj.points))
+    if too_many:
+        res.errors.append(too_many)
+        return res
+
     ts = [p.t_sec for p in traj.points]
     res.trajectory = traj
     res.summary = {

@@ -19,7 +19,7 @@ from datetime import datetime, timezone, timedelta
 from typing import Any
 
 import numpy as np
-from sgp4.api import Satrec
+from sgp4.api import Satrec, jday
 from backend.elements import epoch_datetime, satrec_from_record
 
 from backend.propagation import propagate_positions_vectorized
@@ -278,24 +278,30 @@ async def evaluate_launch_conjunctions(
     culled_norads = {record["norad_id"] for record in culled_catalog}
     unpropagated: set[int] = set()
 
+    # Built ONCE per screen (2026-12-06; previously rebuilt at every sample: 82-85 s for 61 points). The numbers
+    # are unchanged: the same Satrec objects (satrec_from_record), the same SatrecArray propagation at the same
+    # jday() instant, and every accepted encounter is decided and measured by the original scalar code below. The
+    # vectorised distance/radius test only picks candidates, with a margin that can only admit more of them.
+    prop = _PreparedCatalog(culled_catalog, catalog_by_norad, radius_model, infos)
+
     for point in sampled_points:
         dt_epoch = datetime.fromisoformat(point.timestamp)
         traj_pos = np.array(point.pos_eci, dtype=float)
         traj_vel = np.array(point.vel_eci, dtype=float)
 
-        propagated = propagate_positions_vectorized(culled_catalog, at_time=dt_epoch)
-        propagated_state_count += len(propagated)
-        unpropagated |= culled_norads - {rec["norad_id"] for rec in propagated}
+        ok, pos, vel = prop.propagate(dt_epoch)
+        propagated_state_count += int(ok.sum())
+        unpropagated |= culled_norads - prop.norads_where(ok)
 
-        for sat_rec in propagated:
-            norad_id = sat_rec["norad_id"]
-            sat_pos = np.array([sat_rec["eci_x_km"], sat_rec["eci_y_km"], sat_rec["eci_z_km"]], dtype=float)
-            sat_vel = np.array([sat_rec["eci_vx_kms"], sat_rec["eci_vy_kms"], sat_rec["eci_vz_kms"]], dtype=float)
+        for i in prop.candidates(ok, pos, traj_pos, dt_epoch, threshold_km, timeline.confidence):
+            rec = culled_catalog[prop.index[i]]
+            norad_id = rec["norad_id"]
+            sat_pos = np.array([float(pos[i, 0]), float(pos[i, 1]), float(pos[i, 2])], dtype=float)
+            sat_vel = np.array([float(vel[i, 0]), float(vel[i, 1]), float(vel[i, 2])], dtype=float)
 
             dist_km = float(np.linalg.norm(traj_pos - sat_pos))
 
-            original_rec = catalog_by_norad.get(norad_id, sat_rec)  # defensive fallback, should always hit
-            tle_dt = get_sat_epoch_dt_from_rec(original_rec)
+            tle_dt = prop.tle_dt[i]
             if tle_dt is None:
                 # A propagated state should normally have a parseable TLE.
                 # Skip the encounter and let coverage completeness below
@@ -313,7 +319,7 @@ async def evaluate_launch_conjunctions(
                 rel_vel = float(np.linalg.norm(traj_vel - sat_vel))
                 risk = risk_level(dist_km)
 
-                entity_id = sat_rec.get("entity_id")
+                entity_id = rec["entity_id"]
                 precedent_count = 0
                 fuse_escalated = False
 
@@ -324,7 +330,7 @@ async def evaluate_launch_conjunctions(
                             conn,
                             timeline.plan_name,
                             norad_id,
-                            sat_rec.get("name", f"NORAD-{norad_id}"),
+                            rec.get("name", f"NORAD-{norad_id}"),
                             dist_km,
                             precedent_count,
                         )
@@ -332,7 +338,7 @@ async def evaluate_launch_conjunctions(
 
                 candidate = ConjunctionMatch(
                     norad_id=norad_id,
-                    entity_name=sat_rec.get("name"),
+                    entity_name=rec["name"],
                     trajectory_timestamp=point.timestamp,
                     t_sec=point.t_sec,
                     miss_distance_km=round(dist_km, 3),
@@ -356,6 +362,64 @@ async def evaluate_launch_conjunctions(
         unreadable_epoch_norads=unreadable_epoch_norads, unpropagated=unpropagated,
         cannot_bound_norads=cannot_bound_norads, radius_cap_norads=radius_cap_norads,
     )
+
+
+# Relative margin on the vectorised candidate test: it only ever admits MORE candidates than the exact scalar
+# test (which then decides), so results cannot change; 1e-9 covers float rounding differences many times over.
+_CANDIDATE_MARGIN = 1e-9
+
+
+class _PreparedCatalog:
+    """Per-screen state for evaluate_launch_conjunctions: Satrec objects, element epochs and radius classes,
+    built once instead of at every sample. Same objects and propagation call as propagate_positions_vectorized."""
+
+    def __init__(self, culled_catalog: list[dict], catalog_by_norad: dict, radius_model: Any, infos: dict):
+        from sgp4.api import SatrecArray
+        sats, index = [], []
+        for idx, rec in enumerate(culled_catalog):
+            try:
+                sats.append(satrec_from_record(rec))
+                index.append(idx)
+            except Exception:
+                continue
+        self.index = index
+        self.array = SatrecArray(sats) if sats else None
+        self.norad = np.array([culled_catalog[i]["norad_id"] for i in index], dtype=np.int64)
+        # epoch from the ORIGINAL catalogue entry for this NORAD id, exactly as before (catalog_by_norad)
+        self.tle_dt = [get_sat_epoch_dt_from_rec(catalog_by_norad.get(culled_catalog[i]["norad_id"], culled_catalog[i]))
+                       for i in index]
+        self.tle_ts = np.array([np.nan if t is None else t.timestamp() for t in self.tle_dt], dtype=float)
+        self.radius_model = radius_model
+        if radius_model is not None and hasattr(radius_model, "radius_vec") and index:
+            ins = [infos[n] for n in self.norad.tolist()]
+            self.cls = np.array([x.cls for x in ins])
+            self.reg = np.array([x.regime for x in ins])
+            self.unb = np.array([x.unbounded is not None for x in ins])
+        else:
+            self.cls = None
+
+    def propagate(self, at_time: datetime):
+        n = len(self.index)
+        if self.array is None:
+            return np.zeros(0, dtype=bool), np.zeros((0, 3)), np.zeros((0, 3))
+        jd, fr = jday(at_time.year, at_time.month, at_time.day,
+                      at_time.hour, at_time.minute, at_time.second + at_time.microsecond / 1e6)
+        err, pos, vel = self.array.sgp4(np.array([jd]), np.array([fr]))
+        return err.reshape(n) == 0, pos.reshape(n, 3), vel.reshape(n, 3)
+
+    def norads_where(self, ok: np.ndarray) -> set[int]:
+        return set(self.norad[ok].tolist())
+
+    def candidates(self, ok, pos, traj_pos, dt_epoch: datetime, threshold_km: float, confidence: str) -> list[int]:
+        """Indexes that MAY be inside their radius (superset of the exact test), in catalogue order."""
+        dist = np.sqrt(((pos - traj_pos) ** 2).sum(axis=1))
+        ages = np.maximum(0.0, (dt_epoch.timestamp() - self.tle_ts) / 86400.0)
+        if self.cls is not None:
+            radius = self.radius_model.radius_vec(self.cls, self.reg, self.unb, np.nan_to_num(ages, nan=0.0))
+        else:                                    # legacy rule: the largest radius effective_screening_radius gives
+            radius = np.full(dist.shape, np.inf)
+        keep = ok & ~np.isnan(self.tle_ts) & (dist <= radius * (1.0 + _CANDIDATE_MARGIN) + _CANDIDATE_MARGIN)
+        return np.nonzero(keep)[0].tolist()
 
 
 def classify_radius_status(culled_catalog: list[dict], final_sample_dt: datetime, radius_model: Any,
