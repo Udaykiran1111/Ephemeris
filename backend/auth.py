@@ -28,12 +28,20 @@ def create_token(username: str, role: str, expires_in_hours: int = 12) -> str:
 _CHALLENGE = {"WWW-Authenticate": "Bearer"}
 
 
+MAX_TOKEN_CHARS = 4096          # ours are ~200 characters; refuse anything far larger before parsing it
+
+
 def decode_token(token: str) -> dict:
+    """Verify an HS256 token. Any failure, including a malformed header that makes the JWT library raise
+    something other than PyJWTError (audit S-02: a deeply nested header gave a 500), is one uniform 401; the
+    library's message is not echoed. exp, sub and role must be present (a token without exp never expires)."""
     secret = resolve_jwt_secret()
+    if not isinstance(token, str) or len(token) > MAX_TOKEN_CHARS:
+        raise HTTPException(401, "Invalid or expired token.", headers=_CHALLENGE)
     try:
-        return jwt.decode(token, secret, algorithms=["HS256"])
-    except jwt.PyJWTError as exc:
-        raise HTTPException(401, f"Invalid or expired token: {exc}", headers=_CHALLENGE)
+        return jwt.decode(token, secret, algorithms=["HS256"], options={"require": ["exp", "sub", "role"]})
+    except Exception:
+        raise HTTPException(401, "Invalid or expired token.", headers=_CHALLENGE)
 
 
 async def get_current_user(authorization: str | None = Header(None)) -> dict:
