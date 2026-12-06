@@ -120,6 +120,42 @@ services:
       api: {condition: service_healthy}
     logging: *logging
 
+  # Nightly encrypted backup (deploy/backup.sh), started by the host timer deploy/systemd/ephemeris-backup.timer:
+  #   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production --profile ops run --rm backup
+  backup: &tools
+    image: ephemeris-tools:${EPHEMERIS_VERSION:-local}
+    build:
+      context: ..
+      dockerfile: deploy/tools.Dockerfile
+    profiles: [ops]
+    env_file: [.env.production]
+    environment: &pgenv
+      PGHOST: db
+      PGUSER: ephemeris
+      PGDATABASE: ephemeris
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.production}
+      RCLONE_CONFIG: /config/rclone/rclone.conf
+    command: ["/usr/local/bin/backup.sh"]
+    volumes:
+      - ./backups:/backups                       # host dir owned by uid 10003, mode 700 (docs/DEPLOY_ORACLE.md)
+      - ${RCLONE_CONFIG_DIR:-./rclone}:/config/rclone:ro
+    networks: [dbnet, egress]
+    restart: "no"
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    logging: *logging
+
+  # Restore (docs/RUNBOOK.md): the age PRIVATE key is mounted only for this run.
+  #   AGE_KEY_FILE=/path/key.txt docker compose ... --profile ops run --rm restore latest ephemeris_restore_check
+  restore:
+    <<: *tools
+    command: []
+    entrypoint: ["/usr/local/bin/restore.sh"]
+    volumes:
+      - ./backups:/backups
+      - ${RCLONE_CONFIG_DIR:-./rclone}:/config/rclone:ro
+      - ${AGE_KEY_FILE:-/dev/null}:/run/secrets/age.key:ro
+
 networks:
   dbnet:
     internal: true                               # no route to the internet; db is reachable only here
