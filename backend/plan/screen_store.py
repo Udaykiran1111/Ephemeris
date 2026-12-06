@@ -145,11 +145,18 @@ INSERT_SCOPED = """
         """
 
 
+def _dumps(obj: Any) -> str:
+    """JSON for storage, serialised exactly as the API serialises its response (pydantic: datetimes as
+    '2026-12-06T08:30:39.576589Z'), so a reopened screen is identical to the one first returned."""
+    from pydantic_core import to_jsonable_python
+    return json.dumps(obj, default=to_jsonable_python)
+
+
 async def save_screen(conn: Any, sha: str, result: dict, snapshot: dict, created_by: str | None) -> dict:
     scope = result.get("data_scope") or "shared"
     args = [sha, result["outcome"], _parse_ts(result["launch_time_utc"]),
-            json.dumps(snapshot, default=str), json.dumps(result.get("unresolved") or [], default=str),
-            int(result.get("unresolved_total") or 0), json.dumps(result, default=str), SCREENING_MODEL, created_by]
+            _dumps(snapshot), _dumps(result.get("unresolved") or []),
+            int(result.get("unresolved_total") or 0), _dumps(result), SCREENING_MODEL, created_by]
     if await conn.fetchval(SCOPE_COLUMNS_SQL) == 2:
         row = await conn.fetchrow(INSERT_SCOPED, *args, scope, json.dumps(result.get("element_sources") or {}))
     else:

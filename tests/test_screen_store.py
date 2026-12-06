@@ -118,3 +118,18 @@ class Persistence(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StoredFormat(unittest.TestCase):
+    """TEST_GUIDE 3.8 (found by tools/qa/run_guide_checks.py): a reopened screen equals the one first returned;
+    datetimes were stored with str() ('2026-12-06 08:30:39+00:00') while the response said '...T08:30:39Z'."""
+
+    def test_storage_matches_response_serialisation(self):
+        from datetime import datetime, timezone
+
+        from pydantic import TypeAdapter
+        d = {"freshness": {"last_success_at": datetime(2026, 12, 6, 8, 30, 39, 576589, tzinfo=timezone.utc)}, "x": [1.5]}
+        self.assertEqual(json.loads(screen_store._dumps(d)), json.loads(TypeAdapter(dict).dump_json(d)))
+        src = pathlib.Path(screen_store.__file__).read_text(encoding="utf-8")
+        save = src.split("async def save_screen", 1)[1].split("\nasync def ", 1)[0]
+        self.assertNotIn("default=str", save)

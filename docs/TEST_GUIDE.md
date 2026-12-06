@@ -53,12 +53,12 @@ Inputs come from [`testpack/`](../testpack/README.md). That table has the exact 
 ### 2b. Filter chips
 | # | Do | Expect |
 |---|---|---|
-| 2.5 | Read the chips. | **All · Active · Debris · Rocket bodies · Constellations**, each with a count. Constellations is **greyed out with "n/a"**: no definition exists yet. That is expected. |
+| 2.5 | Read the chips. | **All · Active · Debris · Rocket bodies · Constellations**, each with a count. Constellations counts in-orbit payloads whose name starts with a constellation prefix (Starlink, OneWeb, …); its tooltip lists the prefixes. (Until 2026-12-06 this chip was greyed out with "n/a".) |
 | 2.6 | Hover over each chip. | The tooltip quotes the definition of that count, for example "in orbit" or "active payloads". |
 | 2.7 | Click **Debris**. | Only coral/pink dots remain. The count is the number of debris objects in orbit. Fewer dots are plotted than that count, because objects with no element set cannot be placed. |
 | 2.8 | Click **Rocket bodies**. | Only light-blue dots remain. |
 | 2.9 | Click **Active**, then **All**. | White payload dots. All shows coral, blue and white together. A legend names the three colours in words. |
-| 2.10 | Read the freshness chips **Fresh** and **Stale / none**. | Each shows a count. Fresh means an element set under 3 days old. A line under the chips says they are counts only and do not filter the globe. |
+| 2.10 | Read the freshness chips **Fresh** and **Stale / none**, then click each (click again to clear). | Each shows a count. Fresh means an element set under 3 days old. Clicking a chip filters the globe to those objects; "plotted on globe" drops accordingly. Stale / none plots only the stale ones (objects with no element set cannot be plotted), as the line under the chips explains. |
 
 ### 2c. Object inspector (ISS selected)
 | # | Do | Expect |
