@@ -11,7 +11,8 @@ from datetime import datetime, timezone
 from typing import Any
 
 from backend.elements import (
-    ElementSetError, elements_from_satrec, epoch_datetime, satrec_from_omm,
+    REPUBLISH_TOLERANCE_S, ElementSetError, elements_from_satrec, epoch_datetime, is_republished, satrec_from_omm,
+    set_identity,
 )
 
 
@@ -29,6 +30,7 @@ class ValidationReport:
     valid: list[ValidatedRecord] = field(default_factory=list)
     rejected: list[dict] = field(default_factory=list)   # {"norad_id", "reason"}
     duplicates_in_feed: int = 0
+    duplicates_republished: int = 0      # same set no. + rev within 2 ms of a record kept earlier in this feed
 
     @property
     def newest_epoch(self) -> datetime | None:
@@ -40,6 +42,7 @@ def validate_records(records: list[dict], *, now: datetime | None = None,
     now = now or datetime.now(timezone.utc)
     report = ValidationReport()
     seen: dict[tuple[int, datetime], bool] = {}
+    kept: dict[int, list[tuple[datetime, tuple[int, int] | None]]] = {}
     for rec in records:
         norad = rec.get("NORAD_CAT_ID")
         try:
@@ -59,7 +62,12 @@ def validate_records(records: list[dict], *, now: datetime | None = None,
         if key in seen:
             report.duplicates_in_feed += 1
             continue
+        ident = set_identity(rec)
+        if any(is_republished(epoch, ident, e, i) for e, i in kept.get(int(norad), ())):
+            report.duplicates_republished += 1
+            continue
         seen[key] = True
+        kept.setdefault(int(norad), []).append((epoch, ident))
         report.valid.append(ValidatedRecord(
             norad_id=int(norad),
             name=str(rec.get("OBJECT_NAME") or "").strip() or f"NORAD {norad}",
@@ -81,6 +89,34 @@ async def raw_payload_for_omm(conn: Any) -> str:
     return "NULL" if await conn.fetchval(RAW_PAYLOAD_NULLABLE_SQL) else "$3::jsonb"
 
 
+# Republished copies already stored: same entity, SAME SOURCE (a CelesTrak row is never skipped because of an
+# owner-only Space-Track row), OMM, epoch within 2 ms. Identity is compared in Python (backend.elements).
+STORED_NEAR_SQL = """
+SELECT k.i, t.epoch, t.omm->>'ELEMENT_SET_NO' AS set_no, t.omm->>'REV_AT_EPOCH' AS rev
+FROM unnest($1::bigint[], $2::timestamptz[]) WITH ORDINALITY AS k(entity_id, epoch, i)
+JOIN tle_history t ON t.entity_id = k.entity_id
+ AND t.epoch BETWEEN k.epoch - make_interval(secs => $3) AND k.epoch + make_interval(secs => $3)
+ AND t.epoch <> k.epoch
+ AND t.source = $4 AND t.element_format = 'OMM'
+"""
+
+
+async def republished_indexes(conn: Any, keys: list[tuple[int, datetime, tuple[int, int] | None]],
+                              source: str) -> set[int]:
+    """Indexes (0-based) of keys whose element set is already stored as a republished copy."""
+    candidates = [(n, k) for n, k in enumerate(keys) if k[2] is not None]
+    if not candidates:
+        return set()
+    rows = await conn.fetch(STORED_NEAR_SQL, [k[0] for _, k in candidates], [k[1] for _, k in candidates],
+                            REPUBLISH_TOLERANCE_S, source)
+    hit: set[int] = set()
+    for r in rows:
+        n, (_, epoch, ident) = candidates[r["i"] - 1]
+        if is_republished(epoch, ident, r["epoch"], set_identity({"ELEMENT_SET_NO": r["set_no"], "REV_AT_EPOCH": r["rev"]})):
+            hit.add(n)
+    return hit
+
+
 CONFIRM_COLUMN_SQL = ("SELECT count(*) FROM information_schema.columns WHERE table_name = 'tle_history' "
                       "AND column_name = 'celestrak_confirmed_at'")
 CONFIRM_SQL = """
@@ -91,8 +127,11 @@ WHERE t.entity_id = k.entity_id AND t.epoch = k.epoch
 """
 
 
-async def write_validated(conn: Any, valid: list[ValidatedRecord], *, source: str = "celestrak") -> int:
-    """Upsert entities, then insert OMM rows; (entity_id, epoch) duplicates are skipped.
+async def write_validated(conn: Any, valid: list[ValidatedRecord], *, source: str = "celestrak",
+                          stats: dict | None = None) -> int:
+    """Upsert entities, then insert OMM rows; (entity_id, epoch) duplicates are skipped, and so are republished
+    copies of a stored set (same source, same ELEMENT_SET_NO and REV_AT_EPOCH, epoch within 2 ms): counted in
+    stats["duplicates_republished"] when a dict is given.
 
     Entity classification rule is identical to ingestion.normalize (name
     heuristic never overrides a non-'payload' / SATCAT-authoritative value).
@@ -123,8 +162,14 @@ async def write_validated(conn: Any, valid: list[ValidatedRecord], *, source: st
             [_classify_object_type(r.name) for r in valid],
         )
         ids = {row["norad_id"]: row["id"] for row in entity_rows}
+        republished = await republished_indexes(
+            conn, [(ids[r.norad_id], r.epoch, set_identity(r.omm)) for r in valid], source)
+        if stats is not None:
+            stats["duplicates_republished"] = len(republished)
         inserted = 0
-        for r in valid:
+        for n, r in enumerate(valid):
+            if n in republished:
+                continue
             e = r.elements
             status = await conn.execute(
                 """

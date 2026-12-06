@@ -272,6 +272,7 @@ async def run_tick(conn: Any, http_client: Any, *, now: datetime | None = None,
             "SELECT http_status FROM ingestion_runs WHERE stage = 'fetch' AND feed_group = $1 "
             "ORDER BY started_at DESC LIMIT 1", job)
         outcome = {"fetch_status": status, "records_valid": res.records_valid, "rows_inserted": res.rows_inserted,
+                   "duplicates_republished": getattr(res, "duplicates_republished", 0),
                    "skipped_reason": res.skipped_reason}
     halt = None
     stopped = False

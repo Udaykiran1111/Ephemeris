@@ -188,3 +188,51 @@ def rev_at_epoch(rec: Mapping[str, Any] | Any) -> int | None:
         except ValueError:
             return None
     return None
+
+
+# --- Republished element sets (docs/iss_duplicate_element_sets.md, owner-approved 2026-12-06) ---------------------
+# CelesTrak sometimes republishes the SAME element set (same ELEMENT_SET_NO and REV_AT_EPOCH) at TLE precision a few
+# hours later; the epoch then moves by one 8-decimal day-fraction step (0.864 ms; largest seen 1.73 ms), so the
+# (entity_id, epoch) key does not catch it. Such a copy is skipped on ingest and collapsed on read. Rows are never
+# modified. Both identity numbers must be present and equal: if either is missing or differs, it is a new set.
+REPUBLISH_TOLERANCE_S = 0.002
+
+
+def set_identity(omm: Mapping[str, Any] | str | None) -> tuple[int, int] | None:
+    """(ELEMENT_SET_NO, REV_AT_EPOCH) of an OMM record, or None when either is missing or not an integer."""
+    if isinstance(omm, str):
+        try:
+            omm = json.loads(omm)
+        except ValueError:
+            return None
+    if not isinstance(omm, Mapping):
+        return None
+    try:
+        set_no, rev = omm.get("ELEMENT_SET_NO"), omm.get("REV_AT_EPOCH")
+        if set_no in (None, "") or rev in (None, ""):
+            return None
+        return int(str(set_no).strip()), int(str(rev).strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def is_republished(epoch_a: datetime, identity_a: tuple[int, int] | None,
+                   epoch_b: datetime, identity_b: tuple[int, int] | None) -> bool:
+    """True only when both identities are known and equal and the epochs are within 2 ms."""
+    if identity_a is None or identity_b is None or identity_a != identity_b:
+        return False
+    return abs((epoch_a - epoch_b).total_seconds()) <= REPUBLISH_TOLERANCE_S
+
+
+def collapse_republished(rows: list[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """One point per element set for rows sorted by epoch ascending (one entity): a row that republishes the
+    previously kept row is dropped (the earlier-epoch copy is kept). Rows need 'epoch' and 'set_no'/'rev'."""
+    out: list[Mapping[str, Any]] = []
+    last_epoch, last_id = None, None
+    for r in rows:
+        ident = set_identity({"ELEMENT_SET_NO": r.get("set_no"), "REV_AT_EPOCH": r.get("rev")})
+        if last_epoch is not None and is_republished(r["epoch"], ident, last_epoch, last_id):
+            continue
+        out.append(r)
+        last_epoch, last_id = r["epoch"], ident
+    return out

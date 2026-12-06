@@ -64,6 +64,17 @@ class FakeLedgerConn:
 
     async def fetch(self, sql, *args):
         self.sql_log.append(sql)
+        if "WITH ORDINALITY AS k(entity_id, epoch, i)" in sql:     # republished-copy probe (normalize_omm)
+            import json as _json
+            ents, epochs, tol, _source = args                          # fake rows are all one source
+            out = []
+            for i, (e, ep) in enumerate(zip(ents, epochs), start=1):
+                for r in self.tle_rows:
+                    if r["entity_id"] == e and r["epoch"] != ep and abs((r["epoch"] - ep).total_seconds()) <= tol:
+                        omm = _json.loads(r["omm_json"])
+                        out.append({"i": i, "epoch": r["epoch"], "set_no": omm.get("ELEMENT_SET_NO"),
+                                    "rev": omm.get("REV_AT_EPOCH")})
+            return out
         if "INSERT INTO entities" in sql:
             norads, names, types = args
             out = []

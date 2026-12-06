@@ -9,7 +9,7 @@ from backend.data_scope import SHARED, response_headers, scope_from_request, sco
 from backend.db import get_pool
 from backend.schemas import EntityOut, LivePositionOut, TleHistoryPointOut
 from backend.propagation import propagate_position, propagate_record, propagate_positions_vectorized, eci_to_geodetic, _gmst_from_jd, EARTH_RADIUS_KM_VAL, MU_EARTH, elements_from_tle, elements_from_record
-from backend.elements import international_designator, rev_at_epoch as elements_rev_at_epoch
+from backend.elements import collapse_republished, international_designator, rev_at_epoch as elements_rev_at_epoch
 from backend.rag import get_client, incident_for_entity
 from backend.time_scrub import ScrubCache, ScrubTimeError, resolve_scrub_time
 from backend.alerting.severity import STALE_ELEMENT_AGE_DAYS
@@ -589,7 +589,8 @@ async def get_tle_history(
         conn = scoped(raw_conn, scope)
         rows = await conn.fetch(
             """
-            SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day, element_format
+            SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day, element_format,
+                   omm->>'ELEMENT_SET_NO' AS set_no, omm->>'REV_AT_EPOCH' AS rev
             FROM __ELEMENTS__
             WHERE entity_id = $1
               AND epoch > now() - ($2 * interval '1 day')
@@ -600,7 +601,8 @@ async def get_tle_history(
         if not rows:
             rows = await conn.fetch(
                 """
-                SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day, element_format
+                SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day, element_format,
+                   omm->>'ELEMENT_SET_NO' AS set_no, omm->>'REV_AT_EPOCH' AS rev
                 FROM __ELEMENTS__
                 WHERE entity_id = $1
                 ORDER BY epoch DESC
@@ -612,7 +614,9 @@ async def get_tle_history(
             
     if not rows:
         raise HTTPException(404, "No TLE history in database")
-    return [dict(r) for r in rows]
+    # One point per element set: a republished copy (same set no. + rev, epoch within 2 ms) is drawn once.
+    points = collapse_republished([dict(r) for r in rows])
+    return [{k: v for k, v in r.items() if k not in ("set_no", "rev")} for r in points]
 
 
 def parse_cospar_id(line1: str) -> str:

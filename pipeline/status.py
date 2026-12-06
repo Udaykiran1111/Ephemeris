@@ -51,6 +51,9 @@ def evaluate_status(success_by_group: Mapping[str, Mapping[str, Any]],
         "newest_epoch": min(epochs) if epochs and len(epochs) == len(required_groups) else None,
         "supplementary_groups": {g: {"finished_at": s.get("finished_at"), "newest_epoch": s.get("newest_epoch")}
                                  for g, s in sorted(success_by_group.items()) if g not in required_groups},
+        # republished copies skipped by each group's latest successful normalize run (iss_duplicate_element_sets.md)
+        "duplicates_republished": {g: int(s.get("duplicates_republished") or 0)
+                                   for g, s in sorted(success_by_group.items())},
         "required_groups": list(required_groups),
         "failing_groups": failing,
         "checked_at": now,
@@ -82,7 +85,8 @@ async def get_ingestion_status(conn: Any, now: datetime | None = None) -> dict:
         return evaluate_status({}, [], now)
     successes = await conn.fetch(
         """
-        SELECT DISTINCT ON (feed_group) feed_group, finished_at, newest_epoch
+        SELECT DISTINCT ON (feed_group) feed_group, finished_at, newest_epoch,
+               coalesce((detail->>'duplicates_republished')::int, 0) AS duplicates_republished
         FROM ingestion_runs
         WHERE stage = 'normalize' AND status = 'success' AND coalesce(records_valid, 0) > 0
           AND feed_group IS NOT NULL

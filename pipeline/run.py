@@ -31,6 +31,7 @@ class PipelineOutcome:
     rows_inserted: int = 0
     newest_epoch: datetime | None = None
     skipped_reason: str | None = None
+    duplicates_republished: int = 0
 
 
 async def run_group(conn: Any, http_client: Any, group: str, *,
@@ -62,7 +63,8 @@ async def run_group(conn: Any, http_client: Any, group: str, *,
         conn, sid, status=v_status, records_received=len(fetched.records),
         records_valid=len(report.valid), records_rejected=len(report.rejected),
         newest_epoch=report.newest_epoch,
-        detail={"rejected_sample": report.rejected[:20], "duplicates_in_feed": report.duplicates_in_feed},
+        detail={"rejected_sample": report.rejected[:20], "duplicates_in_feed": report.duplicates_in_feed,
+                "duplicates_republished_in_feed": report.duplicates_republished},
     )
     out = PipelineOutcome(group, "success", len(fetched.records), len(report.valid),
                           len(report.rejected), 0, report.newest_epoch)
@@ -72,14 +74,20 @@ async def run_group(conn: Any, http_client: Any, group: str, *,
     # Stage 3: normalize (write)
     sid = await runs.start_stage(conn, run_id=run_id, stage="normalize", feed_group=group)
     try:
-        out.rows_inserted = await normalize_omm.write_validated(conn, report.valid)
+        write_stats: dict = {}
+        out.rows_inserted = await normalize_omm.write_validated(conn, report.valid, stats=write_stats)
     except Exception as exc:
         await runs.finish_stage(conn, sid, status="failed", records_valid=len(report.valid),
                                 message=f"{type(exc).__name__}: {exc}"[:300])
         raise
     await runs.finish_stage(conn, sid, status="success", records_received=len(fetched.records),
                             records_valid=len(report.valid), records_rejected=len(report.rejected),
-                            rows_inserted=out.rows_inserted, newest_epoch=report.newest_epoch)
+                            rows_inserted=out.rows_inserted, newest_epoch=report.newest_epoch,
+                            detail={"duplicates_republished": report.duplicates_republished
+                                    + write_stats.get("duplicates_republished", 0),
+                                    "duplicates_republished_in_feed": report.duplicates_republished,
+                                    "duplicates_republished_stored": write_stats.get("duplicates_republished", 0)})
+    out.duplicates_republished = report.duplicates_republished + write_stats.get("duplicates_republished", 0)
     return out
 
 

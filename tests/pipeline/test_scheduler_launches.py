@@ -60,7 +60,7 @@ class Definition(unittest.TestCase):
     def test_shared_scope_only(self):
         self.assertEqual(inspect.signature(normalize_omm.write_validated).parameters["source"].default, "celestrak")
         src = inspect.getsource(pipeline_run.run_group)
-        self.assertIn("write_validated(conn, report.valid)", src)          # no source override
+        self.assertIn("write_validated(conn, report.valid, stats=write_stats)", src)   # no source override
         self.assertNotIn("spacetrack", inspect.getsource(sch).lower())
 
     def test_tls_never_disabled_and_honest_user_agent(self):
