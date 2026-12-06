@@ -56,6 +56,7 @@ def v1_doc(epoch: datetime, **over) -> dict:
         "time_convention": "seconds_since_reference_epoch",
         "position_units": "km",
         "velocity_units": "km/s",
+        "synthetic": True,                        # every test-pack trajectory is flagged (V1 optional field)
         "points": teme_arc(epoch),
     }
     doc.update(over)
@@ -83,7 +84,7 @@ def oem_text(epoch: datetime, *, frame: str = "TEME", time_system: str = "UTC", 
                f"START_TIME           = {fmt_t(start)}",
                f"STOP_TIME            = {fmt_t(stop)}",
                "META_STOP",
-               "COMMENT SYNTHETIC two-body arc, 550 km, 53 deg. Not a real vehicle."]
+               "COMMENT SYNTHETIC two-body arc, 550 km, 53 deg. Not a real vehicle."]   # recognised flag
         for t, r, v in chunk:
             out.append(f"{fmt_t(t)} {r[0]:.3f} {r[1]:.3f} {r[2]:.3f} {v[0]:.6f} {v[1]:.6f} {v[2]:.6f}")
         return out
@@ -176,11 +177,18 @@ def check(files: dict[str, str]) -> list[tuple[str, bool, str]]:
             out.append((name, res.ok, first))
         elif name.startswith("oem/"):
             res = parse_oem(raw)
+            from backend.plan.oem import is_synthetic_comment
+            if not any(is_synthetic_comment(line.strip()) for line in text.splitlines()):
+                out.append((name, False, "NOT FLAGGED SYNTHETIC"))
+                continue
             out.append((name, res.ok, res.errors[0] if res.errors else f"notes: {res.notes}"))
         else:
+            if json.loads(text).get("synthetic") is not True:
+                out.append((name, False, "NOT FLAGGED SYNTHETIC"))
+                continue
             try:
                 ProvidedTrajectory.model_validate_json(raw)
-                out.append((name, True, "valid"))
+                out.append((name, True, "valid (synthetic)"))
             except ValidationError as exc:
                 e = exc.errors()[0]
                 out.append((name, False, f"{'.'.join(map(str, e['loc']))}: {e['msg']}"))

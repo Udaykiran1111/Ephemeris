@@ -9,7 +9,7 @@ export type ValidationResult = {
   ok: boolean;
   errors: string[];
   trajectory?: ProvidedTrajectoryV1;
-  summary?: { points: number; durationS: number; maxGapS: number; epoch: string; maxAltKm: number };
+  summary?: { points: number; durationS: number; maxGapS: number; epoch: string; maxAltKm: number; synthetic: boolean };
 };
 
 const R_EARTH = 6378.137;
@@ -36,6 +36,7 @@ export function validateProvidedText(text: string): ValidationResult {
   if (doc.time_convention !== "seconds_since_reference_epoch") errors.push("time_convention must be \"seconds_since_reference_epoch\".");
   if (doc.position_units !== "km") errors.push("position_units must be \"km\".");
   if (doc.velocity_units !== "km/s") errors.push("velocity_units must be \"km/s\".");
+  if (doc.synthetic !== undefined && typeof doc.synthetic !== "boolean") errors.push("synthetic, when given, must be true or false.");
 
   const pts = doc.points;
   let maxGap = 0;
@@ -71,7 +72,7 @@ export function validateProvidedText(text: string): ValidationResult {
     ok: true,
     errors: [],
     trajectory: doc as ProvidedTrajectoryV1,
-    summary: { points: pts.length, durationS: pts[pts.length - 1].t_sec, maxGapS: maxGap, epoch, maxAltKm: maxAlt },
+    summary: { points: pts.length, durationS: pts[pts.length - 1].t_sec, maxGapS: maxGap, epoch, maxAltKm: maxAlt, synthetic: doc.synthetic === true },
   };
 }
 
@@ -105,6 +106,7 @@ export function exampleTrajectory(altKm: number, incDeg: number, durationS = 300
       time_convention: "seconds_since_reference_epoch",
       position_units: "km",
       velocity_units: "km/s",
+      synthetic: true,
       points,
     },
     null,

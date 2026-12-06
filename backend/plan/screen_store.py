@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from backend.plan.models import ProvidedTrajectory
 from backend.plan.oem import MAX_FILE_BYTES, parse_oem, sha256_hex
 from backend.plan.trajectory_v2 import WRONG_ENDPOINT_FOR_V2, is_v2_document
+from backend.plan.wording import CONJUNCTION_ASSESSMENT_WARNING
 
 # v2 screens saved before 2026-11-26 keep their stored string; the result itself also carries radius_model.
 SCREENING_MODEL = ("provided-screen-v3 (radius-v3: max(75 km, 2 x q99 + 8 km) by class, regime and age; "
@@ -59,6 +60,7 @@ def validate_raw(raw: bytes, fmt: str) -> dict:
     out.update(ok=True, trajectory=traj.model_dump(mode="json"), summary={
         "states": len(ts), "duration_s": ts[-1], "max_gap_s": max(b - a for a, b in zip(ts, ts[1:])),
         "reference_epoch_utc": traj.reference_epoch_utc.isoformat().replace("+00:00", "Z"),
+        "synthetic": traj.synthetic,
     })
     return out
 
@@ -161,6 +163,11 @@ def _screen_row(row) -> dict:
     for k in ("catalogue_snapshot", "result", "unresolved"):
         if k in d and isinstance(d[k], str):
             d[k] = json.loads(d[k])
+    result = d.get("result")
+    if isinstance(result, dict):
+        # Screens stored before 2026-12-06 have no warning in their JSON; the wording is fixed, so it is added
+        # on read. Their synthetic status was never recorded: it stays absent (unknown), never claimed false.
+        result.setdefault("warning", CONJUNCTION_ASSESSMENT_WARNING)
     return d
 
 
@@ -180,6 +187,7 @@ async def list_screens(conn: Any, limit: int = 20, scope: str = "shared") -> lis
     rows = await conn.fetch(
         """SELECT s.id AS screen_id, s.trajectory_sha256, s.verdict, s.launch_time_utc, s.unresolved_total,
                   s.created_at, t.source_format, t.source_metadata->>'OBJECT_NAME' AS object_name,
+                  (s.result->>'synthetic')::boolean AS synthetic,
                   """ + SCOPE_OF + """ AS data_scope
            FROM plan_screen_results s JOIN plan_trajectories t ON t.sha256 = s.trajectory_sha256
            WHERE ($2::text = 'owner' OR """ + SCOPE_OF + """ = 'shared')

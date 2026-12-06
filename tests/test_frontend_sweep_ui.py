@@ -43,7 +43,9 @@ class SweepUiSource(unittest.TestCase):
         results = self.src["SweepResults.tsx"]
         self.assertIn("noClearLine(summary.unresolved_total)", results)
         self.assertIn("summary.radius_model_name", results)
-        self.assertIn("18th Space Defense Squadron (18 SDS)", results)
+        # The 18 SDS warning is the server's text (backend/plan/wording.py), never a frontend copy.
+        self.assertIn("<WarningBox text={summary.warning} />", results)
+        self.assertNotIn("18th Space Defense Squadron", results)
         self.assertIn("formatIst(iv.start_utc)", results)
         self.assertIn("formatUtc(iv.start_utc)", results)
         self.assertIn("low_confidence_closest_per_second", results)

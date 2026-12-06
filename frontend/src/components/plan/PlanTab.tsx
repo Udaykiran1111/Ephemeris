@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   createScreen,
+  exportScreen,
   getScreen,
   listScreens,
   MAX_TRAJECTORY_FILE_BYTES,
@@ -14,6 +15,7 @@ import {
 } from "../../api";
 import LaunchPlanPanel from "../LaunchPlanPanel";
 import SweepPanel from "./SweepPanel";
+import { WarningBox } from "./SweepResults";
 import { exampleTrajectory, validateProvidedText } from "./providedValidation";
 
 /**
@@ -147,6 +149,21 @@ export default function PlanTab() {
 
   const epoch = source === "oem" ? oemCheck?.summary?.reference_epoch_utc : validation.summary?.epoch;
 
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
+  const exportSaved = async (id: number) => {
+    setExportMsg(null);
+    try {
+      const blob = await exportScreen(id);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `ephemeris_screen_${id}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (e: any) {
+      setExportMsg(String(e?.message ?? e).includes("403") ? "Owner-only screens cannot be exported (Space-Track User Agreement)." : "Export failed.");
+    }
+  };
+
   const openSaved = async (id: number) => {
     setError(null);
     try {
@@ -222,7 +239,7 @@ export default function PlanTab() {
               {!oemChecking && oemCheck && oemCheck.ok && oemCheck.summary && (
                 <div className="text-[11px] text-emerald-300/90">
                   ✓ Valid OEM · {oemCheck.summary.object_name ?? "object"} · {oemCheck.summary.states} states ·{" "}
-                  {oemCheck.summary.duration_s} s · max gap {oemCheck.summary.max_gap_s} s
+                  {oemCheck.summary.duration_s} s · max gap {oemCheck.summary.max_gap_s} s{oemCheck.summary.synthetic ? " · SYNTHETIC" : ""}
                   {oemCheck.sha256 && <span className="text-gray-500 font-mono"> · sha256 {oemCheck.sha256.slice(0, 12)}…</span>}
                 </div>
               )}
@@ -266,13 +283,13 @@ export default function PlanTab() {
               placeholder='{"reference_frame": "TEME", "reference_epoch_utc": "…Z", "time_convention": "seconds_since_reference_epoch", "position_units": "km", "velocity_units": "km/s", "points": [{"t_sec": 0, "pos_eci_km": [x, y, z], "vel_eci_kms": [vx, vy, vz]}, …]}'
               className="w-full h-32 resize-y rounded-lg bg-black/50 border border-white/10 focus:border-white/30 outline-none p-2.5 font-mono text-[10.5px] text-gray-200 placeholder-gray-600"
             />
-            <p className="text-[10px] text-gray-500 mt-1">Examples are synthetic two-body arcs (epoch = current minute), not real vehicles.</p>
+            <p className="text-[10px] text-gray-500 mt-1">Examples are synthetic two-body arcs (epoch = current minute, flagged "synthetic": true), not real vehicles.</p>
 
             <div className="mt-2.5" aria-live="polite">
               {validation.ok && validation.summary ? (
                 <div className="text-[11px] text-emerald-300/90">
                   ✓ Valid · {validation.summary.points} states · {validation.summary.durationS} s · max gap {validation.summary.maxGapS} s ·
-                  max altitude {Math.round(validation.summary.maxAltKm).toLocaleString()} km
+                  max altitude {Math.round(validation.summary.maxAltKm).toLocaleString()} km{validation.summary.synthetic ? " · SYNTHETIC" : ""}
                 </div>
               ) : debounced.trim() ? (
                 <ul className="text-[11px] text-amber-200 space-y-0.5 list-disc pl-4">
@@ -321,7 +338,7 @@ export default function PlanTab() {
             ) : (
               <ul className="space-y-0.5" aria-label="Saved screens">
                 {history.map((h) => (
-                  <li key={h.screen_id}>
+                  <li key={h.screen_id} className="flex items-center gap-1">
                     <button
                       onClick={() => openSaved(h.screen_id)}
                       aria-pressed={saved?.screen_id === h.screen_id}
@@ -331,15 +348,21 @@ export default function PlanTab() {
                     >
                       <span className="font-mono text-gray-400">#{h.screen_id}</span>
                       <span className="text-gray-200 truncate">{h.object_name ?? (h.source_format === "OEM" ? "OEM" : "JSON")}</span>
+                      {h.synthetic && <span className="text-[#c9b48c] font-semibold">SYNTHETIC</span>}
                       <span className="ml-auto text-gray-400" title={h.verdict}>
                         {(OUTCOME_STYLE[h.verdict as ProvidedScreenResult["outcome"]]?.title ?? h.verdict).toLowerCase()}
                       </span>
                       <span className="text-gray-500 font-mono">{h.created_at.slice(5, 16).replace("T", " ")}</span>
                     </button>
+                    <button onClick={() => exportSaved(h.screen_id)} title="Download JSON (with the 18 SDS warning)"
+                            className="shrink-0 text-[10.5px] text-gray-400 underline underline-offset-2 hover:text-white">
+                      Export
+                    </button>
                   </li>
                 ))}
               </ul>
             )}
+            {exportMsg && <p className="mt-1 text-[10.5px] text-amber-200">{exportMsg}</p>}
           </Card>
 
           <div className="text-[10.5px] text-gray-500 border-t border-white/10 pt-2">
@@ -399,6 +422,13 @@ export default function PlanTab() {
               </Card>
 
               <Card title="Result" step="2">
+                {result.synthetic_banner && (
+                  <p className="mb-2 inline-block border border-[#c9b48c]/60 rounded-md px-2 py-0.5 text-[11px] text-[#c9b48c] font-semibold"
+                     data-testid="synthetic-banner">
+                    {result.synthetic_banner}
+                  </p>
+                )}
+                <div className="mb-3"><WarningBox text={result.warning} /></div>
                 <div className={`rounded-lg border px-4 py-3 ${OUTCOME_STYLE[result.outcome].box}`} role="status">
                   <div className={`text-[11px] uppercase tracking-[0.14em] font-semibold ${OUTCOME_STYLE[result.outcome].word}`}>
                     {OUTCOME_STYLE[result.outcome].title}

@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 from typing import Literal
 import math
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 
 # ==========================================
@@ -207,6 +207,12 @@ class ProvidedTrajectory(BaseModel):
     position_units: Literal["km"] = Field(..., description="Required position unit.")
     velocity_units: Literal["km/s"] = Field(..., description="Required velocity unit.")
     points: list[ProvidedTrajectoryPoint] = Field(..., min_length=2, description="Strictly increasing source state vectors.")
+    synthetic: StrictBool = Field(
+        default=False,
+        description="Optional. true marks a made-up trajectory (not a real vehicle): every result, saved screen and "
+        "export then carries 'SYNTHETIC TRAJECTORY — not a real vehicle'. OEM files set it with a COMMENT line "
+        "whose first word is SYNTHETIC.",
+    )
 
     @field_validator("reference_epoch_utc")
     @classmethod

@@ -43,6 +43,7 @@ from backend.data_scope import SHARED, scoped
 from backend.plan.models import LaunchPlanRequest, ProvidedTrajectory
 from backend.plan.radius_model import CAP_LABEL, UNBOUNDED_LABEL, radius_v3
 from backend.plan.trajectory import build_trajectory
+from backend.plan.wording import honesty_fields
 
 CLEAR_STATEMENT = "No qualifying encounter in the available catalogue at this sampling resolution"
 SCREENING_LABEL = "TLE-based screening, not operational"
@@ -341,6 +342,7 @@ def prepare_screen(
         "warnings": [w for w in timeline.data_quality_warnings if not w.startswith(_SWEEP_NOTE_PREFIX)],
         "screened_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "not_screened_note": no_elements_sentence(no_elements),
+        **honesty_fields(trajectory.synthetic),      # 18 SDS warning always; SYNTHETIC banner when flagged
     }
 
     # 1. Freshness gate: a stale catalogue never produces a verdict other than CANNOT_SCREEN.

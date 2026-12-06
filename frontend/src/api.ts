@@ -583,6 +583,8 @@ export interface ProvidedTrajectory {
   position_units: "km";
   velocity_units: "km/s";
   points: ProvidedTrajectoryPoint[];
+  /** Optional: true marks a made-up trajectory; results then carry the SYNTHETIC banner. */
+  synthetic?: boolean;
 }
 
 export interface PlanMissionRequest {
@@ -975,6 +977,11 @@ export type ProvidedScreenResult = {
   unresolved: ProvidedUnresolvedObject[];
   unresolved_total: number;
   warnings: string[];
+  /** 18 SDS conjunction-assessment warning (backend/plan/wording.py; every result and saved screen). */
+  warning?: string;
+  /** Absent on screens stored before the flag existed (unknown, not false). */
+  synthetic?: boolean;
+  synthetic_banner?: string | null;
 };
 export type ProvidedUnresolvedObject = {
   norad_id: number;
@@ -1021,7 +1028,7 @@ export type TrajectoryCheck = {
   notes: string[];
   sha256: string | null;
   metadata: Record<string, string>;
-  summary: { states: number; duration_s: number; max_gap_s: number; reference_epoch_utc: string; object_name?: string | null; object_id?: string | null; max_altitude_km?: number } | null;
+  summary: { states: number; duration_s: number; max_gap_s: number; reference_epoch_utc: string; object_name?: string | null; object_id?: string | null; max_altitude_km?: number; synthetic?: boolean } | null;
 };
 
 export async function validateOemFile(raw: string): Promise<TrajectoryCheck> {
@@ -1075,12 +1082,22 @@ export async function createScreen(trajectory_sha256: string): Promise<SavedScre
   return res.json();
 }
 
-export type SavedScreenSummary = { screen_id: number; trajectory_sha256: string; verdict: string; launch_time_utc: string; unresolved_total: number; created_at: string; source_format: string; object_name: string | null };
+export type SavedScreenSummary = { screen_id: number; trajectory_sha256: string; verdict: string; launch_time_utc: string; unresolved_total: number; created_at: string; source_format: string; object_name: string | null; synthetic?: boolean | null };
 
 export async function listScreens(limit = 8): Promise<SavedScreenSummary[]> {
   const res = await fetch(`${API_BASE}/plan/screens?limit=${limit}`, { headers: authHeaders() });
   if (!res.ok) throw new Error(await errorText(res, "Could not list saved screens"));
   return res.json();
+}
+
+export async function exportScreen(id: number): Promise<Blob> {
+  return planRequestBlob(`/plan/screens/${id}/export`, { method: "GET" });
+}
+
+/** The fixed result wording, from its one source (backend/plan/wording.py via GET /plan/wording). */
+export type PlanWording = { warning: string; synthetic_banner: string };
+export async function fetchPlanWording(): Promise<PlanWording> {
+  return planRequest<PlanWording>("/plan/wording");
 }
 
 export async function getScreen(id: number): Promise<SavedScreen> {

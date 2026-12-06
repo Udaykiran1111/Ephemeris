@@ -5,6 +5,7 @@ import {
 } from "../../api";
 import SweepResults, { WarningBox } from "./SweepResults";
 import { formatIst, formatUtc } from "./sweepStripModel";
+import { usePlanWording } from "./planWording";
 
 /**
  * Plan V2: sliding launch window (Earth-fixed, launch-relative trajectory).
@@ -244,9 +245,10 @@ export default function SweepPanel() {
 }
 
 export function SweepEmpty() {
+  const wording = usePlanWording();
   return (
     <div className="space-y-3">
-      <WarningBox />
+      <WarningBox text={wording?.warning} />
       <div className="rounded-xl border border-white/10 bg-black px-6 py-10 text-center text-[12px] text-gray-400">
         No sweep yet. Choose a V2 trajectory and a liftoff window, then run the sweep.
         <br />The result is a planning pre-check per liftoff second; nothing is stored.

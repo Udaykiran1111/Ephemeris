@@ -5,14 +5,10 @@ import {
   closestIndex, formatDuration, formatIst, formatUtc, noClearLine, percent, secondToIso,
 } from "./sweepStripModel";
 
-/** Step 14 section 4 wording, shown before any result too (the server repeats it in every result). */
-export const CONJUNCTION_ASSESSMENT_WARNING =
-  "Not for conjunction assessment. Ephemeris screens against public general-perturbations element sets " +
-  "(TLE/OMM). Their accuracy is not sufficient for conjunction assessment or collision-avoidance decisions. " +
-  "Spacecraft operators should contact the 18th Space Defense Squadron (18 SDS) through Space-Track.org for " +
-  "conjunction assessment. Not for safety-of-life use.";
-
-export function WarningBox({ text = CONJUNCTION_ASSESSMENT_WARNING }: { text?: string }) {
+/** The 18 SDS warning. Its text always comes from the server (backend/plan/wording.py): a result's `warning`,
+ * or GET /plan/wording before any result. No copy of the wording lives in the frontend. */
+export function WarningBox({ text }: { text?: string | null }) {
+  if (!text) return null;
   return (
     <div className="rounded-lg border border-[#ec835a]/50 bg-black px-4 py-2.5 text-[12px] leading-relaxed text-gray-100" role="note">
       <span className="font-semibold text-[#ec835a]">⚠ </span>{text}

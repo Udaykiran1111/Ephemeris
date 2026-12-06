@@ -4,6 +4,7 @@
  "time_convention": "seconds_since_reference_epoch",
  "position_units": "km",
  "velocity_units": "km/s",
+ "synthetic": true,
  "points": [
   {
    "t_sec": 0.0,

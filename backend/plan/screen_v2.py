@@ -35,14 +35,8 @@ SCREEN_STEP_S = 1.0
 SELF_CHECK_LIMIT_M = 100.0
 MAX_LEAD_DAYS = 7.0
 PLANNING_LABEL = "Planning pre-check — TLE-based screening, not operational"
-SYNTHETIC_BANNER = "SYNTHETIC TRAJECTORY — not a real vehicle"
-# docs/step14_spacetrack_plan.md section 4, unchanged.
-CONJUNCTION_ASSESSMENT_WARNING = (
-    "Not for conjunction assessment. Ephemeris screens against public general-perturbations element sets "
-    "(TLE/OMM). Their accuracy is not sufficient for conjunction assessment or collision-avoidance decisions. "
-    "Spacecraft operators should contact the 18th Space Defense Squadron (18 SDS) through Space-Track.org for "
-    "conjunction assessment. Not for safety-of-life use."
-)
+# One wording source for every Plan path (re-exported here for existing imports).
+from backend.plan.wording import CONJUNCTION_ASSESSMENT_WARNING, SYNTHETIC_BANNER  # noqa: E402,F401
 FIXED_AZIMUTH_ASSUMPTION = (
     "Assumes the vehicle flies the same ground path at every liftoff time in the supplier's declared window "
     "(fixed-azimuth ascent). Ephemeris cannot check this."

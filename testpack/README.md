@@ -1,7 +1,16 @@
 # Ephemeris test pack
 
 Ready-to-use Plan inputs for the manual test in [`docs/TEST_GUIDE.md`](../docs/TEST_GUIDE.md).
-**Every trajectory here is SYNTHETIC** (a kinematic ascent or a two-body arc), not a real vehicle.
+**Every trajectory here is SYNTHETIC** (a kinematic ascent or a two-body arc), not a real vehicle, and every file
+says so in the format's own way:
+
+- V2: `"source": {"synthetic": true}` (required field);
+- V1 JSON: `"synthetic": true` (optional top-level field);
+- OEM: a `COMMENT` line whose first word is `SYNTHETIC`.
+
+Every result, saved screen and export of a flagged file shows **SYNTHETIC TRAJECTORY — not a real vehicle**.
+Every result shows the 18 SDS warning ("Not for conjunction assessment … 18th Space Defense Squadron (18 SDS) …
+Not for safety-of-life use."), flagged or not.
 
 The committed files are dated **2026-12-07**: V1/OEM epoch 2026-12-07 00:00:00 UTC, V2 liftoff window
 2026-12-07 00:00–02:00 UTC. A V2 sweep must end within 7 days of the newest catalogue fetch, and a V1/OEM file
@@ -45,7 +54,7 @@ Plan tab, after signing in (the Plan screens need an analyst sign-in):
 
 | File | What to do | Expected result (exact) |
 |---|---|---|
-| `oem_valid_teme_utc.oem` | Choose it. Then press **Screen OEM file against catalogue**. | `✓ Valid OEM · SYNTHETIC-TEST-ARC · 61 states · 300 s · max gap 5 s · sha256 …`, with the note `1 COMMENT line(s) ignored.` Launch time (card C) is locked to `2026-12-07 00:00:00 UTC`. The screen stores the trajectory and the result: it appears under **Saved screens**. The result shows "Close approach" or "Cannot be CLEAR", plus the "Not screened: N …" line. Never "safe" or "cleared". |
+| `oem_valid_teme_utc.oem` | Choose it. Then press **Screen OEM file against catalogue**. | `✓ Valid OEM · SYNTHETIC-TEST-ARC · 61 states · 300 s · max gap 5 s · SYNTHETIC · sha256 …`, with the note `Marked SYNTHETIC by the COMMENT on line 14: results will carry 'SYNTHETIC TRAJECTORY — not a real vehicle'.` Launch time (card C) is locked to `2026-12-07 00:00:00 UTC`. The screen stores the trajectory and the result: it appears under **Saved screens** as `SYNTHETIC-TEST-ARC SYNTHETIC`, with an **Export** link. The result shows the **SYNTHETIC TRAJECTORY — not a real vehicle** badge, the 18 SDS warning, "Close approach" or "Cannot be CLEAR", and the "Not screened: N …" line. Never "safe" or "cleared". |
 | `oem_bad_frame_eme2000.oem` | Choose it. | `REF_FRAME = EME2000; V1 accepts only TEME (the SGP4 catalogue frame). No frame conversion is applied, so EME2000, ICRF, GCRF, ITRF and others are rejected.` The Screen button stays disabled. |
 | `oem_bad_time_system_tai.oem` | Choose it. | `TIME_SYSTEM = TAI; V1 accepts only UTC.` The Screen button stays disabled. |
 | `oem_bad_two_segments.oem` | Choose it. | `2 segments found (META_START at lines 5, 46); V1 accepts exactly one segment.` The Screen button stays disabled. |
@@ -58,7 +67,7 @@ server answer is in brackets, for an API test.
 
 | File | What to do | Expected result (exact) |
 |---|---|---|
-| `v1_valid_550km.json` | Paste it all into card B. Press **Screen JSON trajectory against catalogue**. | `✓ Valid · 61 states · 300 s · max gap 5 s · max altitude 550 km`. Card C is locked to `2026-12-07 00:00:00 UTC`. The result is stored under **Saved screens** and shows "Close approach" or "Cannot be CLEAR", plus the "Not screened: N …" line. |
+| `v1_valid_550km.json` | Paste it all into card B. Press **Screen JSON trajectory against catalogue**. | `✓ Valid · 61 states · 300 s · max gap 5 s · max altitude 550 km · SYNTHETIC`. Card C is locked to `2026-12-07 00:00:00 UTC`. The result is stored under **Saved screens** (marked `SYNTHETIC`). It shows the **SYNTHETIC TRAJECTORY — not a real vehicle** badge, the 18 SDS warning, "Close approach" or "Cannot be CLEAR", and the "Not screened: N …" line. **Export** downloads JSON that starts with `"warning"` and `"synthetic_banner"`. |
 | `v1_bad_frame_gcrf.json` | Paste it. | `reference_frame must be "TEME" (V1 applies no frame conversion; ECI, GCRF, J2000 and ITRF are rejected).` The Screen button stays disabled. [Server: `reference_frame: Input should be 'TEME'`, 422.] |
 | `v1_bad_units_m.json` | Paste it. | Two lines: `position_units must be "km".` and `velocity_units must be "km/s".` The Screen button stays disabled. [Server: `position_units: Input should be 'km'`, 422.] |
 
@@ -69,5 +78,6 @@ Validating a file writes nothing. These actions **do** write to the live databas
 - **Screen** (V1 or OEM): stores the trajectory (immutable, cannot be deleted) and the screen result.
 - **Run sweep** (V2): stores the sweep in `plan_sweep_runs` (the newest 20 per user are kept).
 - Both add one `audit_log` row.
+- **Export** (saved screen or sweep) adds one `audit_log` row and nothing else.
 
 The refused cases above store nothing.

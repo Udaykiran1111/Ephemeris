@@ -11,7 +11,9 @@ non-finite numbers, duplicate or non-monotonic epochs, gaps > 15 s, out-of-range
 position/speed (same V1 rules as the JSON input: backend.plan.models.ProvidedTrajectory),
 files over MAX_FILE_BYTES and more than MAX_STATES states.
 Ignored with a note: COMMENT lines, covariance blocks, accelerations, unknown
-header keywords.
+header keywords. One COMMENT is recognised: a COMMENT whose first word is SYNTHETIC (for example
+"COMMENT SYNTHETIC — not a real vehicle") marks the trajectory synthetic, exactly like
+"synthetic": true in V1 JSON.
 
 The output is a ProvidedTrajectory V1 (reference epoch = first state; t_sec relative
 to it), so the screen treats OEM and JSON input identically.
@@ -42,6 +44,13 @@ KNOWN_META = REQUIRED_META + ("REF_FRAME_EPOCH", "USEABLE_START_TIME", "USEABLE_
                               "INTERPOLATION", "INTERPOLATION_DEGREE")
 
 _KV = re.compile(r"^\s*([A-Z_0-9]+)\s*=\s*(.*?)\s*$")
+SYNTHETIC_WORD = "SYNTHETIC"
+
+
+def is_synthetic_comment(stripped_line: str) -> bool:
+    """'COMMENT SYNTHETIC ...': the first word after COMMENT is SYNTHETIC (upper case, as written)."""
+    words = stripped_line[len("COMMENT"):].replace("—", " ").replace(":", " ").split()
+    return stripped_line.startswith("COMMENT") and bool(words) and words[0] == SYNTHETIC_WORD
 
 
 @dataclass
@@ -109,6 +118,7 @@ def parse_oem(raw: bytes) -> OemResult:
     lines = text.splitlines()            # handles \n, \r\n and \r
 
     comments = covariance_lines = accel_lines = 0
+    synthetic_line: int | None = None
     unknown_header: list[str] = []
     header: dict[str, str] = {}
     segments: list[dict] = []            # {"meta": {...}, "meta_line": n, "states": [(line_no, tokens)]}
@@ -122,6 +132,8 @@ def parse_oem(raw: bytes) -> OemResult:
             continue
         if s.startswith("COMMENT"):
             comments += 1
+            if synthetic_line is None and is_synthetic_comment(s):
+                synthetic_line = n
             continue
         if s == "COVARIANCE_START":
             in_cov = True
@@ -280,6 +292,10 @@ def parse_oem(raw: bytes) -> OemResult:
         if len(res.errors) >= MAX_ERRORS:
             break
 
+    if synthetic_line is not None:
+        res.notes.append(f"Marked SYNTHETIC by the COMMENT on line {synthetic_line}: results will carry "
+                         "'SYNTHETIC TRAJECTORY — not a real vehicle'.")
+        comments -= 1
     if comments:
         res.notes.append(f"{comments} COMMENT line(s) ignored.")
     if covariance_lines:
@@ -302,6 +318,7 @@ def parse_oem(raw: bytes) -> OemResult:
         "time_convention": "seconds_since_reference_epoch",
         "position_units": "km",
         "velocity_units": "km/s",
+        "synthetic": synthetic_line is not None,
         "points": [{"t_sec": round((t - t0).total_seconds(), 6), "pos_eci_km": nums[:3], "vel_eci_kms": nums[3:]}
                    for _, t, nums in parsed],
     }
@@ -317,6 +334,7 @@ def parse_oem(raw: bytes) -> OemResult:
         "states": len(ts), "duration_s": ts[-1], "max_gap_s": max(b - a for a, b in zip(ts, ts[1:])),
         "reference_epoch_utc": payload["reference_epoch_utc"],
         "object_name": meta.get("OBJECT_NAME"), "object_id": meta.get("OBJECT_ID"),
+        "synthetic": traj.synthetic,
         "max_altitude_km": round(max(math.sqrt(sum(c * c for c in p.pos_eci_km)) for p in traj.points) - 6378.137, 1),
     }
     res.ok = True

@@ -102,12 +102,14 @@ Open the **Plan** tab, then the **Locked time (V1 TEME / OEM)** mode. Use the fi
 | 3.1 | Read the header. | "Launch screening · provided trajectory" and the badge "**TLE-based screening, not operational**". |
 | 3.2 | Paste `v1_bad_frame_gcrf.json` into card B. | The red/amber error for the frame. The **Screen** button is disabled. |
 | 3.3 | Paste `v1_bad_units_m.json`. | Two unit errors. Screen is disabled. |
-| 3.4 | Paste `v1_valid_550km.json`. | "✓ Valid · 61 states · 300 s · max gap 5 s · max altitude 550 km". Card C shows the locked launch time from the file. |
-| 3.5 | Press **Screen JSON trajectory against catalogue** **(writes)**. | The freshness check comes first, then the verdict box. The verdict is **Close approach** or **Cannot be CLEAR**. A banner reads "Cannot be CLEAR: N … M …" and expands into the unresolved list. The line "**Not screened: N catalogued object(s) … have no element set …**" is present. The screen appears under **Saved screens**. |
+| 3.4 | Paste `v1_valid_550km.json`. | "✓ Valid · 61 states · 300 s · max gap 5 s · max altitude 550 km · SYNTHETIC". Card C shows the locked launch time from the file. |
+| 3.5 | Press **Screen JSON trajectory against catalogue** **(writes)**. | The Result card starts with the **SYNTHETIC TRAJECTORY — not a real vehicle** badge and the 18 SDS warning ("Not for conjunction assessment … 18th Space Defense Squadron (18 SDS) … Not for safety-of-life use."). Then the freshness check, then the verdict box. The verdict is **Close approach** or **Cannot be CLEAR**. A banner reads "Cannot be CLEAR: N … M …" and expands into the unresolved list. The line "**Not screened: N catalogued object(s) … have no element set …**" is present. The screen appears under **Saved screens**. |
 | 3.6 | Choose each bad OEM file in card A, one at a time. | Each shows its exact error from `testpack/README.md`. Screen stays disabled. |
-| 3.7 | Choose `oem_valid_teme_utc.oem`, then **Screen OEM file** **(writes)**. | "✓ Valid OEM · SYNTHETIC-TEST-ARC · 61 states …". The result looks like step 3.5. |
-| 3.8 | Click an entry under **Saved screens**. | The stored result opens again unchanged. |
-| 3.9 | Insert example: 550 km arc, then Screen **(writes)**. | Same kind of result. The note under the box says the examples are synthetic. |
+| 3.7 | Choose `oem_valid_teme_utc.oem`, then **Screen OEM file** **(writes)**. | "✓ Valid OEM · SYNTHETIC-TEST-ARC · 61 states … · SYNTHETIC", with the note "Marked SYNTHETIC by the COMMENT on line 14 …". The result looks like step 3.5, badge and warning included. |
+| 3.8 | Click an entry under **Saved screens**. | The stored result opens again unchanged. Flagged rows show **SYNTHETIC** in the list. Every saved screen shows the 18 SDS warning, including screens stored before 2026-12-06. |
+| 3.9 | Click **Export** next to a saved screen. | A JSON file downloads. It starts with `"warning"` (the 18 SDS text) and `"synthetic_banner"`, which holds the banner for flagged screens and is null otherwise. An owner-only screen says it cannot be exported. |
+| 3.10 | Insert example: 550 km arc, then Screen **(writes)**. | Same kind of result, with the SYNTHETIC badge. The example JSON contains `"synthetic": true`. |
+| 3.11 | Delete the line `"synthetic": true,` from the pasted text, then Screen **(writes)**. | The 18 SDS warning is still shown. There is **no** SYNTHETIC badge, and the row has no SYNTHETIC mark. |
 
 ---
 
@@ -195,9 +197,9 @@ and an exported or saved report if you make one.
 | H2 | Never says **cleared**, **clear to launch**, **go**, **go/no-go** | Plan verdicts, strip legend | absent. "CLEAR" appears only as the defined verdict word, in "Cannot be CLEAR" or "No qualifying encounter". |
 | H3 | Never says **window open** | Plan V2 | absent |
 | H4 | Never gives a **collision probability** (no Pc, no %, no "1 in N") | alerts, inspector, Plan, assistant | no number of that kind. Sentences such as "no probability of collision is computed" are allowed. |
-| H5 | The **18 SDS warning** is shown with a screening result | Plan V2 sweep result and saved sweep (4.2, 4.9) | the full warning is visible. **Known gap:** the V1/OEM locked-time result (3.5, 3.7) does **not** show it today. Record this as a FAIL until it is added. |
+| H5 | The **18 SDS warning** is shown with every screening result | V1 and OEM results and saved screens (3.5, 3.7, 3.8, 3.11), V1 export (3.9), V2 sweep, saved sweep and export (4.2, 4.9, 4.10) | the full warning "Not for conjunction assessment … 18th Space Defense Squadron (18 SDS) … Not for safety-of-life use." is visible, or is the export's first field |
 | H6 | "**Not screened: N** catalogued object(s) … have no element set" | every Plan result (3.5, 3.7, 4.2) | present, with a number |
-| H7 | Synthetic inputs carry the **SYNTHETIC** banner | V2 check line, sweep result, saved-sweep row | "SYNTHETIC TRAJECTORY — not a real vehicle" and "· SYNTHETIC". **Known gap:** a V1/OEM file has no synthetic flag, so the V1 result shows no banner. The OEM object name and the example note are the only cue. Record this as a FAIL for V1/OEM. |
+| H7 | Synthetic inputs carry the **SYNTHETIC** banner | check lines, V1/OEM results, saved-screen rows and exports (3.4–3.10), V2 sweep result and saved-sweep row (4.1, 4.2, 4.8) | "SYNTHETIC TRAJECTORY — not a real vehicle" on the result and export, and "· SYNTHETIC" or "SYNTHETIC" on check lines and rows. An unflagged file (3.11) shows no banner. |
 | H8 | "TLE-based screening, not operational" | Plan header, conjunction alerts | present |
 | H9 | "Not for safety-of-life use." | Data sources panel, V2 warning | present |
 | H10 | An empty alert list is not called safe | Alerts with 14 days | the "does not mean there is no risk" sentence is shown |
@@ -252,4 +254,4 @@ Before calling it a fail, check three things:
 
 - Click **Disconnect** (1.4).
 - Stop the dev server and the API (Ctrl+C in each window).
-- List the failures by step number and send them with screenshots. **H5 and H7 for V1/OEM are known gaps.**
+- List the failures by step number and send them with screenshots.

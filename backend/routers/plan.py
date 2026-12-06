@@ -626,13 +626,14 @@ async def export_saved_sweep_v2(sweep_id: int, authorization: str | None = Heade
     sweeps (Space-Track User Agreement), as for screens."""
     from fastapi.responses import JSONResponse
 
-    from backend.plan.screen_v2 import CONJUNCTION_ASSESSMENT_WARNING
+    from backend.plan.wording import CONJUNCTION_ASSESSMENT_WARNING, SYNTHETIC_BANNER
     row = await _saved_or_404(sweep_id, authorization)
     try:
         ensure_exportable(row)
     except PermissionError as exc:
         raise HTTPException(403, str(exc))
-    body = {"warning": CONJUNCTION_ASSESSMENT_WARNING, "sweep": row}
+    body = {"warning": CONJUNCTION_ASSESSMENT_WARNING,
+            "synthetic_banner": SYNTHETIC_BANNER if row.get("synthetic") else None, "sweep": row}
     await log_action(_actor(authorization) or "anonymous", "export_json", "plan_sweep", sweep_id, {})
     return JSONResponse(body, headers={"Content-Disposition": f'attachment; filename="ephemeris_sweep_{sweep_id}.json"'})
 
@@ -732,3 +733,36 @@ async def get_saved_screen(screen_id: int, response: Response, authorization: st
     if row is None:
         raise HTTPException(404, "Screen not found.")
     return row
+
+
+@router.get("/screens/{screen_id}/export")
+async def export_saved_screen(screen_id: int, authorization: str | None = Header(None)):
+    """JSON download of a saved V1/OEM screen with the conjunction-assessment warning (and the SYNTHETIC
+    banner when the trajectory was flagged). Refused (403) for owner-scope screens, as for sweeps."""
+    from fastapi.encoders import jsonable_encoder
+    from fastapi.responses import JSONResponse
+
+    from backend.plan.wording import CONJUNCTION_ASSESSMENT_WARNING, SYNTHETIC_BANNER
+    scope = scope_from_authorization(authorization)
+    async with get_pool().acquire() as conn:
+        row = await screen_store.get_screen(conn, screen_id, scope)
+    if row is None:
+        raise HTTPException(404, "Screen not found.")
+    try:
+        ensure_exportable(row.get("result") or {})
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc))
+    synthetic = (row.get("result") or {}).get("synthetic")
+    body = {"warning": CONJUNCTION_ASSESSMENT_WARNING,
+            "synthetic_banner": SYNTHETIC_BANNER if synthetic else None,
+            "screen": jsonable_encoder(row)}
+    await log_action(_actor(authorization) or "anonymous", "export_json", "plan_screen", screen_id, {})
+    return JSONResponse(body, headers={"Content-Disposition": f'attachment; filename="ephemeris_screen_{screen_id}.json"'})
+
+
+@router.get("/wording")
+async def plan_wording() -> dict:
+    """The fixed result wording (one source: backend/plan/wording.py), for the frontend to show before any
+    result exists. No data; nothing written."""
+    from backend.plan.wording import CONJUNCTION_ASSESSMENT_WARNING, SYNTHETIC_BANNER
+    return {"warning": CONJUNCTION_ASSESSMENT_WARNING, "synthetic_banner": SYNTHETIC_BANNER}
