@@ -45,13 +45,14 @@ function NotifyButton() {
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState("");
   const [state, setState] = useState<"idle" | "sent" | "error">("idle");
+  const [message, setMessage] = useState("Could not subscribe.");
   if (state === "sent") return <span className="lp-note">Check your email to confirm.</span>;
   if (!open) return <button className="lp-btn lp-btn--small" onClick={() => setOpen(true)}>Notify me</button>;
   return (
-    <form className="lp-notify" onSubmit={(e) => { e.preventDefault(); subscribeToLaunches(email, "all").then(() => setState("sent")).catch(() => setState("error")); }}>
+    <form className="lp-notify" onSubmit={(e) => { e.preventDefault(); subscribeToLaunches(email, "all").then(() => setState("sent")).catch((err) => { setMessage(err instanceof Error && err.message !== "Subscription failed" ? err.message : "Could not subscribe."); setState("error"); }); }}>
       <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" required placeholder="you@example.com" aria-label="Email for launch notifications" />
       <button className="lp-btn lp-btn--small" type="submit">Go</button>
-      {state === "error" && <span className="lp-note">Could not subscribe.</span>}
+      {state === "error" && <span className="lp-note">{message}</span>}
     </form>
   );
 }
@@ -111,6 +112,10 @@ export default function Home() {
             <Link to="/explore" className="lp-btn">Open the live globe</Link>
             <a href="#access" className="lp-btn lp-btn--ghost">Request access</a>
           </div>
+          <p className="lp-note">
+            A planning pre-check on public TLE data: not operational, no collision probability, not for
+            safety-of-life use. <Link to="/scope">What this is and isn't</Link>
+          </p>
         </div>
         <p className="lp-hero__caption" aria-live="polite">
           {hero.objects > 0
@@ -258,7 +263,7 @@ export default function Home() {
         <footer className="lp-footer">
           <span>Ephemeris · built on public orbital data · screening, not operational</span>
           <span>Earth imagery: NASA Earth Observatory (Blue Marble: Next Generation; Black Marble 2016)</span>
-          <span className="lp-footer__links"><Link to="/about">About</Link><Link to="/docs">Docs</Link><Link to="/status">Status</Link></span>
+          <span className="lp-footer__links"><Link to="/about">About</Link><Link to="/scope">What this is and isn't</Link><Link to="/docs">Docs</Link><Link to="/status">Status</Link><Link to="/terms">Terms</Link><Link to="/privacy">Privacy</Link></span>
         </footer>
       </section>
     </div>

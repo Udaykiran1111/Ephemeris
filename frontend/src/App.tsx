@@ -9,6 +9,9 @@ const About = lazy(() => import("./pages/About"));
 const Docs = lazy(() => import("./pages/Docs"));
 const Status = lazy(() => import("./pages/Status"));
 const Changelog = lazy(() => import("./pages/Changelog"));
+const Scope = lazy(() => import("./pages/Scope"));
+const Terms = lazy(() => import("./pages/Terms"));
+const Privacy = lazy(() => import("./pages/Privacy"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 // Development only: Plan V2 strip preview for screenshots (removed from production builds).
 const SweepPreview = import.meta.env.DEV ? lazy(() => import("./dev/SweepPreview")) : null;
@@ -38,6 +41,9 @@ export default function App() {
           <Route path="/docs" element={<Docs />} />
           <Route path="/status" element={<Status />} />
           <Route path="/changelog" element={<Changelog />} />
+          <Route path="/scope" element={<Scope />} />
+          <Route path="/terms" element={<Terms />} />
+          <Route path="/privacy" element={<Privacy />} />
           <Route path="/app" element={<AppShell />} />
           {SweepPreview && <Route path="/dev/sweep-preview" element={<SweepPreview />} />}
         </Routes>
