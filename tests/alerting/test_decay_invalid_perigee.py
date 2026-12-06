@@ -28,6 +28,10 @@ def _row(prev_per, curr_per, entity_id=26464):
         "curr_inc": 90.0, "prev_inc": 90.0,                      # no inclination change
         "curr_perigee": curr_per, "prev_perigee": prev_per,
         "curr_epoch": datetime(2026, 8, 26, tzinfo=timezone.utc),
+        # decay pair (2026-12-06): the newest set vs the newest set >= 12 h older
+        "entity_name": "TEST OBJECT", "entity_decay_date": None, "curr_tle_history_id": 2,
+        "decay_prev_tle_history_id": 1, "decay_prev_epoch": datetime(2026, 8, 24, tzinfo=timezone.utc),
+        "decay_prev_perigee": prev_per, "decay_days_elapsed": 2.0,
     }
 
 

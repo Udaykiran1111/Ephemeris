@@ -21,7 +21,14 @@ router = APIRouter(prefix="/alerts", tags=["alerts"])
 
 ALL_TIME_HOURS = 24 * 365 * 30          # "all": every alert the database holds
 MONITOR_QUIET_AFTER = timedelta(hours=48)
-MONITOR_TASKS = ("anomaly_task", "conjunction_task")
+MONITOR_TASKS = ("anomaly_task", "conjunction_task")      # never started by the API since 2026-12-06
+# The monitor process (python -m backend.monitors --once) records each run in monitor_runs (migration 013).
+ACTIVE_FOOTER = ("Automated alerts: TLE-based screening, not operational; no collision probability; "
+                 "last run {when} UTC.")
+LAST_MONITOR_RUN_SQL = """
+SELECT finished_at, alerts_written FROM monitor_runs
+WHERE status = 'success' ORDER BY finished_at DESC LIMIT 1
+"""
 # Rules the risk monitors write. catalog_gap is retired (now one ingestion status) and is NOT monitor
 # output for this purpose; rows suppressed as synthetic test data were never produced by a monitor.
 MONITORED_RULES = ("orbit_decay_anomaly", "maneuver_detected", "conjunction_risk", "co_orbital_proximity")
@@ -32,9 +39,28 @@ NEWEST_MONITOR_ALERT_SQL = """
 """
 
 
-def monitor_status(newest_alert_at: datetime | None, monitors_running: bool, now: datetime) -> dict:
-    """Is the absence of alerts meaningful? Derived only from the newest alert time and whether the
-    monitor loops run in this API process. Inactive = nothing produced for > 48 h (or never)."""
+def monitor_status(newest_alert_at: datetime | None, monitors_running: bool, now: datetime,
+                   last_run: dict | None = None) -> dict:
+    """Is the absence of alerts meaningful?
+
+    Active: the monitor process (backend.monitors) finished a successful run in the last 24 h (last_run from
+    monitor_runs): the footer shows ACTIVE_FOOTER with that run's time. Otherwise the previous rule, unchanged:
+    inactive = no monitor alert for > 48 h (or never), with the "monitors inactive" banner."""
+    finished = (last_run or {}).get("finished_at")
+    if finished is not None and now - finished <= timedelta(hours=24):
+        when = finished.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M")
+        return {
+            "inactive": False,
+            "active": True,
+            "monitors_running": True,
+            "last_run_at": finished.isoformat(),
+            "last_run_alerts_written": (last_run or {}).get("alerts_written"),
+            "active_message": ACTIVE_FOOTER.format(when=when),
+            "newest_alert_at": newest_alert_at.isoformat() if newest_alert_at else None,
+            "quiet_threshold_hours": int(MONITOR_QUIET_AFTER.total_seconds() // 3600),
+            "message": None,
+            "checked_at": now.isoformat(),
+        }
     quiet = newest_alert_at is None or now - newest_alert_at > MONITOR_QUIET_AFTER
     since = newest_alert_at.astimezone(timezone.utc).strftime("%Y-%m-%d") if newest_alert_at else None
     if not quiet:
@@ -45,10 +71,14 @@ def monitor_status(newest_alert_at: datetime | None, monitors_running: bool, now
         message = (f"Alert monitors running but no alert produced since {since}; "
                    "an absence of alerts does not mean there is no risk.")
     else:
-        message = (f"Alert monitors inactive since {since} (not running in this API process); "
+        message = (f"Alert monitors inactive since {since} (no monitor run in the last 24 h); "
                    "an absence of alerts does not mean there is no risk.")
     return {
         "inactive": quiet,
+        "active": False,
+        "last_run_at": finished.isoformat() if finished else None,
+        "last_run_alerts_written": (last_run or {}).get("alerts_written"),
+        "active_message": None,
         "monitors_running": monitors_running,
         "newest_alert_at": newest_alert_at.isoformat() if newest_alert_at else None,
         "quiet_threshold_hours": int(MONITOR_QUIET_AFTER.total_seconds() // 3600),
@@ -62,12 +92,16 @@ async def get_monitor_status(request: Request):
     """Public, read-only: newest alert written by a risk monitor (decay, maneuver, conjunction, co-orbital;
     not retired catalog_gap rows or synthetic test rows) + whether the anomaly/conjunction loops run here.
     Used for the Alerts-tab banner and the footer note. Contains no alert content."""
-    running = any((t := getattr(request.app.state, name, None)) is not None and not t.done()
-                  for name in MONITOR_TASKS)
     pool = get_pool()
     async with pool.acquire() as conn:
         newest = await conn.fetchval(NEWEST_MONITOR_ALERT_SQL, list(MONITORED_RULES))
-    return monitor_status(newest, running, datetime.now(timezone.utc))
+        last_run = None
+        if await conn.fetchval("SELECT to_regclass('public.monitor_runs') IS NOT NULL"):     # migration 013
+            row = await conn.fetchrow(LAST_MONITOR_RUN_SQL)
+            last_run = dict(row) if row else None
+    return monitor_status(newest, last_run is not None and last_run.get("finished_at") is not None
+                          and datetime.now(timezone.utc) - last_run["finished_at"] <= timedelta(hours=24),
+                          datetime.now(timezone.utc), last_run)
 
 ALERT_COLUMNS = """
     a.id, a.entity_id, a.related_entity_id, a.rule, a.trigger_value, a.threshold_value,

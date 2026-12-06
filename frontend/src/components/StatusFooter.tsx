@@ -105,8 +105,12 @@ export default function StatusFooter({ variant = "bar" }: { variant?: "bar" | "o
       </div>
 
       <div className="flex-1 min-w-0 truncate">
-        {monitor?.inactive && monitor.message ? (
-          <span className="text-amber-200" title={monitor.message}>▲ {monitor.message}</span>
+        {monitor?.active && monitor.active_message ? (
+          <span className="text-gray-300" data-testid="monitors-active" title={monitor.active_message}>
+            ● {monitor.active_message}
+          </span>
+        ) : monitor?.inactive && monitor.message ? (
+          <span className="text-amber-200" data-testid="monitors-inactive" title={monitor.message}>▲ {monitor.message}</span>
         ) : alertsKnown &&
           (latest ? (
             <span title={latest.severity_reason || undefined}>

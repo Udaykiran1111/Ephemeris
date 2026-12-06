@@ -47,7 +47,9 @@ class OtherRules(unittest.TestCase):
 
     def test_maneuver_is_experimental_and_capped(self):
         s = classify("maneuver_detected", 50.0)  # any rate
-        self.assertEqual((s.level, s.experimental, s.label), (MEDIUM, True, EXPERIMENTAL_MANEUVER_LABEL))
+        self.assertEqual((s.level, s.experimental), (MEDIUM, True))
+        # every alert carries the screening label; maneuver keeps its "Experimental" wording after it
+        self.assertEqual(s.label, "TLE-based screening, not operational. " + EXPERIMENTAL_MANEUVER_LABEL)
 
     def test_catalog_gap_is_info_even_when_very_stale(self):
         # Old ratio model: 30 d / 3 d = 10 -> "Critical".

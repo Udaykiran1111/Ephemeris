@@ -106,7 +106,9 @@ class IngestionPollingOff(unittest.TestCase):
 
         self.assertNotIn("run_ingestion_background_loop", started)
         self.assertNotIn("run_satcat_background_loop", started)
-        self.assertIn("run_anomaly_background_loop", started)
+        # 2026-12-06: the API never starts alert monitors either (python -m backend.monitors --once does).
+        self.assertNotIn("run_anomaly_background_loop", started)
+        self.assertNotIn("run_conjunction_background_loop", started)
 
 
 class SeedPurgeOnlyDemo(unittest.TestCase):

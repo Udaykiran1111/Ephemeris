@@ -103,7 +103,8 @@ class Layout(unittest.TestCase):
         pages = text_of(render(data([alert(1)], experimental=exp), 336, NOW))
         joined = "\n".join(pages)
         self.assertIn("Appendix — Experimental maneuver alerts (20 in window)", joined)
-        self.assertIn("not a confirmed maneuver", joined)
+        self.assertIn("not a confirmed maneuver", " ".join(joined.split()))           # wording, any line wrap
+        self.assertIn("TLE-based screening, not operational. Experimental:", " ".join(joined.split()))
         self.assertIn("+5 more not listed (GET /alerts?rule=maneuver_detected&min_severity=medium)", joined)
         for page in pages:
             self.assertIn("Methods & limitations: severity model severity-v3", page)

@@ -23,7 +23,7 @@ INGESTION_POLLING_ENABLED = False
 
 
 def background_jobs_enabled() -> bool:
-    """Anomaly/conjunction loops write alerts; they run only when explicitly enabled."""
+    """Only reported at startup: the API never starts the monitors (backend.monitors runs them out of process)."""
     return os.getenv("ENABLE_BACKGROUND_JOBS", "false").strip().lower() in ("true", "1", "yes")
 
 
@@ -34,6 +34,8 @@ def _status_path(name: str) -> Path:
 
 async def run_anomaly_background_loop():
     """
+    NOT STARTED by the API since 2026-12-06 (kept for reference); see backend/monitors.py.
+
     Runs all anomaly detection rules on a 12-hour schedule.
     First run delayed 300s (5 min) to stagger background job startup.
     All fabricated bootstrap data must be deleted before running —
@@ -69,6 +71,8 @@ async def run_anomaly_background_loop():
 
 async def run_conjunction_background_loop():
     """
+    NOT STARTED by the API since 2026-12-06 (kept for reference); see backend/monitors.py.
+
     Runs conjunction/co-orbital proximity detection every 6 hours.
     Checks a bounded watchlist (50 most recently tracked payloads + all stations)
     to keep pairwise checks tractable.
@@ -153,14 +157,11 @@ async def lifespan(app: FastAPI):
     # process; the legacy in-process loops (ingestion/ client with a browser User-Agent) were removed.
     print("[main] The API does not poll ingestion feeds (pipeline/scheduler.py does, out of process).")
 
+    # The API never starts the alert monitors (2026-12-06). They run as a separate one-shot process,
+    # `python -m backend.monitors --once`, with its own kill switches, lock and ledger (migration 013).
     if background_jobs_enabled():
-        print("[main] ENABLE_BACKGROUND_JOBS is true; starting anomaly + conjunction loops (they write alerts).")
-        # Start anomaly detection daemon loop (runs every 12h, 300s initial delay)
-        app.state.anomaly_task = asyncio.create_task(run_anomaly_background_loop())
-        # Start conjunction/co-orbital proximity detection (runs every 6h, 600s initial delay)
-        app.state.conjunction_task = asyncio.create_task(run_conjunction_background_loop())
-    else:
-        print("[main] ENABLE_BACKGROUND_JOBS is not true; skipping anomaly/conjunction loops.")
+        print("[main] ENABLE_BACKGROUND_JOBS is set but ignored: the API never starts alert monitors; "
+              "run `python -m backend.monitors --once` (see backend/monitors.py).")
     
     yield
     

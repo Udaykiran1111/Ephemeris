@@ -32,7 +32,7 @@ except ImportError:
     asyncpg = None
 
 from backend.alerting.severity import (
-    DEFAULT_VISIBLE, EXPERIMENTAL_MANEUVER_LABEL, SCREENING_LABEL, SEVERITY_MODEL_VERSION,
+    DEFAULT_VISIBLE, EXPERIMENTAL_MANEUVER_LABEL, MANEUVER_LABEL, SCREENING_LABEL, SEVERITY_MODEL_VERSION,
 )
 
 TABLE_CAP = 25
@@ -440,6 +440,9 @@ def render(data: dict, hours: int, now: datetime | None = None) -> bytes:
                            + (f", showing {len(shown)}" if len(rows) > len(shown) else ""), H2)]
         if rule in ("conjunction_risk", "co_orbital_proximity"):
             block.append(Paragraph(SCREENING_LABEL + ". Data age = older of the two objects' element sets at alert time.", SMALL))
+        elif rule == "orbit_decay_anomaly":
+            block.append(Paragraph(SCREENING_LABEL + ". Perigee change between two element sets at least 12 h apart; "
+                                   "constellations, decayed objects and perigees above 1,000 km are not checked.", SMALL))
         block.append(alert_table(shown, rule in ("conjunction_risk", "co_orbital_proximity")))
         if len(rows) > len(shown):
             block.append(Paragraph(f"+{len(rows) - len(shown):,} more {RULE_LABELS[rule].lower()} alerts not listed "
@@ -454,7 +457,7 @@ def render(data: dict, hours: int, now: datetime | None = None) -> bytes:
     story.append(Spacer(1, 4 * mm))
     story.append(Paragraph(f"Appendix — Experimental maneuver alerts ({len(experimental):,} in window)", H2))
     story.append(Paragraph(
-        EXPERIMENTAL_MANEUVER_LABEL + ". Two-element-set inclination-rate heuristic (≥ 0.1 deg/day); no validated "
+        MANEUVER_LABEL + ". Two-element-set inclination-rate heuristic (≥ 0.1 deg/day); no validated "
         "precision or recall; an alert is not a confirmed maneuver. Severity is capped at Medium, so these are not "
         "in the main view.", SMALL))
     if experimental:

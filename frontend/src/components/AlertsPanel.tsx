@@ -568,7 +568,7 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
         )}
       </div>
       <div className="mt-2 text-[9px] text-gray-500">
-        Conjunction alerts are TLE-based screening, not operational collision assessment. * = severity computed on read
+        All alerts (conjunction, proximity, decay, maneuver) are TLE-based screening, not operational; no collision probability. Maneuver alerts are experimental. * = severity computed on read
         (not yet stored).
       </div>
     </div>

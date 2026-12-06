@@ -190,6 +190,8 @@ class MonitorHonesty(unittest.TestCase):
 
         class Conn:
             async def fetchval(self, sql, *args):
+                if "to_regclass" in sql:               # migration 013 not applied: no monitor ledger
+                    return False
                 self.sql, self.args = sql, args
                 return datetime(2026, 10, 19, 14, 0, tzinfo=timezone.utc)
         conn = Conn()

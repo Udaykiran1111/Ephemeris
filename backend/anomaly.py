@@ -26,6 +26,7 @@ Per-entity cooldown:
 """
 
 import json
+import re
 from datetime import datetime, timezone
 from uuid import uuid4
 import asyncpg
@@ -37,6 +38,7 @@ from backend.maneuver_provenance import (
     compose_maneuver_alert_detail,
 )
 from backend.data_scope import SHARED, scoped
+from backend.catalog_stats import CONSTELLATION_PATTERN
 
 # ─── Thresholds (named, physically justified) ──────────────────────────────
 # INCLINATION MANEUVER: 0.1 deg/day
@@ -81,19 +83,118 @@ def _severity_args(rule: str, trigger: float, detail: dict) -> tuple[str, str, s
     return sev.level, sev.reason, sev.model
 
 
-async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
+# DECAY PAIRING (2026-12-06, owner-approved fixes before the monitors are switched on):
+# * the two compared element sets must be >= DECAY_MIN_GAP_HOURS apart: the newest set is compared with the newest
+#   set at least 12 h older (not simply the previous one). Scratch run on the live copy: 289 of 328 decay alerts
+#   compared sets < 12 h apart, where a 1-2 km change in fitted mean perigee (fit noise, station-keeping) already
+#   reads as >= 5 km/day; over >= 12 h the same noise stays under the threshold.
+# * station-keeping constellations are excluded (same name list as radius-v3 / the Constellations definition):
+#   their perigee changes are controlled (raising, lowering, disposal), not anomalous decay.
+# * objects already marked decayed (entities.decay_date set) are excluded.
+# * only perigees below DECAY_MAX_PERIGEE_KM are checked: above ~1,000 km drag cannot lower a perigee by km/day;
+#   changes there are luni-solar (HEO), station-keeping (GEO) or fit noise. Scratch run: 8 of the 18 decay alerts
+#   left after the rules above had perigees of 1,384-36,060 km (GEO comsats, MMS, Centaur/Fregat stages).
+DECAY_MIN_GAP_HOURS = 12.0
+DECAY_MAX_PERIGEE_KM = 1000.0
+
+ANOMALY_PAIRS_SQL = """
+WITH ranked AS (
+    SELECT
+        entity_id,
+        id,
+        epoch,
+        inclination_deg,
+        perigee_km, line1, line2, omm, element_format, source, fetched_at,
+        ROW_NUMBER() OVER (PARTITION BY entity_id ORDER BY epoch DESC) AS rn
+    FROM __ELEMENTS__
+    WHERE epoch > coalesce($1::timestamptz, now()) - interval '14 days'
+      AND ($1::timestamptz IS NULL OR (epoch <= $1::timestamptz AND fetched_at <= $1::timestamptz))  -- replay only
+),
+latest  AS (SELECT * FROM ranked WHERE rn = 1),
+second  AS (SELECT * FROM ranked WHERE rn = 2),
+decay_prev AS (
+    SELECT DISTINCT ON (r.entity_id) r.entity_id, r.id, r.epoch, r.perigee_km
+    FROM ranked r JOIN latest l ON l.entity_id = r.entity_id
+    WHERE r.epoch <= l.epoch - make_interval(secs => $2 * 3600.0)
+    ORDER BY r.entity_id, r.epoch DESC
+)
+SELECT
+    l.entity_id,
+    e.norad_id,
+    e.name               AS entity_name,
+    e.decay_date         AS entity_decay_date,
+    l.id                 AS curr_tle_history_id,
+    s.id                 AS prev_tle_history_id,
+    l.epoch              AS curr_epoch,
+    s.epoch              AS prev_epoch,
+    l.line1              AS curr_line1,
+    l.line2              AS curr_line2,
+    s.line1              AS prev_line1,
+    s.line2              AS prev_line2,
+    l.omm                AS curr_omm,
+    s.omm                AS prev_omm,
+    l.element_format     AS curr_element_format,
+    s.element_format     AS prev_element_format,
+    l.source             AS curr_source,
+    s.source             AS prev_source,
+    l.fetched_at         AS curr_fetched_at,
+    s.fetched_at         AS prev_fetched_at,
+    l.inclination_deg    AS curr_inc,
+    s.inclination_deg    AS prev_inc,
+    l.perigee_km         AS curr_perigee,
+    s.perigee_km         AS prev_perigee,
+    EXTRACT(EPOCH FROM (l.epoch - s.epoch)) / 86400.0  AS days_elapsed,
+    d.id                 AS decay_prev_tle_history_id,
+    d.epoch              AS decay_prev_epoch,
+    d.perigee_km         AS decay_prev_perigee,
+    EXTRACT(EPOCH FROM (l.epoch - d.epoch)) / 86400.0  AS decay_days_elapsed
+FROM latest l
+JOIN entities e ON e.id = l.entity_id
+LEFT JOIN second s ON s.entity_id = l.entity_id
+LEFT JOIN decay_prev d ON d.entity_id = l.entity_id
+"""
+
+COOLDOWN_SQL = """
+SELECT 1 FROM alerts
+WHERE entity_id = $1 AND rule = $2
+  AND created_at > coalesce($4::timestamptz, now()) - ($3 || ' days')::interval
+LIMIT 1
+"""
+
+
+def decay_exclusion(name: str | None, decay_date, as_of: datetime) -> str | None:
+    """Why an object is not checked for anomalous decay, or None."""
+    if decay_date is not None:
+        dd = decay_date if isinstance(decay_date, datetime) else datetime(decay_date.year, decay_date.month,
+                                                                         decay_date.day, tzinfo=timezone.utc)
+        if dd <= as_of:
+            return "decayed"
+    if name and re.match(CONSTELLATION_PATTERN, name.upper()):
+        return "constellation"
+    return None
+
+
+async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection, *, as_of: datetime | None = None,
+                                          stats: dict | None = None) -> int:
     """
-    For each entity: compare its two MOST RECENT TLEs (not all pairs in window).
-    Compute rate-normalized inclination change (deg/day) and perigee decay (km/day).
-    Only insert alert if:
-      - Rate exceeds threshold, AND
-      - Entity has no alert of the same rule in the last COOLDOWN_DAYS
+    Maneuver: for each entity compare its two MOST RECENT element sets (>= 1 h apart), unchanged.
+    Decay: compare the most recent set with the most recent set >= DECAY_MIN_GAP_HOURS older; constellations,
+    decayed objects and perigees >= DECAY_MAX_PERIGEE_KM are excluded. An alert is inserted only if the rate exceeds the threshold and the entity has
+    no alert of the same rule in the last COOLDOWN_DAYS.
+
+    as_of: None in production (now). A past time replays a cycle on a scratch copy (only sets fetched by then;
+    alerts stamped with that time) to measure the steady-state rate. stats: counts per outcome when a dict is given.
     """
+    st = stats if stats is not None else {}
+    for k in ("pairs", "maneuver_written", "decay_written", "decay_excluded_constellation", "decay_excluded_decayed",
+              "decay_no_set_12h_older", "decay_excluded_high_perigee", "decay_cooldown", "maneuver_cooldown"):
+        st.setdefault(k, 0)
+    when = as_of or datetime.now(timezone.utc)
 
     # One invocation-level identifier joins alert provenance without changing
     # alert selection, cooldown, or persistence behavior.
     maneuver_run_id = str(uuid4())
-    processing_timestamp = datetime.now(timezone.utc)
+    processing_timestamp = when
     maneuver_configuration = canonical_configuration(
         threshold_deg_per_day=INCLINATION_RATE_DEG_PER_DAY_THRESHOLD,
         cooldown_days=MANEUVER_COOLDOWN_DAYS,
@@ -101,88 +202,29 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
         minimum_gap_seconds_exclusive=MANEUVER_MINIMUM_GAP_SECONDS,
     )
 
-    # ── 1. Get most-recent consecutive TLE pairs per entity ──────────────────
-    # Using DISTINCT ON entity_id × epoch rank to get only the pair of
-    # (latest TLE, second-latest TLE) — avoids inflating alert count from
-    # comparing every pair in a 14-day window.
-    rows = await scoped(conn, SHARED).fetch(
-        """
-        WITH ranked AS (
-            SELECT
-                entity_id,
-                id,
-                epoch,
-                inclination_deg,
-                perigee_km, line1, line2, omm, element_format, source, fetched_at,
-                ROW_NUMBER() OVER (PARTITION BY entity_id ORDER BY epoch DESC) AS rn
-            FROM __ELEMENTS__
-            WHERE epoch > now() - interval '14 days'
-        ),
-        latest  AS (SELECT * FROM ranked WHERE rn = 1),
-        second  AS (SELECT * FROM ranked WHERE rn = 2)
-        SELECT
-            l.entity_id,
-            e.norad_id,
-            l.id                 AS curr_tle_history_id,
-            s.id                 AS prev_tle_history_id,
-            l.epoch              AS curr_epoch,
-            s.epoch              AS prev_epoch,
-            l.line1              AS curr_line1,
-            l.line2              AS curr_line2,
-            s.line1              AS prev_line1,
-            s.line2              AS prev_line2,
-            l.omm                AS curr_omm,
-            s.omm                AS prev_omm,
-            l.element_format     AS curr_element_format,
-            s.element_format     AS prev_element_format,
-            l.source             AS curr_source,
-            s.source             AS prev_source,
-            l.fetched_at         AS curr_fetched_at,
-            s.fetched_at         AS prev_fetched_at,
-            l.inclination_deg    AS curr_inc,
-            s.inclination_deg    AS prev_inc,
-            l.perigee_km         AS curr_perigee,
-            s.perigee_km         AS prev_perigee,
-            EXTRACT(EPOCH FROM (l.epoch - s.epoch)) / 86400.0  AS days_elapsed
-        FROM latest l
-        JOIN second s ON s.entity_id = l.entity_id
-        JOIN entities e ON e.id = l.entity_id
-        WHERE EXTRACT(EPOCH FROM (l.epoch - s.epoch)) > 3600  -- at least 1h gap
-          AND l.inclination_deg IS NOT NULL
-          AND s.inclination_deg IS NOT NULL
-        """
-    )
+    rows = await scoped(conn, SHARED).fetch(ANOMALY_PAIRS_SQL, as_of, DECAY_MIN_GAP_HOURS)
+    st["pairs"] += len(rows)
 
     alerts_written = 0
 
     for row in rows:
         entity_id    = row["entity_id"]
-        # asyncpg returns EXTRACT(EPOCH FROM interval) as decimal.Decimal — cast to float
-        days_elapsed = float(row["days_elapsed"]) if row["days_elapsed"] else None
-        if not days_elapsed or days_elapsed <= 0:
-            continue
+        curr_epoch = row["curr_epoch"]
+        curr_per   = float(row["curr_perigee"]) if row["curr_perigee"] is not None else None
 
+        # ── Inclination maneuver check (unchanged: latest vs previous set, > 1 h apart) ──────────────
+        days_elapsed = float(row["days_elapsed"]) if row["days_elapsed"] is not None else None
         curr_inc   = float(row["curr_inc"])   if row["curr_inc"]   is not None else None
         prev_inc   = float(row["prev_inc"])   if row["prev_inc"]   is not None else None
-        curr_per   = float(row["curr_perigee"]) if row["curr_perigee"] is not None else None
-        prev_per   = float(row["prev_perigee"]) if row["prev_perigee"] is not None else None
-        curr_epoch = row["curr_epoch"]
-
-
-        # ── Inclination maneuver check ──────────────────────────────────────
-        if curr_inc is not None and prev_inc is not None:
+        if (days_elapsed and days_elapsed * 86400.0 > MANEUVER_MINIMUM_GAP_SECONDS
+                and curr_inc is not None and prev_inc is not None):
             inc_rate = abs(curr_inc - prev_inc) / days_elapsed
             if inc_rate >= INCLINATION_RATE_DEG_PER_DAY_THRESHOLD:
-                already = await conn.fetchval(
-                    """
-                    SELECT 1 FROM alerts
-                    WHERE entity_id = $1 AND rule = 'maneuver_detected'
-                      AND created_at > now() - ($2 || ' days')::interval
-                    LIMIT 1
-                    """,
-                    entity_id, str(MANEUVER_COOLDOWN_DAYS)
-                )
-                if not already:
+                already = await conn.fetchval(COOLDOWN_SQL, entity_id, "maneuver_detected",
+                                              str(MANEUVER_COOLDOWN_DAYS), as_of)
+                if already:
+                    st["maneuver_cooldown"] += 1
+                else:
                     maneuver_provenance = build_maneuver_provenance(
                         entity_id=entity_id,
                         norad_id=row["norad_id"],
@@ -202,8 +244,8 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
                         """
                         INSERT INTO alerts
                           (entity_id, rule, trigger_value, threshold_value, detail,
-                           severity, severity_reason, severity_model)
-                        VALUES ($1, 'maneuver_detected', $2, $3, $4::jsonb, $5, $6, $7)
+                           severity, severity_reason, severity_model, created_at)
+                        VALUES ($1, 'maneuver_detected', $2, $3, $4::jsonb, $5, $6, $7, coalesce($8::timestamptz, now()))
                         """,
                         entity_id,
                         inc_rate,
@@ -218,16 +260,29 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
                         )),
                         # severity args appended AFTER detail (detail stays positional arg 4)
                         *_severity_args("maneuver_detected", inc_rate, {}),
+                        as_of,
                     )
                     alerts_written += 1
+                    st["maneuver_written"] += 1
 
-        # ── Orbit decay check ────────────────────────────────────────────────
+        # ── Orbit decay check: newest set vs the newest set >= 12 h older ─────────────────────────────
+        excluded = decay_exclusion(row["entity_name"], row["entity_decay_date"], when)
+        if excluded:
+            st["decay_excluded_" + excluded] += 1
+            continue
+        if row["decay_prev_epoch"] is None:
+            st["decay_no_set_12h_older"] += 1
+            continue
+        decay_days = float(row["decay_days_elapsed"])
+        prev_per = float(row["decay_prev_perigee"]) if row["decay_prev_perigee"] is not None else None
         if curr_per is not None and prev_per is not None and not perigees_physically_valid(prev_per, curr_per):
             print(f"[ANOMALY] decay check skipped for entity {entity_id}: physically impossible perigee "
                   f"(prev {prev_per:.1f} km, curr {curr_per:.1f} km) -- invalid element set")
+        elif prev_per is not None and prev_per >= DECAY_MAX_PERIGEE_KM:
+            st["decay_excluded_high_perigee"] += 1
         elif curr_per is not None and prev_per is not None:
             perigee_drop = prev_per - curr_per
-            decay_rate = perigee_drop / days_elapsed
+            decay_rate = perigee_drop / decay_days
 
             # OUTLIER SANITY FILTER:
             # Distinguish bad TLE single-epoch corrupted rows from genuine high-decay reentry:
@@ -236,26 +291,21 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
             # - Terminal Re-entry (perigee <= 200 km): Drag accelerates exponentially. High decay rates
             #   (50–200+ km/day) are REAL and must NOT be filtered out.
             is_bad_tle_outlier = (
-                curr_per > 200.0 and perigee_drop > MAX_PHYSICAL_PERIGEE_DROP_KM_SINGLE_EPOCH and days_elapsed < 1.0
+                curr_per > 200.0 and perigee_drop > MAX_PHYSICAL_PERIGEE_DROP_KM_SINGLE_EPOCH and decay_days < 1.0
             )
 
             if decay_rate >= DECAY_RATE_KM_PER_DAY_THRESHOLD and not is_bad_tle_outlier:
-                already = await conn.fetchval(
-                    """
-                    SELECT 1 FROM alerts
-                    WHERE entity_id = $1 AND rule = 'orbit_decay_anomaly'
-                      AND created_at > now() - ($2 || ' days')::interval
-                    LIMIT 1
-                    """,
-                    entity_id, str(DECAY_COOLDOWN_DAYS)
-                )
-                if not already:
+                already = await conn.fetchval(COOLDOWN_SQL, entity_id, "orbit_decay_anomaly",
+                                              str(DECAY_COOLDOWN_DAYS), as_of)
+                if already:
+                    st["decay_cooldown"] += 1
+                else:
                     await conn.execute(
                         """
                         INSERT INTO alerts
                           (entity_id, rule, trigger_value, threshold_value, detail,
-                           severity, severity_reason, severity_model)
-                        VALUES ($1, 'orbit_decay_anomaly', $2, $3, $4::jsonb, $5, $6, $7)
+                           severity, severity_reason, severity_model, created_at)
+                        VALUES ($1, 'orbit_decay_anomaly', $2, $3, $4::jsonb, $5, $6, $7, coalesce($8::timestamptz, now()))
                         """,
                         entity_id,
                         decay_rate,
@@ -264,12 +314,18 @@ async def check_orbit_decay_and_maneuvers(conn: asyncpg.Connection) -> int:
                             "prev_perigee_km":     round(prev_per, 3),
                             "curr_perigee_km":     round(curr_per, 3),
                             "decay_rate_km_per_day": round(decay_rate, 3),
-                            "days_elapsed":        round(days_elapsed, 3),
+                            "days_elapsed":        round(decay_days, 3),
                             "curr_epoch":          curr_epoch.isoformat(),
+                            "prev_epoch":          row["decay_prev_epoch"].isoformat(),
+                            "prev_tle_history_id": row["decay_prev_tle_history_id"],
+                            "curr_tle_history_id": row["curr_tle_history_id"],
+                            "min_gap_hours":       DECAY_MIN_GAP_HOURS,
                         }),
                         *_severity_args("orbit_decay_anomaly", decay_rate, {"curr_perigee_km": curr_per}),
+                        as_of,
                     )
                     alerts_written += 1
+                    st["decay_written"] += 1
 
     return alerts_written
 

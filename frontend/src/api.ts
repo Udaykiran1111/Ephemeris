@@ -1143,6 +1143,12 @@ export async function fetchSchedulerState(): Promise<SchedulerState> {
 // ─── Alert monitor status (Step 11) ─────────────────────────────────────────────
 export type AlertMonitorStatus = {
   inactive: boolean;
+  /** The monitor process (python -m backend.monitors) finished a run in the last 24 h. */
+  active?: boolean;
+  /** "Automated alerts: TLE-based screening, not operational; no collision probability; last run … UTC." */
+  active_message?: string | null;
+  last_run_at?: string | null;
+  last_run_alerts_written?: number | null;
   monitors_running: boolean;
   newest_alert_at: string | null;
   quiet_threshold_hours: number;

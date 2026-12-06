@@ -47,6 +47,9 @@ CO_DEPLOYED_MAX_REL_SPEED_KMS = 0.010
 
 SCREENING_LABEL = "TLE-based screening, not operational"
 EXPERIMENTAL_MANEUVER_LABEL = "Experimental: inclination-change heuristic, not a validated maneuver detector"
+# Every automated alert (conjunction, proximity, decay, maneuver) carries the screening label; maneuver alerts keep
+# their "Experimental" wording after it (2026-12-06).
+MANEUVER_LABEL = f"{SCREENING_LABEL}. {EXPERIMENTAL_MANEUVER_LABEL}"
 CATALOG_GAP_LABEL = "Superseded by the ingestion status"
 
 CONJUNCTION_RULES = ("conjunction_risk", "co_orbital_proximity")
@@ -141,14 +144,14 @@ def classify(rule: str, trigger_value: Any, detail: Mapping[str, Any] | None = N
     if rule == "orbit_decay_anomaly":
         perigee = _num(detail.get("curr_perigee_km"))
         if perigee is None:
-            return Severity(MEDIUM, "decay rate above threshold; current perigee unknown")
+            return Severity(MEDIUM, "decay rate above threshold; current perigee unknown", SCREENING_LABEL)
         if perigee < DECAY_HIGH_BELOW_PERIGEE_KM:
-            return Severity(HIGH, f"perigee {perigee:.1f} km < {DECAY_HIGH_BELOW_PERIGEE_KM:g} km")
-        return Severity(MEDIUM, f"perigee {perigee:.1f} km >= {DECAY_HIGH_BELOW_PERIGEE_KM:g} km")
+            return Severity(HIGH, f"perigee {perigee:.1f} km < {DECAY_HIGH_BELOW_PERIGEE_KM:g} km", SCREENING_LABEL)
+        return Severity(MEDIUM, f"perigee {perigee:.1f} km >= {DECAY_HIGH_BELOW_PERIGEE_KM:g} km", SCREENING_LABEL)
 
     if rule == "maneuver_detected":
         return Severity(MEDIUM, "experimental detector; severity capped at medium",
-                        EXPERIMENTAL_MANEUVER_LABEL, experimental=True)
+                        MANEUVER_LABEL, experimental=True)
 
     if rule == "catalog_gap":
         return Severity(INFO, "per-object catalog gaps are reported as one ingestion status", CATALOG_GAP_LABEL)
