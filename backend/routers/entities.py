@@ -3,6 +3,7 @@ import asyncio
 import concurrent.futures
 import json
 import math
+from typing import Annotated
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from backend.data_scope import SHARED, response_headers, scope_from_request, scoped
 from backend.db import get_pool
@@ -11,6 +12,8 @@ from backend.propagation import propagate_position, propagate_record, propagate_
 from backend.elements import international_designator, rev_at_epoch as elements_rev_at_epoch
 from backend.rag import get_client, incident_for_entity
 from backend.time_scrub import ScrubCache, ScrubTimeError, resolve_scrub_time
+from backend.alerting.severity import STALE_ELEMENT_AGE_DAYS
+from backend.catalog_stats import CONSTELLATION_PATTERN
 
 router = APIRouter(prefix="/entities", tags=["entities"])
 
@@ -219,6 +222,9 @@ async def get_bulk_positions(
     ),
     actor: str = Query("anonymous"),
     request: Request = None,
+    group: Annotated[str | None, Query(pattern="^constellations$",
+                                       description="constellations: in-tier payloads named after a constellation "
+                                                   "(/catalog/counts definition)")] = None,
 ):
     """Positions for up to `limit` objects (live, or at a scrubbed `at`). Identical concurrent requests
     share one computation (response header `X-Shared-Computation: joined` on followers).
@@ -229,7 +235,7 @@ async def get_bulk_positions(
         scrub_at = resolve_scrub_time(at, datetime.now(timezone.utc))
     except ScrubTimeError as exc:
         raise HTTPException(422, str(exc))
-    key = (scope, filter, object_type, limit, q_clean, scrub_at.isoformat() if scrub_at else "live")
+    key = (scope, filter, object_type, group, limit, q_clean, scrub_at.isoformat() if scrub_at else "live")
 
     leader = _INFLIGHT.get(key)
     if leader is not None:
@@ -242,7 +248,7 @@ async def get_bulk_positions(
     _INFLIGHT[key] = fut
     try:
         resp = await _bulk_positions_impl(object_type=object_type, filter=filter, limit=limit, q=q, at=at, actor=actor,
-                                          scope=scope)
+                                          scope=scope, group=group)
         fut.set_result((resp.body, {k: v for k, v in resp.headers.items() if k.lower().startswith("x-")}))
         resp.headers.update(response_headers(scope))
         return resp
@@ -258,10 +264,24 @@ _COMPACT_TYPES = {"payload": "p", "rocket_body": "r", "debris": "d"}
 _COMPACT_CACHE: dict[tuple, tuple[bytes, bytes]] = {}       # (filter, limit) -> (source body, compact body)
 
 
-def compact_positions(body: bytes) -> bytes:
+def freshness_letter(element_epoch: str | None, now: datetime) -> str:
+    """'f' when the element set is at most STALE_ELEMENT_AGE_DAYS old at `now` (the /catalog/counts
+    'with_current_elements' rule), else 's'. A positioned object always has an element set, so never 'none'."""
+    if not element_epoch:
+        return "s"
+    try:
+        epoch = datetime.fromisoformat(element_epoch.replace("Z", "+00:00"))
+    except ValueError:
+        return "s"
+    return "f" if (now - epoch).total_seconds() <= STALE_ELEMENT_AGE_DAYS * 86400.0 else "s"
+
+
+def compact_positions(body: bytes, now: datetime | None = None) -> bytes:
     """Bulk positions JSON -> compact JSON for display-only clients (landing hero): ECI/TEME km rounded
-    to 1 km as a flat [x, y, z, ...] list plus one type letter per object (p/r/d/u)."""
+    to 1 km as a flat [x, y, z, ...] list, one type letter per object (p/r/d/u) and one element-set freshness
+    letter per object (f fresh / s stale, same rule as /catalog/counts)."""
     rows = json.loads(body)
+    now = now or datetime.now(timezone.utc)
     xyz: list[int] = []
     for r in rows:
         xyz += [round(r["eci_x_km"]), round(r["eci_y_km"]), round(r["eci_z_km"])]
@@ -271,6 +291,8 @@ def compact_positions(body: bytes) -> bytes:
         "units": "km, ECI (TEME), rounded to 1 km; display only",
         "xyz": xyz,
         "types": "".join(_COMPACT_TYPES.get(r.get("object_type"), "u") for r in rows),
+        "fresh": "".join(freshness_letter(r.get("element_epoch"), now) for r in rows),
+        "fresh_rule": f"f = element set at most {STALE_ELEMENT_AGE_DAYS:g} d old (as /catalog/counts), s = older",
     }
     return json.dumps(out, separators=(",", ":")).encode("utf-8")
 
@@ -284,7 +306,7 @@ async def get_compact_positions(
     /positions/bulk (warmed, shared), returned as rounded coordinates + type letters (~6x smaller)."""
     # Public landing page: always the shared scope (never an Authorization header).
     resp = await get_bulk_positions(object_type=None, filter=filter, limit=limit, q=None, at=None, actor="anonymous",
-                                    request=None)
+                                    request=None, group=None)
     key = (filter, limit)
     hit = _COMPACT_CACHE.get(key)
     if hit is None or hit[0] is not resp.body:            # recompute only when the source body changed
@@ -306,7 +328,7 @@ async def warm_positions_cache() -> None:
         t0 = _time.perf_counter()
         try:
             await get_bulk_positions(object_type=None, filter=f, limit=limit, q=None, at=None,
-                                     actor="system:cache-warm", request=None)      # shared scope only
+                                     actor="system:cache-warm", request=None, group=None)      # shared scope only
             print(f"[POSITIONS_CACHE] warmed '{f}' (limit {limit}) in {int((_time.perf_counter() - t0) * 1000)} ms")
         except Exception as exc:          # warming must never break startup
             print(f"[POSITIONS_CACHE] warm-up for '{f}' failed: {type(exc).__name__}: {exc}")
@@ -325,6 +347,7 @@ async def _bulk_positions_impl(
     ),
     actor: str = Query("anonymous"),
     scope: str = SHARED,
+    group: str | None = None,
 ):
     """
     Computes positions for up to `limit` objects: live (now) by default, or at a
@@ -342,7 +365,7 @@ async def _bulk_positions_impl(
     except ScrubTimeError as exc:
         raise HTTPException(422, str(exc))
 
-    cache_key = (scope, filter, object_type, limit, q_clean)
+    cache_key = (scope, filter, object_type, group, limit, q_clean)
     now_ts = time.time()
     if scrub_at is not None:
         scrub_key = (*cache_key, scrub_at.isoformat())
@@ -372,13 +395,15 @@ async def _bulk_positions_impl(
             active_cond = "AND (e.decay_date IS NULL)"
         else:
             active_cond = ""
+        if group == "constellations":                  # trusted constant pattern, never user input
+            active_cond += f" AND e.object_type = 'payload' AND upper(e.name) ~ '{CONSTELLATION_PATTERN}'"
         if q_clean:
             rows = await conn.fetch(
                 f"""
                 WITH latest_tles AS (
                     SELECT DISTINCT ON (e.id)
                         e.id AS entity_id, e.norad_id, e.name, e.object_type,
-                        t.line1, t.line2, t.element_format, t.omm, e.metadata,
+                        t.line1, t.line2, t.element_format, t.omm, e.metadata, t.epoch AS element_epoch,
                         CASE
                             WHEN LOWER(e.norad_id::text) = LOWER($3) THEN 1
                             WHEN LOWER(CASE WHEN jsonb_typeof(e.metadata->'satcat') = 'object' THEN e.metadata->'satcat'->>'COSPAR_ID' ELSE NULL END) = LOWER($3)
@@ -406,7 +431,7 @@ async def _bulk_positions_impl(
                       )
                     ORDER BY e.id, t.epoch DESC
                 )
-                SELECT entity_id, norad_id, name, object_type, line1, line2, element_format, omm, metadata, rank
+                SELECT entity_id, norad_id, name, object_type, line1, line2, element_format, omm, metadata, element_epoch, rank
                 FROM latest_tles
                 ORDER BY rank ASC, name ASC
                 LIMIT $2
@@ -418,7 +443,7 @@ async def _bulk_positions_impl(
                 f"""
                 SELECT DISTINCT ON (e.id)
                     e.id AS entity_id, e.norad_id, e.name, e.object_type,
-                    t.line1, t.line2, t.element_format, t.omm, e.metadata
+                    t.line1, t.line2, t.element_format, t.omm, e.metadata, t.epoch AS element_epoch
                 FROM entities e
                 JOIN __ELEMENTS__ t ON t.entity_id = e.id
                 WHERE ($1::text IS NULL OR e.object_type = $1)
@@ -643,6 +668,39 @@ def satcat_fields(satcat: dict | None, entity) -> dict:
     }
 
 
+_SOURCE_NAMES = {"celestrak": "CelesTrak", "spacetrack": "Space-Track"}
+LEDGER_RUN_SQL = """
+SELECT id, feed_group FROM ingestion_runs
+WHERE stage = 'normalize' AND started_at <= $1 AND coalesce(finished_at, started_at + interval '1 hour') >= $1
+ORDER BY started_at DESC LIMIT 1
+"""
+
+
+def element_source(row: dict, run: dict | None) -> dict:
+    """Where the element set actually used came from: the stored row's source, format and fetch time, and the
+    ingestion-ledger normalize run that wrote it (matched by fetched_at). Rows written before the staged
+    pipeline have no ledger run and say so."""
+    src = row.get("source") or "unknown"
+    name = _SOURCE_NAMES.get(src, src)
+    fmt = row.get("element_format") or "TLE"
+    fetched = row.get("fetched_at")
+    when = fetched.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC") if isinstance(fetched, datetime) else "unknown time"
+    feed = (run or {}).get("feed_group")
+    if feed and feed.startswith("intdes:"):
+        feed_text = f"launch {feed.split(':', 1)[1]} feed"
+    elif feed:
+        feed_text = f"group {feed}"
+    else:
+        feed_text = None
+    if run:
+        label = f"{name} {fmt}, {feed_text}, fetched {when} (ingestion ledger row {run['id']})"
+    else:
+        label = f"{name} {fmt}, fetched {when} by the legacy loader (before the ingestion ledger)"
+    return {"tle_history_id": row.get("id"), "source": src, "element_format": fmt,
+            "fetched_at": fetched.isoformat() if isinstance(fetched, datetime) else None,
+            "feed_group": feed, "ingestion_run_row_id": (run or {}).get("id"), "label": label}
+
+
 @router.get("/{entity_id}/orbit_details")
 async def get_orbit_details(entity_id: int, actor: str = "anonymous", request: Request = None,
                             response: Response = None):
@@ -660,11 +718,14 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous", request: R
             raise HTTPException(404, "Entity not found")
 
         tle_rec = await conn.fetchrow(
-            "SELECT line1, line2, element_format, omm, epoch, apogee_km, perigee_km FROM __ELEMENTS__ WHERE entity_id = $1 ORDER BY epoch DESC LIMIT 1",
+            "SELECT id, line1, line2, element_format, omm, epoch, apogee_km, perigee_km, source, fetched_at "
+            "FROM __ELEMENTS__ WHERE entity_id = $1 ORDER BY epoch DESC LIMIT 1",
             entity_id
         )
         if not tle_rec:
             raise HTTPException(404, "No TLE data available for this entity")
+        ledger_run = await conn.fetchrow(LEDGER_RUN_SQL, tle_rec["fetched_at"]) if tle_rec["fetched_at"] else None
+        used_source = element_source(dict(tle_rec), dict(ledger_run) if ledger_run else None)
 
         history = await conn.fetch(
             "SELECT epoch, inclination_deg, eccentricity, apogee_km, perigee_km, mean_motion_rev_per_day, bstar FROM __ELEMENTS__ WHERE entity_id = $1 ORDER BY epoch ASC",
@@ -910,7 +971,9 @@ async def get_orbit_details(entity_id: int, actor: str = "anonymous", request: R
         "rag_incident": rag_incident,
         "rag_incident_id": rag_incident_id,
         "rag_incident_source_url": rag_incident_source_url,
-        "provenance_data_source": "CelesTrak (element sets and SATCAT, from the Ephemeris database)"
+        "element_source": used_source,
+        # Kept for older clients: now the real source of the element set used (was a generic label).
+        "provenance_data_source": used_source["label"],
     }
 
 

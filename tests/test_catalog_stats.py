@@ -83,7 +83,7 @@ class Service(unittest.TestCase):
         self.assertEqual(len(conn.calls), 1)
         sql, args = conn.calls[0]
         self.assertIn("tle_history_usable", sql)           # quarantined element sets never count
-        self.assertEqual(args, (["+", "P", "B", "X"], 3.0))
+        self.assertEqual(args, (["+", "P", "B", "X"], 3.0, cs.CONSTELLATION_PATTERN))
         self.assertEqual(a["as_of"], NOW)
         self.assertIn("with_current_elements", a["definitions"])
 

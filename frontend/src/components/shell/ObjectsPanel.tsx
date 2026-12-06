@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { CatalogCounts, CatalogEntity, LivePosition } from "../../api";
 import { OBJECT_COLORS, OBJECT_TYPE_LABEL, ObjectType, WHITE_DOT_OUTLINE, objectColor } from "../../lib/objectColors";
-import { CHIPS, ChipId, chipCount, chipTitle, freshnessCounts } from "../../lib/globalFilters";
+import { CHIPS, ChipId, FreshnessFilter, chipAvailable, chipCount, chipTitle, freshnessCounts } from "../../lib/globalFilters";
 import { PANEL } from "./glass";
 
 export type TierStats = {
@@ -47,6 +47,8 @@ function CountRow({ type, label, value }: { type: ObjectType; label: string; val
 export default function ObjectsPanel({
   chip,
   onChipChange,
+  freshness,
+  onFreshnessChange,
   counts,
   stats,
   plotted,
@@ -60,6 +62,8 @@ export default function ObjectsPanel({
 }: {
   chip: ChipId;
   onChipChange: (c: ChipId) => void;
+  freshness: FreshnessFilter;
+  onFreshnessChange: (f: FreshnessFilter) => void;
   counts: CatalogCounts | null;
   stats: TierStats;
   plotted: number;
@@ -155,18 +159,19 @@ export default function ObjectsPanel({
             {CHIPS.map((c) => {
               const n = chipCount(c, counts);
               const on = chip === c.id;
+              const available = chipAvailable(c, counts);
               return (
                 <button
                   key={c.id}
                   role="radio"
                   aria-checked={on}
-                  aria-disabled={!c.available}
-                  disabled={!c.available}
-                  onClick={() => c.available && onChipChange(c.id)}
+                  aria-disabled={!available}
+                  disabled={!available}
+                  onClick={() => available && onChipChange(c.id)}
                   title={chipTitle(c, counts)}
                   data-chip={c.id}
                   className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] transition-colors ${
-                    !c.available
+                    !available
                       ? "border-white/5 text-gray-600 cursor-not-allowed"
                       : on
                       ? "border-white/40 bg-white/15 text-white"
@@ -176,7 +181,7 @@ export default function ObjectsPanel({
                   {c.colourType && <Dot type={c.colourType} size={7} />}
                   <span>{c.label}</span>
                   <span className="font-mono tabular-nums text-gray-400">
-                    {c.available ? (n == null ? "…" : n.toLocaleString()) : "n/a"}
+                    {available ? (n == null ? "…" : n.toLocaleString()) : "n/a"}
                   </span>
                 </button>
               );
@@ -204,29 +209,38 @@ export default function ObjectsPanel({
             </p>
           </div>
 
-          {/* Freshness chips: same definitions as /catalog/counts */}
+          {/* Freshness chips: same definitions as /catalog/counts; click to filter the globe, click again to clear */}
           <div className="pt-2 border-t border-white/10">
-            <div className="flex flex-wrap gap-1.5" aria-label="Element-set freshness">
-              <span
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Element-set freshness filter">
+              <button
+                type="button"
                 data-freshness="fresh"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-emerald-400/25 text-[11px] text-emerald-200"
+                aria-pressed={freshness === "fresh"}
+                onClick={() => onFreshnessChange(freshness === "fresh" ? "any" : "fresh")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] text-emerald-200 ${
+                  freshness === "fresh" ? "border-emerald-300/70 bg-emerald-400/15" : "border-emerald-400/25 hover:border-emerald-300/50"}`}
                 title={counts?.definitions?.with_current_elements ?? "Newest usable element set at most 3 days old"}
               >
                 <span aria-hidden="true">●</span> Fresh (element set &lt; {fresh?.maxAgeDays ?? 3} d)
                 <span className="font-mono tabular-nums text-gray-300">{fresh ? fresh.fresh.toLocaleString() : "…"}</span>
-              </span>
-              <span
+              </button>
+              <button
+                type="button"
                 data-freshness="stale"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-amber-300/25 text-[11px] text-amber-100"
+                aria-pressed={freshness === "stale"}
+                onClick={() => onFreshnessChange(freshness === "stale" ? "any" : "stale")}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] text-amber-100 ${
+                  freshness === "stale" ? "border-amber-200/70 bg-amber-300/15" : "border-amber-300/25 hover:border-amber-200/50"}`}
                 title={fresh ? `stale ${fresh.stale.toLocaleString()} · none ${fresh.none.toLocaleString()}` : undefined}
               >
                 <span aria-hidden="true">○</span> Stale / none
                 <span className="font-mono tabular-nums text-gray-300">{fresh ? fresh.staleOrNone.toLocaleString() : "…"}</span>
-              </span>
+              </button>
             </div>
             <p className="mt-1 text-[10px] text-gray-500 leading-snug">
-              Counts for {current.tier === "active" ? "Active" : "all in-orbit objects"}, from /catalog/counts. Counts only, not a
-              globe filter: the positions response carries no element-set epoch per object.
+              Counts for the {current.label} chip, from /catalog/counts. Clicking a chip filters the globe by each object&apos;s
+              element-set epoch (same {fresh?.maxAgeDays ?? 3}-day rule). Objects with no element set cannot be plotted, so
+              &quot;Stale / none&quot; on the globe shows the stale ones; the count includes both.
             </p>
             <div className="mt-1.5 flex justify-between text-[10.5px] text-gray-400 font-mono tabular-nums" title="Objects drawn on the globe in this view">
               <span>plotted on globe</span>

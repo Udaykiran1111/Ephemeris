@@ -121,7 +121,7 @@ function Inspector({ entity, details }: { entity: CatalogEntity; details: Entity
     ? [
         ["Element-set epoch", `${details.tle_epoch.slice(0, 19).replace("T", " ")} UTC`],
         ["Epoch age", `${ageText(ageDays)}${stale ? ` · stale (≥ ${FRESH_DAYS} d)` : " · fresh"}`],
-        ["Element-set source", details.provenance_data_source],
+        ["Element-set source", details.element_source?.label ?? details.provenance_data_source],
         ["SATCAT fields", details.satcat_source ? `our SATCAT copy${details.satcat_source.fetched_at ? `, loaded ${details.satcat_source.fetched_at.slice(0, 10)}` : ""}` : "not available"],
         ["COSPAR ID", details.cospar_id],
         ["Orbit", `${details.orbit_class} · ${Math.round(details.perigee_km).toLocaleString()} × ${Math.round(details.apogee_km).toLocaleString()} km · ${details.inclination_deg.toFixed(1)}°`],

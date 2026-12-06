@@ -12,7 +12,7 @@ and the API's gzip behaviour). Measured values from the Step 12 build are in bra
 | Earth textures, first paint (1k day + night) | ≤ 150 KB | 106 KB |
 | Earth textures, default (4k pair) | ≤ 1.6 MB | 1.31 MB |
 | Earth textures, optional (8k pair) | ≤ 4.8 MB; only on screens ≥ 3000 physical px, never with Save-Data or deviceMemory < 4 | 4.24 MB |
-| Positions refresh for the hero (`/entities/positions/compact`, active, gzip on the wire) | ≤ 250 KB | 113 KB for 16,585 objects (the full `/positions/bulk` JSON is 7.66 MB raw / 1.87 MB gzip) |
+| Positions refresh for the hero (`/entities/positions/compact`, active, gzip on the wire) | ≤ 250 KB | 113 KB for 16,585 objects (the full `/positions/bulk` JSON is 7.66 MB raw / 1.87 MB gzip). Since 2026-12-06 compact adds one freshness letter per object (`fresh`, f/s) and bulk adds `element_epoch` (to the second) per object; the test budget (20,000 objects, gzip ≤ 250 KB) still passes (`tests/test_catalog_chips_backend.py`). |
 
 ## Requests
 | Request | Budget |

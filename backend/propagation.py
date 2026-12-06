@@ -99,6 +99,12 @@ def _gmst_from_jd(jd: float, fr: float) -> float:
     return math.radians(gmst_deg % 360.0)
 
 
+def _epoch_text(epoch) -> str | None:
+    if not isinstance(epoch, datetime):
+        return None
+    return epoch.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def propagate_positions_vectorized(tle_records: list[dict], at_time: datetime | None = None) -> list[dict]:
     """
     Vectorized SGP4 propagation & TEME-to-geodetic approximation for N records.
@@ -196,6 +202,8 @@ def propagate_positions_vectorized(tle_records: list[dict], at_time: datetime | 
             "eci_vz_kms": float(vz[i]),
             "computed_at": at_time,
             "description": rec.get("description"),
+            # Epoch of the element set used (to the second, UTC); the Global tab's freshness chips filter on it.
+            "element_epoch": _epoch_text(rec.get("element_epoch")),
         })
 
     return results

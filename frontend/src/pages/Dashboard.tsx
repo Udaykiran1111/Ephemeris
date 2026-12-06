@@ -11,7 +11,7 @@ import IconRail, { RailView } from "../components/shell/IconRail";
 import SidePanel from "../components/shell/SidePanel";
 import TimeScrubber, { ScrubEvent } from "../components/shell/TimeScrubber";
 import { useCatalogCounts } from "../lib/useCatalogCounts";
-import { CHIPS, ChipId, applyChip } from "../lib/globalFilters";
+import { CHIPS, ChipId, FreshnessFilter, applyChip, applyFreshness } from "../lib/globalFilters";
 import { GLASS, PANEL } from "../components/shell/glass";
 import {
   fetchBulkPositions,
@@ -91,7 +91,12 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
   // Debris / Rocket bodies: the server filters by object_type, so the 20,000-object request cap applies to
   // that type alone (all 12,505 debris fit), not to the whole in-orbit tier.
   const chipObjectType = activeChip.objectType ?? undefined;
+  // Constellations: the server filters by the /catalog/counts constellation definition (group=constellations).
+  const chipGroup = activeChip.group ?? undefined;
   const { counts: catalogCounts } = useCatalogCounts();
+  // Freshness chips filter the plotted objects by element-set epoch (same threshold as /catalog/counts).
+  const [freshness, setFreshness] = useState<FreshnessFilter>("any");
+  const freshMaxAgeDays = catalogCounts?.current_element_max_age_days ?? 3;
 
   // Scrubber event ticks: only real records (Critical/High alerts and the user's saved screens and sweeps)
   // inside the scrubber's range. Nothing is placed when none exist; never a placeholder.
@@ -264,7 +269,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
       try {
         const [statsData, positionsData] = await Promise.all([
           fetchEntityStats(tier, controller.signal),
-          fetchBulkPositions(chipObjectType, 20000, undefined, tier, controller.signal),
+          fetchBulkPositions(chipObjectType, 20000, undefined, tier, controller.signal, undefined, chipGroup),
         ]);
 
         if (!isSubscribed) return;
@@ -319,7 +324,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
       isTierFetchingRef.current = false;
       clearInterval(interval);
     };
-  }, [catalogTier, chip, chipObjectType]);
+  }, [catalogTier, chip, chipObjectType, chipGroup]);
 
   // Fetch search results on search query change with a slight debounce
   useEffect(() => {
@@ -371,7 +376,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
       scrubAbortRef.current = controller;
       setScrubLoading(true);
       const at = new Date(scrubAt).toISOString();
-      fetchBulkPositions(chipObjectType, 20000, undefined, catalogTier, controller.signal, at)
+      fetchBulkPositions(chipObjectType, 20000, undefined, catalogTier, controller.signal, at, chipGroup)
         .then((p) => {
           setScrubPositions(p);
           setScrubPropagatedAt(p[0]?.computed_at ?? at);
@@ -390,19 +395,20 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
     return () => {
       if (scrubTimerRef.current) window.clearTimeout(scrubTimerRef.current);
     };
-  }, [scrubAt, catalogTier, chipObjectType]);
+  }, [scrubAt, catalogTier, chipObjectType, chipGroup]);
 
   // Visual tier data never depends on search state. A selected object outside
   // the tier is added as an overlay rather than changing the active filter
   // (live only: a live position must not be mixed into a scrubbed scene).
   const renderedPositions = useMemo(() => {
-    const base = applyChip(scrubAt !== null && scrubPositions ? scrubPositions : allPositions, activeChip);
+    const base = applyFreshness(applyChip(scrubAt !== null && scrubPositions ? scrubPositions : allPositions, activeChip),
+                                freshness, freshMaxAgeDays);
     const selectedPosition = selectedObject?.position;
     if (scrubAt !== null || !selectedPosition || base.some((position) => position.entity_id === selectedPosition.entity_id)) {
       return base;
     }
     return [...base, selectedPosition];
-  }, [allPositions, scrubPositions, scrubAt, selectedObject, activeChip]);
+  }, [allPositions, scrubPositions, scrubAt, selectedObject, activeChip, freshness, freshMaxAgeDays]);
 
   const nameById = useMemo(() => {
     const m = new Map<number, string>();
@@ -506,6 +512,8 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
             <ObjectsPanel
               chip={chip}
               onChipChange={setChip}
+              freshness={freshness}
+              onFreshnessChange={setFreshness}
               counts={catalogCounts}
               stats={stats}
               plotted={renderedPositions.length}

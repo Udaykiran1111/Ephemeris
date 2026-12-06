@@ -144,8 +144,8 @@ class PositionsCacheScope(unittest.TestCase):
 
     def test_source_level_guarantees(self):
         src = (ROOT / "backend/routers/entities.py").read_text(encoding="utf-8")
-        self.assertIn("key = (scope, filter, object_type, limit, q_clean", src)
-        self.assertIn("cache_key = (scope, filter, object_type, limit, q_clean)", src)
+        self.assertIn("key = (scope, filter, object_type, group, limit, q_clean", src)
+        self.assertIn("cache_key = (scope, filter, object_type, group, limit, q_clean)", src)
         compact = src[src.index("async def get_compact_positions"):src.index("WARM_KEYS")]
         self.assertIn("request=None", compact)
         warm = src[src.index("async def warm_positions_cache"):src.index("async def _bulk_positions_impl")]

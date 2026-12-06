@@ -29,6 +29,7 @@ class LivePositionOut(BaseModel):
     eci_z_km: float
     computed_at: datetime
     description: str | None = None
+    element_epoch: str | None = None      # epoch of the element set used, UTC to the second (bulk positions)
 
 
 class TleHistoryPointOut(BaseModel):

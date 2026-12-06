@@ -25,10 +25,10 @@ class FilterChips(unittest.TestCase):
         s = read("lib/globalFilters.ts")
         for label in ('"All"', '"Active"', '"Debris"', '"Rocket bodies"', '"Constellations"'):
             self.assertIn(f"label: {label}", s)
-        self.assertIn("counts.tiers[chip.tier]", s)                 # counts only from /catalog/counts
+        self.assertIn("counts.tiers[chip.countTier]", s)            # counts only from /catalog/counts
         self.assertIn("by_type[chip.objectType]", s)
-        # no constellation definition in /catalog/counts yet: unavailable, never a made-up count
-        self.assertRegex(s, r'id: "constellations".*available: false')
+        # Constellations: defined in /catalog/counts since 2026-12-06 (tier "constellations"); filtered on the server
+        self.assertRegex(s, r'id: "constellations".*countTier: "constellations", group: "constellations".*available: true')
 
     def test_chip_colours_come_from_object_colors(self):
         p = read("components/shell/ObjectsPanel.tsx")

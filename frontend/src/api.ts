@@ -12,6 +12,8 @@ export type LivePosition = {
   eci_z_km: number;
   computed_at: string;
   description?: string;
+  /** Epoch of the element set used, UTC to the second ("…Z"); absent from older cached responses. */
+  element_epoch?: string | null;
 };
 
 /** A catalogue record can exist without a current propagatable orbital state. */
@@ -72,6 +74,8 @@ export type CatalogTierCounts = {
   with_current_elements: number;
   with_stale_elements: number;
   without_elements: number;
+  /** constellations tier only: members per name prefix. */
+  by_constellation?: Record<string, number>;
 };
 
 /** Single source of truth for catalogue counts (GET /catalog/counts). */
@@ -79,7 +83,8 @@ export type CatalogCounts = {
   version: string;
   as_of: string | null;
   current_element_max_age_days: number;
-  tiers: { all: CatalogTierCounts; in_orbit: CatalogTierCounts; active: CatalogTierCounts };
+  tiers: { all: CatalogTierCounts; in_orbit: CatalogTierCounts; active: CatalogTierCounts; constellations?: CatalogTierCounts };
+  constellation_prefixes?: string[];
   definitions: Record<string, string>;
 };
 
@@ -197,9 +202,11 @@ export async function fetchBulkPositions(
   filter: CatalogFilterTier = "active",
   signal?: AbortSignal,
   at?: string,            // ISO UTC; time scrubber (server caps to ±48 h, 60-s buckets)
+  group?: "constellations",
 ): Promise<LivePosition[]> {
   const params = new URLSearchParams();
   if (objectType) params.set("object_type", objectType);
+  if (group) params.set("group", group);
   params.set("limit", String(limit));
   params.set("filter", filter);
   if (q) params.set("q", q);
@@ -463,6 +470,11 @@ export type EntityOrbitDetails = {
   rag_incident_id?: string | null;
   rag_incident_source_url?: string | null;
   provenance_data_source: string;
+  /** The element set actually used: stored row, source, format, fetch time and ingestion-ledger run. */
+  element_source?: {
+    tle_history_id: number; source: string; element_format: string; fetched_at: string | null;
+    feed_group: string | null; ingestion_run_row_id: number | null; label: string;
+  };
   /** Our SATCAT copy the fields came from (Part A); null when we hold no SATCAT row. */
   satcat_source?: { table: string; fetched_at: string | null } | null;
 };
