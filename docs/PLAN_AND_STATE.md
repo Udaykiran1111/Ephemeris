@@ -1,6 +1,6 @@
 # Ephemeris remediation — plan and current state
 
-Last updated: 2026-11-24 (Asia/Kolkata), after Step 9; § 5 and § 7 edited 2026-11-26 (object colours, storage trims, leap-second table). Branch: `remediation/audit-2026-11`.
+Last updated: 2026-12-06 (UTC), after item 0 of the deployment batch (migration 012 live, monitors fixed, V1 limit 2,000). Branch: `remediation/audit-2026-11`.
 Read this first when resuming. Background audit: `arectretrue/` (read-only evidence).
 Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `docs/step4b_synthetic_alerts.md`, `docs/step5_assistant_not_found.md`, `docs/step6_catalog_counts.md`, `docs/step8a_charts_pdf_labels.md`, `docs/step8b_shell.md`, `docs/step8b2_shell_all_tabs.md`, `docs/step8c_scrubber_plan.md`, `docs/step8c2_satcat_refresh.md`, `docs/step8c3_targeted_fetch.md`, `docs/step8c4_unresolved_objects.md`, `docs/step7_oem_persistence.md`, `docs/scheduler.md`, `docs/step9_final_report.md`, `docs/earth_textures.md`, `docs/tmp_classification.md`.
 
@@ -79,16 +79,30 @@ Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `
 | Cleanup (owner-approved) | *(this commit)* | Dropped `ephemeris_scratch_010` (543 MB) and `ephemeris_scratch_011` (582 MB), 0 connections each. Removed the container copy `/tmp/ephemeris_pre012_20261206T0612Z.sql` (819 MB); the original stays in `D:\Downloads\backups` (same size). Nothing else touched. Left for the owner: `ephemeris_scratch_013` (990 MB, the Task 3 scratch copy with 013 applied, 0 connections) and in the container `/tmp`: `scratch013_restore.err` (from this session), `011_plan_sweep_runs.sql`, `ephemeris_pre011_20261126.sql`, `restore.log` (older). Live after 012: 1,049 MB (was 1,088). |
 | 0a Maneuver exclusions | *(this commit)* | The maneuver check now skips the same constellations (`CONSTELLATION_PATTERN`) and decayed objects as decay (`maneuver_excluded_constellation` / `_decayed` counted); rule and "Experimental" label otherwise unchanged; PDF appendix says so. 7-day replay (2 cycles/day) on `ephemeris_scratch_013` (copy of live taken 2026-12-06 morning): **117 → 31** alerts (maneuver 103 → 17, decay 14 → 14), ≈ 4/day. Test added in `tests/test_monitor_fixes.py`. |
 | 0b V1/OEM point limit 120 → 2,000 | *(this commit)* | Re-measured on the frozen snapshot (23,556 objects), ISS-rider trajectories: 30 pts 3.4 s, 61 4.1 s, 120 4.5 s, 240 5.3 s, 480 6.6 s, 1,000 8.3 s, 2,000 14–15 s (peak working set 114 MB), 2,400 17.2 s. Cost is mostly **fixed** (≈ 3 s: catalogue build and cull) plus ≈ 6–7 ms per state, so real OEM files (hundreds of states) need no decimation. Arm VM at 1.5×: 2,000 states ≈ 22 s, under 30 s with margin. `MAX_SCREEN_POINTS = 2000` (server + client mirror); still 422 above it, and states are never dropped silently (resampling stays the user's choice). Testpack: `v1_bad_2001_points.json` replaces `v1_bad_121_points.json` (moved to `_to_delete/`); README and TEST_GUIDE 3.12 updated. |
+| 0c PLAN cleanup | *(this commit)* | Header date and the "Live database state" paragraph rewritten from a read-only check (003–012 applied, 013 not; counts; ingestion OK; backups list complete). The working file had one 012 row and no broken path: the `Downloads<BS>ackups` text existed only in commit fbf64ba and was fixed in 4c91f53. |
 
-Live database state: migrations `003, 003b, 004, 005`; 41,048 alerts on `severity-v3` (default view 48); ingestion status OK
-after the 2026-11-23 `active` fetch (it becomes STALE after 24 h without a new recorded success).
-Tests: 149/149 offline; frontend build passes.
+Live database state (read-only check, 2026-12-06 07:5x UTC):
+- Migrations **003–012 applied** (`003, 003b, 004 … 011, 012`); **013 (monitor_runs, monitor_control) NOT applied** to live; it is for the new VM.
+- 71,354 entities; 1,018,309 `tle_history` rows, all `source = 'celestrak'` (0 Space-Track); 41,048 alerts (max id 432321), 45 Critical/High unsuppressed; database 1,049 MB after 012 (was 1,088 MB).
+- Ingestion status **OK** (last recorded `active` success 2026-12-06 05:05 UTC; any group 05:30 UTC). Scheduler on (env + DB switch, not halted), Windows Task Scheduler tick every 30 min, launches on.
+- Alert monitors: never started by the API; `python -m backend.monitors --once` exists but cannot run on live (013 not applied). Newest monitor alert 2026-10-19.
+
+Tests: 629 offline, all pass; frontend build passes.
 
 Backups (outside the repo, never delete): `D:\Downloads\backups\`
 - `ephemeris_backup.sql` (pre-remediation, moved in Step 0)
 - `ephemeris_pre003_20261123T1923Z.sql`
 - `ephemeris_pre004_20261123T2019Z.sql`
 - `ephemeris_pre005_20261124T0603Z.sql`
+- `ephemeris_pre006_20261124_164745.sql`
+- `ephemeris_pre007_20261124_184140.sql`
+- `ephemeris_pre008_20261124_192655.sql`
+- `ephemeris_presatcat_20261124_174309.sql`
+- `ephemeris_pregroups_20261124_175921.sql`
+- `ephemeris_pre009_20261126.sql`
+- `ephemeris_pre011_20261126.sql`
+- `ephemeris_pre012_20261206T0612Z.sql`
+- `ephemeris_pre012apply_20261206T0726Z.sql` (taken right before 012 was applied)
 
 ---
 
