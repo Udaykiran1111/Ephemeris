@@ -252,5 +252,4 @@ async def health_status():
     from backend import health as _health
     from backend.db import get_pool
     level, line = await _health.status_line(get_pool())
-    return PlainTextResponse(line + "
-", status_code=200 if level != "FAIL" else 503)
+    return PlainTextResponse(f"{line}\n", status_code=200 if level != "FAIL" else 503)
