@@ -47,7 +47,20 @@ async def get_current_user(authorization: str | None = Header(None)) -> dict:
     payload = decode_token(token)
     if "sub" not in payload or payload.get("role") not in ROLE_RANK:
         raise HTTPException(401, "Token is missing a subject or a known role", headers=_CHALLENGE)
+    if await _disabled(payload["sub"]):
+        raise HTTPException(401, "This account is disabled", headers=_CHALLENGE)
     return {"username": payload["sub"], "role": payload["role"]}
+
+
+async def _disabled(username: str) -> bool:
+    """Production only: a disabled account's tokens stop working (list refreshed every 30 s, migration 014)."""
+    from backend.production import is_production
+    if not is_production():
+        return False
+    from backend.accounts import disabled_usernames
+    from backend.db import get_pool
+    async with get_pool().acquire() as conn:
+        return username in await disabled_usernames(conn)
 
 
 def require_role(min_role: str):

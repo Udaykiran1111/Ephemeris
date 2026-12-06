@@ -1,43 +1,21 @@
 """
-Create an Ephemeris user.
+Create an Ephemeris user (kept for old notes; use backend.accounts).
 
-Usage:
-    python -m backend.create_user alice supersecretpw analyst
-    python -m backend.create_user bob adminpassword admin
+    python -m backend.create_user <username> [analyst|supervisor|admin]
+
+The password is prompted for (twice) and never taken from the command line, so it does not land in shell history
+or process listings. Same rules as `python -m backend.accounts create`.
 """
 
-import sys
 import asyncio
-import bcrypt
-import asyncpg
+import sys
 
-from backend.config import load_settings
-
-
-async def main(username: str, password: str, role: str):
-    if role not in ("analyst", "supervisor", "admin"):
-        print(f"Invalid role '{role}' -- must be analyst, supervisor, or admin")
-        sys.exit(1)
-
-    password_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
-    settings = load_settings()
-    conn = await asyncpg.connect(settings.database_url)
-    try:
-        await conn.execute(
-            """
-            INSERT INTO users (username, password_hash, role)
-            VALUES ($1, $2, $3)
-            ON CONFLICT (username) DO UPDATE SET password_hash = $2, role = $3
-            """,
-            username, password_hash, role,
-        )
-        print(f"User '{username}' created/updated with role '{role}'")
-    finally:
-        await conn.close()
+from backend.accounts import _main
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 4:
-        print("Usage: python -m backend.create_user <username> <password> <role>")
+    if len(sys.argv) not in (2, 3):
+        print("Usage: python -m backend.create_user <username> [analyst|supervisor|admin]")
         sys.exit(1)
-    asyncio.run(main(sys.argv[1], sys.argv[2], sys.argv[3]))
+    role = sys.argv[2] if len(sys.argv) == 3 else "analyst"
+    sys.exit(asyncio.run(_main(["create", sys.argv[1], "--role", role])))

@@ -488,7 +488,7 @@ async def _start_v2_job(name: str, trajectory_doc: dict, start: datetime, end: d
 
     from backend.plan.screen_v2 import V2ScreenRefused, check_window
     from backend.plan.sweep import SweepEngine
-    from backend.plan.sweep_jobs import SweepBusy, tracker
+    from backend.plan.sweep_jobs import SweepBusy, SweepRateLimited, tracker
     from backend.plan.trajectory_v2 import V2Result, validate_v2_document
     from backend.plan.workers import default_workers, max_sweep_seconds
 
@@ -509,6 +509,8 @@ async def _start_v2_job(name: str, trajectory_doc: dict, start: datetime, end: d
     owner = _actor(authorization)
     try:
         job = tracker.create(owner, scope, kind)
+    except SweepRateLimited as exc:
+        raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after)})
     except SweepBusy as exc:
         raise HTTPException(409, str(exc))
     scope_fields = screen_scope_fields(catalog)

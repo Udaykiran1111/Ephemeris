@@ -119,9 +119,15 @@ async def deployment_check(conn: Any, environ: Mapping[str, str] | None = None) 
         reasons.append("SPACETRACK_ENABLED is true")
     if (env.get("SPACETRACK_USER") or "").strip() or (env.get("SPACETRACK_PASSWORD") or "").strip():
         reasons.append("Space-Track credentials are set")         # names only, never values
+    if (env.get(ENV_OWNER) or "").strip():
+        reasons.append(f"{ENV_OWNER} is set (owner scope is not allowed on a public deployment)")
     n = await conn.fetchval("SELECT count(*) FROM tle_history WHERE source = 'space-track'")
     if n:
         reasons.append(f"{n} Space-Track element set(s) in tle_history")
+    if await conn.fetchval("SELECT to_regclass('public.ingestion_runs') IS NOT NULL"):
+        r = await conn.fetchval("SELECT count(*) FROM ingestion_runs WHERE source <> 'celestrak'")
+        if r:
+            reasons.append(f"{r} non-CelesTrak ingestion run(s) (Space-Track-derived ledger rows)")
     has_col = await conn.fetchval(
         "SELECT count(*) FROM information_schema.columns WHERE table_name = 'plan_screen_results' "
         "AND column_name = 'data_scope'")

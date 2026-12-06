@@ -3,6 +3,8 @@ In-memory job tracker for Plan V2 sweeps (Step B5).
 
 * One sweep runs at a time for the whole API, plus a queue of one; a third request is refused
   (design section 3.2).
+* Per user (2026-12-06, VM sizing): one job running or queued at a time (409), and at most
+  PLAN_SWEEPS_PER_USER_PER_HOUR (default 6) jobs started in any rolling hour (429, SweepRateLimited).
 * A job is visible only to the user who started it (404 for anyone else, so its existence is not
   disclosed). An owner-scope job is additionally hidden from any non-owner request.
 * Progress = blocks done / blocks total. Cancel and the hard stop (EPHEMERIS_PLAN_V2_MAX_SWEEP_S,
@@ -33,6 +35,22 @@ class JobNotFound(KeyError):
 
 class SweepBusy(RuntimeError):
     pass
+
+
+class SweepRateLimited(SweepBusy):
+    """The user started PLAN_SWEEPS_PER_USER_PER_HOUR sweeps in the last hour."""
+
+    def __init__(self, message: str, retry_after: int):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def sweeps_per_user_per_hour() -> int:
+    import os
+    try:
+        return max(1, int(os.environ.get("PLAN_SWEEPS_PER_USER_PER_HOUR", "6")))
+    except ValueError:
+        return 6
 
 
 def _now() -> str:
@@ -75,6 +93,7 @@ class SweepTracker:
         self._lock = threading.Lock()
         self._running: str | None = None
         self._queued: str | None = None
+        self._starts: dict[str, list[float]] = {}           # user -> monotonic start times (rolling hour)
 
     # visibility -------------------------------------------------------------------
     def get(self, job_id: str, requester_sub: str | None, requester_scope: str) -> SweepJob:
@@ -86,8 +105,20 @@ class SweepTracker:
     # lifecycle --------------------------------------------------------------------
     def create(self, owner_sub: str | None, scope: str, kind: str) -> SweepJob:
         with self._lock:
+            user = owner_sub or "anonymous"
+            if any(j.owner_sub == owner_sub and j.status not in FINAL for j in self._jobs.values()):
+                raise SweepBusy("You already have a sweep running or queued. Wait for it to finish, then try again.")
+            now = time.monotonic()
+            recent = [t for t in self._starts.get(user, []) if t > now - 3600.0]
+            self._starts[user] = recent
+            limit = sweeps_per_user_per_hour()
+            if len(recent) >= limit:
+                wait = int(recent[0] + 3600.0 - now) + 1
+                raise SweepRateLimited(f"You have started {limit} sweeps in the last hour (the limit); "
+                                       f"try again in {max(1, wait // 60)} min.", wait)
             if self._running and self._queued:
                 raise SweepBusy("A sweep is running and another is queued; try again when one finishes.")
+            recent.append(now)
             job = SweepJob(job_id=uuid.uuid4().hex, owner_sub=owner_sub, scope=scope, kind=kind)
             self._jobs[job.job_id] = job
             if self._running is None:

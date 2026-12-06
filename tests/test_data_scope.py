@@ -107,8 +107,8 @@ class Views(unittest.TestCase):
         self.assertEqual(asyncio.run(c.fetch("SELECT 1")), "SELECT 1")
 
     class FakeDB:
-        def __init__(self, views, st_rows, owner_screens=0, has_col=True):
-            self.v, self.n, self.o, self.c = views, st_rows, owner_screens, has_col
+        def __init__(self, views, st_rows, owner_screens=0, has_col=True, st_runs=0):
+            self.v, self.n, self.o, self.c, self.r = views, st_rows, owner_screens, has_col, st_runs
 
         async def fetchval(self, sql, *a):
             if "pg_views" in sql:
@@ -119,6 +119,8 @@ class Views(unittest.TestCase):
                 return self.o
             if "plan_sweep_runs" in sql:
                 return 0
+            if "ingestion_runs" in sql:
+                return True if "to_regclass" in sql else self.r
             return self.n
 
     def test_initialise(self):
@@ -137,6 +139,12 @@ class Views(unittest.TestCase):
             self.FakeDB(2, 9, 2), {**pub, "SPACETRACK_ENABLED": "true", "SPACETRACK_USER": "someone"}))
         self.assertEqual(len(reasons), 4)
         self.assertFalse(any("someone" in r for r in reasons))                 # names only, never values
+        # 2026-12-06: owner scope configured, or Space-Track ingestion-ledger rows, also refuse
+        reasons = asyncio.run(ds.deployment_check(self.FakeDB(2, 0, st_runs=2), {**pub, ds.ENV_OWNER: "owner1"}))
+        self.assertEqual(len(reasons), 2)
+        self.assertTrue(any("owner scope" in r for r in reasons))
+        self.assertTrue(any("2 non-CelesTrak ingestion run" in r for r in reasons))
+        self.assertFalse(any("owner1" in r for r in reasons))
 
 
 class PositionsCacheScope(unittest.TestCase):

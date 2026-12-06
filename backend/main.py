@@ -110,6 +110,11 @@ async def run_conjunction_background_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Production (ENV=production, the public VM): refuse demo seeding, weak secrets, a non-public deployment.
+    from backend import production
+    refused = production.env_refusals()
+    if refused:
+        raise RuntimeError("production start refused: " + "; ".join(refused))
     # Refuse to start with an unset/placeholder JWT secret (unless the explicit dev flag is set).
     from backend.config import dev_jwt_allowed, resolve_jwt_secret
     resolve_jwt_secret()  # raises JwtSecretError -> startup fails
@@ -123,18 +128,20 @@ async def lifespan(app: FastAPI):
     async with get_pool().acquire() as conn:
         scope_state = await data_scope.initialise(conn)        # raises PrivateDataError
         refusals = await data_scope.deployment_check(conn)
+        refusals += await production.db_refusals(conn)          # demo accounts, account columns (production only)
     if refusals:
         raise data_scope.PrivateDataError("public deployment refused: " + "; ".join(refusals))
     print(f"[main] data scope: {scope_state['mode']} (Space-Track rows: {scope_state['space_track_rows']})")
 
-    # Run DB pruning and seeding
-    pool = get_pool()
-    async with pool.acquire() as conn:
-        from backend.seed_ops import prune_and_seed_db
-        try:
-            await prune_and_seed_db(conn)
-        except Exception as e:
-            print(f"[main] DB pruning and seeding failed: {e}")
+    # Demo pruning/seeding: laptop only, and only with SEED_DEMO_DATA=true. Never in production.
+    if not production.is_production():
+        pool = get_pool()
+        async with pool.acquire() as conn:
+            from backend.seed_ops import prune_and_seed_db
+            try:
+                await prune_and_seed_db(conn)
+            except Exception as e:
+                print(f"[main] DB pruning and seeding failed: {e}")
             
     # Pre-load the RAG embedding model at startup, in a background thread,
     # so it never blocks a live request the first time RAG is touched.
@@ -179,16 +186,34 @@ async def lifespan(app: FastAPI):
     await close_pool()
 
 
-app = FastAPI(title="Ephemeris API", lifespan=lifespan)
+from backend import production as _production  # noqa: E402
+from backend import ratelimit as _ratelimit      # noqa: E402
+
+# Production: no /docs, /redoc or /openapi.json.
+app = FastAPI(title="Ephemeris API", lifespan=lifespan, **_production.docs_kwargs())
 
 # Step 12: compress JSON (the positions payload shrinks several-fold); small bodies are left alone.
 app.add_middleware(GZipMiddleware, minimum_size=1024)
+# CORS: the laptop allows any origin (VITE_API_URL dev override); production only https://$DOMAIN (the site is
+# same-origin behind Caddy, so browsers on other origins get no CORS grant).
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_production.allowed_origins(),
+    allow_methods=["*"] if not _production.is_production() else ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["*"] if not _production.is_production() else ["Authorization", "Content-Type"],
 )
+
+
+@app.middleware("http")
+async def _rate_limit(request, call_next):
+    """Per-IP and per-user request limits (production, or RATE_LIMITS_ENABLED=true). See backend/ratelimit.py."""
+    ip = request.client.host if request.client else "unknown"
+    wait = _ratelimit.check_request(request.url.path, ip, request.headers.get("authorization"))
+    if wait:
+        from fastapi.responses import JSONResponse
+        return JSONResponse({"detail": f"Too many requests; try again in {wait} s."}, status_code=429,
+                            headers={"Retry-After": str(wait)})
+    return await call_next(request)
 
 app.include_router(entities.router)
 app.include_router(alerts.router)
