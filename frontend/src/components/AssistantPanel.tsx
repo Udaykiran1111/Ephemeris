@@ -1,10 +1,11 @@
 import { useState, useRef, useEffect } from "react";
-import { askAssistant } from "../api";
+import { askAssistant, assistantQuotaNote } from "../api";
 
 interface Message {
   type: "user" | "assistant";
   content: string;
   queriesRun?: string[];
+  quotaNote?: string | null;
   incidentsRetrieved?: any[];
   provenance?: "DATABASE" | "RAG GROUNDED" | "TOOL RESULT" | "INFERENCE" | "INSUFFICIENT EVIDENCE";
 }
@@ -89,6 +90,7 @@ export default function AssistantPanel({
           type: "assistant",
           content: response.answer,
           queriesRun: response.queries_run,
+          quotaNote: assistantQuotaNote(response.assistant_quota),
           incidentsRetrieved: response.incidents_retrieved,
           provenance: prov,
         },
@@ -163,6 +165,7 @@ export default function AssistantPanel({
                       SYS_INTELLIGENCE
                     </span>
                     <span className="text-gray-400">| {m.provenance || "DATABASE"}</span>
+                    {m.quotaNote && <span className="text-amber-300 normal-case tracking-normal" title={m.quotaNote}>| offline (limit)</span>}
                   </>
                 ) : (
                   <>
@@ -183,6 +186,7 @@ export default function AssistantPanel({
               >
                 {m.content}
               </div>
+              {isAI && m.quotaNote && <div className="text-[10px] text-amber-200 px-0.5">{m.quotaNote}</div>}
 
               {/* Citations inspector */}
               {hasDetails && (

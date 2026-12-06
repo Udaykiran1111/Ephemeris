@@ -487,36 +487,57 @@ async def _ask_mock(conn: Any, question: str) -> dict:
 
 # ----------------- Assistant Execution Loop -----------------
 
-async def ask_assistant(conn: Any, question: str) -> dict:
+async def ask_assistant(conn: Any, question: str, user: str | None = None) -> dict:
+    """Answer a question. Every external LLM request is counted against the daily site and per-user caps
+    (backend.assistant_quota); past a cap, on a missing key or on a provider error the offline curated-record
+    resolver answers instead. `assistant_quota` in the result says which path answered and why."""
+    from backend import assistant_quota as quota
     settings = load_settings()
+
+    async def offline(reason: str) -> dict:
+        res = await _ask_mock(conn, question)
+        res["assistant_quota"] = {"mode": "offline", "reason": reason, **quota.snapshot(user)}
+        return res
+
     if not settings.gemini_api_key and not settings.groq_api_key and not settings.anthropic_api_key:
         print("[assistant] No LLM API key configured — using offline mock resolver")
-        return await _ask_mock(conn, question)
+        return await offline("no_llm_key")
 
     try:
+        provider = None
         if settings.llm_provider == "gemini" and settings.gemini_api_key:
-            return await _ask_gemini(conn, question, settings.gemini_api_key)
-        if settings.llm_provider == "anthropic" and settings.anthropic_api_key:
-            return await _ask_anthropic(conn, question, settings.anthropic_api_key)
-        if settings.llm_provider == "groq" and settings.groq_api_key:
-            return await _ask_groq(conn, question, settings.groq_api_key)
+            provider = "gemini"
+        elif settings.llm_provider == "anthropic" and settings.anthropic_api_key:
+            provider = "anthropic"
+        elif settings.llm_provider == "groq" and settings.groq_api_key:
+            provider = "groq"
         # llm_provider set to something with no matching key configured — try
         # whatever key IS actually present, in priority order.
-        if settings.gemini_api_key:
-            return await _ask_gemini(conn, question, settings.gemini_api_key)
-        if settings.groq_api_key:
-            return await _ask_groq(conn, question, settings.groq_api_key)
-        if settings.anthropic_api_key:
-            return await _ask_anthropic(conn, question, settings.anthropic_api_key)
-        return await _ask_mock(conn, question)
+        elif settings.gemini_api_key:
+            provider = "gemini"
+        elif settings.groq_api_key:
+            provider = "groq"
+        else:
+            provider = "anthropic"
+        if provider == "gemini":
+            res = await _ask_gemini(conn, question, settings.gemini_api_key, user=user)
+        else:
+            quota.reserve(user)                        # one unit per question for the other providers
+            res = await (_ask_groq(conn, question, settings.groq_api_key) if provider == "groq"
+                         else _ask_anthropic(conn, question, settings.anthropic_api_key))
+        res["assistant_quota"] = {"mode": provider, "reason": None, **quota.snapshot(user)}
+        return res
+    except quota.QuotaExhausted as e:
+        print(f"[assistant] LLM daily cap reached ({e.reason}) -> offline curated-record answer")
+        return await offline(e.reason)
     except Exception as e:
         import traceback
-        print(f"[assistant] LLM provider failed -> falling back to mock. Error: {e}")
+        print(f"[assistant] LLM provider failed -> falling back to mock. Error: {type(e).__name__}")
         traceback.print_exc()
-        return await _ask_mock(conn, question)
+        return await offline("llm_error")
 
 
-async def _ask_gemini(conn: Any, question: str, api_key: str) -> dict:
+async def _ask_gemini(conn: Any, question: str, api_key: str, user: str | None = None) -> dict:
     """
     Calls Gemini (function calling) with the same declarative tool set as
     the Groq/Anthropic paths, using the new google.genai unified SDK.
@@ -567,7 +588,9 @@ async def _ask_gemini(conn: Any, question: str, api_key: str) -> dict:
 
     print(f"[assistant/gemini] Starting query: {question!r}")
 
+    from backend import assistant_quota as quota
     for iteration in range(6):  # same max-round cap as the Groq path
+        quota.reserve(user)     # every Gemini request counts against the daily caps (raises when exhausted)
         response = client.models.generate_content(
             model="gemini-2.5-flash",
             contents=contents,

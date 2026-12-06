@@ -372,7 +372,25 @@ export type AssistantResponse = {
   grounded?: boolean;
   /** record ids the answer is based on, e.g. "NORAD 25544", "alert #12", "incident:nudol-2021" */
   sources?: string[];
+  /** Which path answered and why (daily LLM caps; backend/assistant_quota.py). */
+  assistant_quota?: {
+    mode: string;
+    reason: string | null;
+    day_utc: string;
+    site_used: number;
+    site_cap: number;
+    user_used: number;
+    user_cap: number;
+  } | null;
 };
+
+/** One-line note when the offline curated records answered because of a cap or an error. */
+export function assistantQuotaNote(q: AssistantResponse["assistant_quota"]): string | null {
+  if (!q || q.mode !== "offline" || !q.reason || q.reason === "no_llm_key") return null;
+  if (q.reason === "site_daily_cap") return `Today's assistant limit for the site is used up (${q.site_used}/${q.site_cap} model requests, resets 00:00 UTC); answered from the offline curated records.`;
+  if (q.reason === "user_daily_cap") return `Your daily assistant limit is used up (${q.user_used}/${q.user_cap} model requests, resets 00:00 UTC); answered from the offline curated records.`;
+  return "The language model was unavailable; answered from the offline curated records.";
+}
 
 export async function askAssistant(question: string): Promise<AssistantResponse> {
   const token = localStorage.getItem("ephemeris_token");
