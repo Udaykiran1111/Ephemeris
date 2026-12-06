@@ -292,7 +292,10 @@ export async function subscribeToLaunches(email: string, filterType: "all" | "pr
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email, filter_type: filterType, filter_value: filterValue }),
   });
-  if (!res.ok) throw new Error("Subscription failed");
+  if (!res.ok) {
+    const detail = await res.json().then((b) => b?.detail).catch(() => null);
+    throw new Error(typeof detail === "string" ? detail : "Subscription failed");
+  }
   return res.json();
 }
 
@@ -504,7 +507,7 @@ export async function fetchOrbitDetails(entityId: number): Promise<EntityOrbitDe
 }
 
 export async function fetchSystemLogs(): Promise<string[]> {
-  const res = await fetch(`${API_BASE}/entities/stats/system_logs`);
+  const res = await fetch(`${API_BASE}/entities/stats/system_logs`, { headers: authHeaders() });
   if (!res.ok) throw new Error("Failed to fetch system logs");
   return res.json();
 }

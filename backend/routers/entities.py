@@ -4,7 +4,8 @@ import concurrent.futures
 import json
 import math
 from typing import Annotated
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from backend.auth import get_current_user
 from backend.data_scope import SHARED, response_headers, scope_from_request, scoped
 from backend.db import get_pool
 from backend.schemas import EntityOut, LivePositionOut, TleHistoryPointOut
@@ -129,8 +130,8 @@ async def entity_stats_summary(
 
 
 @router.get("/stats/system_logs")
-async def entity_stats_system_logs(actor: str = Query("anonymous")):
-    """Retrieves factual recent database events from audit logs, alerts, cases, and TLE operations."""
+async def entity_stats_system_logs(user: dict = Depends(get_current_user)):
+    """Recent audit, alert and case events. Logged-in users only: it names users, actions and case titles."""
     pool = get_pool()
     async with pool.acquire() as conn:
         audits = await conn.fetch(

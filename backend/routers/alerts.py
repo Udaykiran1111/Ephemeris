@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 
 from backend.alerting.severity import DEFAULT_VISIBLE, LEVELS, RANK, classify
 from backend.audit import log_action
-from backend.auth import require_role
+from backend.auth import decode_token, require_role
 from backend.db import get_pool
 from backend.schemas import AlertOut
 
@@ -145,8 +145,11 @@ async def list_alerts(
                        description=f"Look-back window, default 14 days; {24 * 365 * 30} = all"),
     limit: int = Query(500, ge=1, le=5000),
     actor: str = Query("anonymous"),
+    request: Request = None,
 ):
     levels = severities_at_or_above(min_severity)
+    # Read from the request (not a declared header): the list stays a public route; a valid token only adds names.
+    signed_in = _valid_token(request.headers.get("authorization") if request is not None else None)
     pool = get_pool()
     async with pool.acquire() as conn:
         rows = await conn.fetch(
@@ -164,7 +167,21 @@ async def list_alerts(
             """,
             hours, status, rule, include_suppressed, levels, limit,
         )
-    return [s for s in (_shape(r) for r in rows) if s["severity"] in levels]
+    out = [s for s in (_shape(r) for r in rows) if s["severity"] in levels]
+    if not signed_in:                       # the public list never names analysts
+        for s in out:
+            s["acknowledged_by"] = s["closed_by"] = None
+    return out
+
+
+def _valid_token(authorization: str | None) -> bool:
+    if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
+        return False
+    try:
+        decode_token(authorization[7:])
+        return True
+    except Exception:
+        return False
 
 
 class CloseRequest(BaseModel):

@@ -14,6 +14,15 @@ except ImportError:
     EmailStr = str
 
 from backend.db import get_pool
+from backend import production
+
+
+def _offered() -> None:
+    """E-mail launch alerts collect addresses and need an e-mail sender (Brevo). Not offered on the public
+    deployment unless the owner sets ENABLE_LAUNCH_SUBSCRIPTIONS=true (and updates the privacy page)."""
+    import os
+    if production.is_production() and os.environ.get("ENABLE_LAUNCH_SUBSCRIPTIONS", "").lower() != "true":
+        raise HTTPException(404, "E-mail launch alerts are not offered on this site.")
 
 router = APIRouter(prefix="/subscriptions", tags=["subscriptions"])
 
@@ -26,6 +35,7 @@ class SubscribeRequest(BaseModel):
 
 @router.post("/launches")
 async def subscribe_to_launches(body: SubscribeRequest):
+    _offered()
     if body.filter_type not in ("all", "provider", "vehicle"):
         raise HTTPException(400, "filter_type must be 'all', 'provider', or 'vehicle'")
     if body.filter_type != "all" and not body.filter_value:
@@ -46,11 +56,14 @@ async def subscribe_to_launches(body: SubscribeRequest):
 
     # In production this token goes out via email (see ingestion/subscription_confirm_main.py
     # for the send step); returned here too so the flow is testable without email wired up yet.
+    if production.is_production():
+        return {"status": "pending_confirmation"}          # the token goes out only by e-mail
     return {"status": "pending_confirmation", "confirm_token": token}
 
 
 @router.get("/confirm")
 async def confirm_subscription(token: str = Query(...)):
+    _offered()
     pool = get_pool()
     async with pool.acquire() as conn:
         result = await conn.execute(
