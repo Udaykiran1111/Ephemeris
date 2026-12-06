@@ -65,7 +65,7 @@ dc up -d                                 # + `dc --profile monitors up -d` if mo
 shred -u ~/age.key; unset AGE_KEY_FILE
 ```
 
-After a restore, check `https://$DOMAIN/api/health` and the ingestion status line (section 7 of the deploy doc).
+After a restore, check `https://$DOMAIN/api/health/status` ([MONITORING.md](MONITORING.md)).
 
 ## 3. Restore drill (monthly, and after any change to backup.sh / restore.sh)
 
@@ -107,3 +107,94 @@ seed file.
    backup by hand (`sudo systemctl start ephemeris-backup`). Delete the key copy: `shred -u ~/age.key`.
 
 Time: about 45–60 minutes, most of it creating the VM and the first image build (~10 min on the VM).
+
+## 5. Update to a new release
+
+Images are tagged with `EPHEMERIS_VERSION`, so the previous release's images stay on the VM for a rollback.
+
+```bash
+# laptop: tests + frontend build pass, then
+git tag v2027.01.10 && git archive --format=tar.gz -o ephemeris-v2027.01.10.tar.gz v2027.01.10
+scp -i ~/.ssh/ephemeris_oci ephemeris-v2027.01.10.tar.gz ubuntu@VM:~/releases/
+
+# VM
+sudo systemctl start ephemeris-backup                         # fresh backup first (note its file name)
+grep ^EPHEMERIS_VERSION deploy/.env.production                # note the current version (for a rollback)
+tar -xzf ~/releases/ephemeris-v2027.01.10.tar.gz -C /opt/ephemeris
+sed -i 's/^EPHEMERIS_VERSION=.*/EPHEMERIS_VERSION=v2027.01.10/' deploy/.env.production
+dc build && dc up -d                                          # migrate runs first, then api / scheduler / web
+dc --profile monitors up -d monitors                          # only if monitors are on
+curl -fsS https://$(grep ^DOMAIN= deploy/.env.production | cut -d= -f2)/api/health/status
+```
+
+The release notes say if it contains a migration (`dc run --rm migrate python -m deploy.migrate status` shows it
+before `dc up -d`). Keep the last two releases' images; remove older ones with
+`docker image rm ephemeris-api:<old> ephemeris-web:<old> ephemeris-tools:<old>`.
+
+## 6. Roll back
+
+```bash
+# VM
+tar -xzf ~/releases/ephemeris-<previous>.tar.gz -C /opt/ephemeris
+sed -i 's/^EPHEMERIS_VERSION=.*/EPHEMERIS_VERSION=<previous>/' deploy/.env.production
+dc up -d                         # the previous images still exist: no rebuild
+```
+
+If the failed release applied a migration, the older code may not match the newer schema. Restore the backup
+taken right before the update (section 2, "replace the live database"). Data written since that backup is then
+lost: tell the analysts.
+
+## 7. Clear a scheduler halt
+
+The scheduler halts itself after CelesTrak answers 429 (too many requests) or a real 403. It then makes no
+request until you clear it. Find the cause first.
+
+```bash
+# VM
+dc exec api python -m pipeline.scheduler --status           # shows halted_at and halted_reason
+dc logs --since 24h scheduler | tail -40
+```
+
+- 429 / 403: we asked too often, or CelesTrak is blocking the VM's IP. Wait several hours, and check the
+  CelesTrak site for notices. Do not clear the halt in the same hour.
+- Then clear it:
+
+```bash
+dc exec db psql -U ephemeris -d ephemeris -c "UPDATE ingestion_scheduler SET halted_at = NULL, halted_reason = NULL, updated_at = now(), updated_by = 'owner' WHERE id = 1;"
+```
+
+- Watch the next tick: `dc logs -f scheduler` (Ctrl-C to leave). A stuck "running" row is handled by
+  `dc exec api python -m pipeline.scheduler --recover-stuck` (dry run; add `--apply`); see docs/scheduler.md.
+
+To stop ingestion completely: set `EPHEMERIS_SCHEDULER_ENABLED=false` and run `dc up -d scheduler`.
+
+## 8. Rotate secrets
+
+Generate new values on the VM; never paste them into chat or tickets. Update the password-manager copy of
+`deploy/.env.production` afterwards.
+
+| Secret | How |
+|---|---|
+| `JWT_SECRET` | `openssl rand -base64 48` → edit env → `dc up -d api`. Everyone is logged out. |
+| `POSTGRES_PASSWORD` | `dc exec db psql -U ephemeris -d postgres` → `\password ephemeris` (type the new value twice) → `\q`; put the same value in the env file → `dc up -d` (recreates api, scheduler, migrate settings; backups pick it up on the next run). |
+| `GEMINI_API_KEY` | create a new key in AI Studio, delete the old one there → edit env → `dc up -d api`. |
+| Backup age key | laptop `age-keygen -o new.key` → new `BACKUP_AGE_RECIPIENT` in env. Keep the **old** private key until the last backup made with it has aged out (4 weeks). |
+| Object-storage key | Oracle profile → Customer secret keys → generate new → edit `deploy/rclone/rclone.conf` (`sudo nano`) → run a backup → delete the old key in Oracle. |
+| Analyst password | `dc exec api python -m backend.accounts reset-password NAME` (`disable NAME` for leavers). |
+| SSH key | new key pair on the laptop → append the `.pub` line to `~/.ssh/authorized_keys` on the VM → test login with it → delete the old line. |
+
+If a secret leaked: rotate it first, then check `dc logs api | grep -i login` and the audit log
+(`dc exec db psql -U ephemeris -d ephemeris -c "SELECT occurred_at, actor, action FROM audit_log ORDER BY id DESC LIMIT 50"`).
+
+## 9. VM reclaimed or gone
+
+Oracle can **stop** an Always Free VM that stays mostly idle for 7 days (CPU, network and memory low). It
+can also reclaim capacity, and accounts can be closed.
+
+1. Console → Compute → Instances. If the VM shows **Stopped**, press **Start**. Everything (Docker volumes,
+   certificates, backups) is on the boot volume, and the containers come back by themselves
+   (`restart: unless-stopped`). Check `deploy/status.sh`.
+2. To prevent it, upgrade the account to Pay As You Go: idle reclamation does not apply there, and Always Free
+   resources stay free (DEPLOY_ORACLE.md step 3.9).
+3. If the VM or its boot volume is gone: section 4, "Rebuild from nothing", from the object-storage backup. If
+   the public IP changed (no reserved IP), update the DNS A record first.
