@@ -1,7 +1,10 @@
-# Never ship secrets, environments, data or scratch into the image.
+# Never ship secrets, environments, data or scratch into an image (deploy/*.Dockerfile build from the repo root).
 .env
 **/.env
 .env.*
+**/.env.*
+!**/.env.example
+!deploy/.env.production.example
 .git/
 venv/
 .venv/
@@ -14,14 +17,28 @@ logs/
 tmp/
 _to_delete/
 archive/
+arectretrue/
+design_ref/
+data/
+testpack/
+tests/
+tools/
+docs/
 *.sql.gz
+*.sql.gz.age
 ephemeris_backup*.sql
 *.zip
+*.dump
 project-tree.txt
 structure.txt
-frontend/
-# Database dumps and backups (Step 8b-2)
+# Database dumps and backups
 backups/
 **/backups/
-*.dump
-design_ref/
+deploy/seed/
+# Frontend: sources only (the image runs npm ci and builds itself)
+frontend/dist/
+frontend/dev-fixtures/
+frontend/tsconfig.tsbuildinfo
+frontend/tsc_check.txt
+deploy/rclone
+deploy/backups

@@ -9,3 +9,13 @@
 *.gz binary
 *.sqlite3 binary
 *.pyc binary
+# Files that run on Linux (the VM / containers) keep LF even when checked out on Windows.
+*.sh text eol=lf
+*.sql text eol=lf
+*.py text eol=lf
+Dockerfile text eol=lf
+*.Dockerfile text eol=lf
+deploy/Caddyfile text eol=lf
+deploy/*.yml text eol=lf
+deploy/.env.production.example text eol=lf
+deploy/systemd/* text eol=lf

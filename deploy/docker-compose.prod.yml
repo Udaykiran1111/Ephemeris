@@ -1,0 +1,133 @@
+# Ephemeris production stack for ONE host (Oracle Always Free Arm VM: aarch64, 2 OCPU / 12 GB, Ubuntu).
+# Multi-arch: every image builds for linux/arm64 and linux/amd64 (the laptop rehearsal).
+#
+#   cd ~/ephemeris
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production up -d --build
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production --profile monitors up -d
+#
+# Only Caddy publishes ports (80/443). The database is on an internal network with no route out and no published
+# port. Secrets come only from deploy/.env.production (chmod 600; template: deploy/.env.production.example).
+# Docs: docs/DEPLOY_ORACLE.md, docs/RUNBOOK.md.
+name: ephemeris
+
+x-app: &app
+  image: ephemeris-api:${EPHEMERIS_VERSION:-local}
+  build:
+    context: ..
+    dockerfile: deploy/api.Dockerfile
+  env_file: [.env.production]
+  environment:
+    DATABASE_URL: postgresql://ephemeris:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.production}@db:5432/ephemeris
+    ENV: production
+    EPHEMERIS_DEPLOYMENT: public
+    SEED_DEMO_DATA: "false"
+    ENABLE_BACKGROUND_JOBS: "false"
+    PUBLIC_ORIGIN: https://${DOMAIN:?set DOMAIN in deploy/.env.production}
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  logging: &logging
+    driver: json-file
+    options: {max-size: "10m", max-file: "5"}
+
+services:
+  db:
+    image: ephemeris-db:16
+    build:
+      context: ..
+      dockerfile: deploy/db.Dockerfile
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ephemeris
+      POSTGRES_DB: ephemeris
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in deploy/.env.production}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    shm_size: 256m                               # parallel index builds / VACUUM need more than Docker's 64 MB
+    networks: [dbnet]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ephemeris -d ephemeris"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    logging: *logging
+
+  # One-shot: applies db/migrations in order (deploy/migrate.py) and exits. api, scheduler and monitors wait for it.
+  migrate:
+    <<: *app
+    command: ["python", "-m", "deploy.migrate", "up"]
+    restart: "no"
+    networks: [dbnet]
+    depends_on:
+      db: {condition: service_healthy}
+
+  api:
+    <<: *app
+    networks: [dbnet, edge]                      # edge: Caddy in, and Gemini out (assistant)
+    volumes:
+      - state:/app/state                         # assistant daily-cap counters
+    depends_on:
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  # CelesTrak ingestion: one tick every 30 min at :00/:30 (pipeline/scheduler.py: at most ONE request per tick).
+  # Runs only when EPHEMERIS_SCHEDULER_ENABLED=true AND ingestion_scheduler.enabled AND not halted.
+  # Per-launch feeds additionally need EPHEMERIS_SCHEDULER_LAUNCHES=true.
+  scheduler:
+    <<: *app
+    command: ["python", "-m", "deploy.run_every", "1800", "--align", "--", "python", "-m", "pipeline.scheduler", "--once"]
+    networks: [dbnet, egress]
+    healthcheck: {disable: true}
+    depends_on:
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  # Alert monitors: OFF by default (compose profile). Even when started, a run does nothing unless
+  # EPHEMERIS_MONITORS_ENABLED=true AND monitor_control.enabled (migration 013, created false). Advisory lock;
+  # ledger row per run. No network route out: the monitors only read and write the database.
+  monitors:
+    <<: *app
+    profiles: [monitors]
+    command: ["python", "-m", "deploy.run_every", "1800", "--align", "--", "python", "-m", "backend.monitors", "--once"]
+    networks: [dbnet]
+    healthcheck: {disable: true}
+    depends_on:
+      db: {condition: service_healthy}
+      migrate: {condition: service_completed_successfully}
+
+  web:
+    image: ephemeris-web:${EPHEMERIS_VERSION:-local}
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in deploy/.env.production}
+      CADDY_TLS: ${CADDY_TLS:-}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+      - "${HTTPS_PORT:-443}:443/udp"
+    volumes:
+      - caddy_data:/data                         # certificates: keep this volume across rebuilds
+      - caddy_config:/config
+    networks: [edge]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    depends_on:
+      api: {condition: service_healthy}
+    logging: *logging
+
+networks:
+  dbnet:
+    internal: true                               # no route to the internet; db is reachable only here
+  edge: {}
+  egress: {}
+
+volumes:
+  pgdata:
+  state:
+  caddy_data:
+  caddy_config:

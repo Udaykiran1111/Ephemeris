@@ -42,3 +42,9 @@ design_ref/
 # Plan V2 frontend checks and dev-only screenshot fixtures
 frontend/.check-build/
 frontend/dev-fixtures/
+
+# --- Deployment (deploy/): the real env file, local backups and seeds never enter git ---
+!deploy/.env.production.example
+deploy/backups/
+deploy/seed/
+deploy/rclone/

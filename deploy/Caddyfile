@@ -1,0 +1,44 @@
+# Ephemeris edge: automatic HTTPS for $DOMAIN, the built frontend, and /api/* -> the API (prefix stripped,
+# the same contract as the Vite dev proxy). Environment placeholders are substituted before parsing:
+#   DOMAIN     the public host name (A record -> the VM)
+#   CADDY_TLS  empty in production (Let's Encrypt); "tls internal" for the local rehearsal
+{
+	admin off
+}
+
+{$DOMAIN} {
+	{$CADDY_TLS}
+	encode zstd gzip
+
+	# Security headers on every response (static files and API). CSP: scripts, styles, fonts and API calls only
+	# from this origin; images also from https: (news thumbnails, NASA APOD, the jsdelivr Earth texture); inline
+	# style attributes are needed by React; no framing anywhere.
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Cross-Origin-Opener-Policy "same-origin"
+		-Server
+	}
+
+	handle_path /api/* {
+		# Interactive API docs are not served (also disabled in the API itself when ENV=production).
+		@apidocs path /docs /docs/* /redoc /openapi.json
+		respond @apidocs 404
+		reverse_proxy api:8000
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	log {
+		output stdout
+		format json
+	}
+}
