@@ -12,18 +12,11 @@ services:
       - "127.0.0.1:5435:5432"
     volumes:
       - ephemeris_pgdata:/var/lib/postgresql/data
-      # Init scripts run in name order ONLY when the data volume is empty (fresh
-      # install). Existing databases must have migrations applied explicitly.
-      # Data actions (e.g. 003b_quarantine_*) are deliberately not mounted.
-      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
-      - ./db/migrations/002_add_satcat_columns.sql:/docker-entrypoint-initdb.d/02_add_satcat_columns.sql:ro
-      - ./db/migrations/003_omm_elements_and_ingestion_runs.sql:/docker-entrypoint-initdb.d/03_omm_elements_and_ingestion_runs.sql:ro
-      - ./db/migrations/003b_element_set_quarantine.sql:/docker-entrypoint-initdb.d/03b_element_set_quarantine.sql:ro
-      - ./db/migrations/004_alert_severity_and_lifecycle.sql:/docker-entrypoint-initdb.d/04_alert_severity_and_lifecycle.sql:ro
-      - ./db/migrations/005_suppress_reason_synthetic.sql:/docker-entrypoint-initdb.d/05_suppress_reason_synthetic.sql:ro
-      - ./db/migrations/006_suppress_reason_invalid_elements.sql:/docker-entrypoint-initdb.d/06_suppress_reason_invalid_elements.sql:ro
-      - ./db/migrations/007_plan_trajectories_and_screens.sql:/docker-entrypoint-initdb.d/07_plan_trajectories_and_screens.sql:ro
-      - ./db/migrations/008_ingestion_scheduler.sql:/docker-entrypoint-initdb.d/08_ingestion_scheduler.sql:ro
+      # No init scripts (they stopped at 008 and silently left a new volume behind). A new database is
+      # brought up to date by the migration runner, which applies 001 (db/schema.sql) .. 013 in order:
+      #   DATABASE_URL=postgresql://ephemeris:ephemeris@127.0.0.1:5435/ephemeris python -m deploy.migrate up
+      # It refuses out-of-order histories and never runs the one-time data actions (00x_data_*, 003b_quarantine_*).
+      # The live laptop database is migrated only by hand, after a dump and owner approval (docs/PLAN_AND_STATE.md § 4).
 
 volumes:
   ephemeris_pgdata:
