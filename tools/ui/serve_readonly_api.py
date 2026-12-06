@@ -10,6 +10,9 @@
   reports, subscriptions, correlate, mission, lookangle.
 * The audit writer (backend/audit.py), which read endpoints call on every request, is replaced by a no-op
   in this process only (see build_app). Backend code is unchanged.
+* --scratch-db NAME (QA only): connect to a scratch database instead (name must match SCRATCH_DB, never the
+  live `ephemeris`); that pool is NOT read-only, so Plan screens/sweeps and test monitor records can be written
+  there. The live database is never written either way.
 * GET /entities/{id}/orbit_details makes no outbound request since Part A (SATCAT from satcat_staging only).
   Its incident lookup (local RAG store) is replaced by "no incident" in this process, so no embedding model
   is loaded or downloaded.
@@ -27,9 +30,18 @@ import sys  # noqa: E402
 from contextlib import asynccontextmanager  # noqa: E402
 
 BLOCKED_PATHS: tuple = ()          # nothing refused since Part A (orbit_details is local-only)
+SCRATCH_DB = re.compile(r"^ephemeris_(scratch_[a-z0-9_]+|seed_verify)$")
 
 
-def build_app():
+def scratch_url(live_url: str, name: str) -> str:
+    """The live URL with its database name swapped for a scratch one; refuses anything else."""
+    if not SCRATCH_DB.match(name or ""):
+        raise SystemExit(f"refused: {name!r} is not a scratch database name")
+    base, _, _db = live_url.rpartition("/")
+    return f"{base}/{name}"
+
+
+def build_app(scratch_db: str | None = None):
     import asyncpg
     from fastapi import FastAPI, Request
     from fastapi.middleware.gzip import GZipMiddleware
@@ -42,15 +54,21 @@ def build_app():
     @asynccontextmanager
     async def lifespan(app):
         resolve_jwt_secret()
-        db._pool = await asyncpg.create_pool(load_settings().database_url, min_size=1, max_size=6,
-                                             server_settings={"default_transaction_read_only": "on"})
+        url = load_settings().database_url
+        if scratch_db:
+            url = scratch_url(url.split("?")[0], scratch_db)
+        db._pool = await asyncpg.create_pool(url, min_size=1, max_size=6, server_settings=(
+            {} if scratch_db else {"default_transaction_read_only": "on"}))
         async with db.get_pool().acquire() as conn:
-            assert await conn.fetchval("SHOW transaction_read_only") == "on"
+            if scratch_db:
+                assert await conn.fetchval("SELECT current_database()") == scratch_db
+            else:
+                assert await conn.fetchval("SHOW transaction_read_only") == "on"
             await data_scope.initialise(conn)
             refusals = await data_scope.deployment_check(conn)
         if refusals:
             raise data_scope.PrivateDataError("deployment refused: " + "; ".join(refusals))
-        print("[readonly-api] pool read-only; routers: entities alerts auth launches plan ingestion catalog", flush=True)
+        print(f"[readonly-api] pool {'SCRATCH ' + scratch_db + ' (writable)' if scratch_db else 'read-only'}; routers: entities alerts auth launches plan ingestion catalog", flush=True)
         yield
         await db.close_pool()
 
@@ -90,8 +108,12 @@ def main(argv=None) -> int:
     import uvicorn
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--scratch-db", default=None, help="scratch database name (writable); never the live one")
     args = ap.parse_args(argv)
-    uvicorn.run(build_app(), host="127.0.0.1", port=args.port, log_level="warning")
+    if args.scratch_db:
+        if not SCRATCH_DB.match(args.scratch_db):                   # refuse a bad name before anything starts
+            raise SystemExit(f"refused: {args.scratch_db!r} is not a scratch database name")
+    uvicorn.run(build_app(args.scratch_db), host="127.0.0.1", port=args.port, log_level="warning")
     assert "backend.main" not in sys.modules and "backend.seed_ops" not in sys.modules
     return 0
 
