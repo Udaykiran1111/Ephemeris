@@ -70,6 +70,17 @@ def validate_records(records: list[dict], *, now: datetime | None = None,
     return report
 
 
+# Migration 012: raw_payload is nullable and new OMM rows store NULL there (it was a byte-identical copy of omm).
+# Checked per write, so the same code runs before 012 (NOT NULL: keep writing the copy) and after it.
+RAW_PAYLOAD_NULLABLE_SQL = ("SELECT is_nullable = 'YES' FROM information_schema.columns "
+                            "WHERE table_name = 'tle_history' AND column_name = 'raw_payload'")
+
+
+async def raw_payload_for_omm(conn: Any) -> str:
+    """SQL expression for raw_payload in an OMM insert: NULL after 012, else the copy of omm ($3)."""
+    return "NULL" if await conn.fetchval(RAW_PAYLOAD_NULLABLE_SQL) else "$3::jsonb"
+
+
 CONFIRM_COLUMN_SQL = ("SELECT count(*) FROM information_schema.columns WHERE table_name = 'tle_history' "
                       "AND column_name = 'celestrak_confirmed_at'")
 CONFIRM_SQL = """
@@ -92,6 +103,7 @@ async def write_validated(conn: Any, valid: list[ValidatedRecord], *, source: st
     from ingestion.normalize import _classify_object_type
 
     skipped: list[tuple[int, datetime]] = []
+    raw_expr = await raw_payload_for_omm(conn)
     async with conn.transaction():
         entity_rows = await conn.fetch(
             """
@@ -121,7 +133,7 @@ async def write_validated(conn: Any, valid: list[ValidatedRecord], *, source: st
                     inclination_deg, eccentricity, raan_deg, arg_perigee_deg, mean_anomaly_deg,
                     mean_motion_rev_per_day, bstar, apogee_km, perigee_km, source, raw_payload)
                 VALUES ($1, $2, NULL, NULL, 'OMM', $3::jsonb,
-                        $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $3::jsonb)
+                        $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, """ + raw_expr + """)
                 ON CONFLICT (entity_id, epoch) DO NOTHING
                 """,
                 ids[r.norad_id], r.epoch, json.dumps(r.omm),

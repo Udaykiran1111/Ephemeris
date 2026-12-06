@@ -86,3 +86,46 @@ cores: 1-h sweep ≈ 30 s, 4-h ≈ 70 s with 2 workers; the V1 test file ≈ 125
 - V1: concurrency 1 on public (constant `V1_CONCURRENCY = 2` today), ≤ 120 points, and fix the per-sample
   rebuild before opening V1 publicly; until then state "V1 screens can take up to 3 minutes".
 - Postgres: `shared_buffers = 1GB`, `effective_cache_size = 4GB`, `work_mem = 16MB`; the whole DB (≈ 1 GB) fits in cache.
+
+## 3. Disk: size, growth, 200 GB block volume, migration 012
+
+**Now:** live 1,088 MB (`pg_database_size`; scratch restore 989 MB, the rest is bloat). `tle_history` 919 MB of it
+(828 MB heap+TOAST, 91 MB indexes) for 1,018,309 element sets (380,344 OMM, 637,965 legacy TLE). Dump 819 MB plain,
+139 MB gzip; it was 503 MB on 2026-11-27, i.e. +35 MB/day.
+
+**Ingestion (ledger, successful normalize runs since 2026-11-27):** `active` 35 runs, 7,354 rows inserted per run;
+debris groups 74–1,157 per run (daily); `planet` 11; the 15 launch feeds 272 per run (45 runs) ≈ 1.4k rows/day.
+Observed total over the last 10 days: 310,057 rows = **31k rows/day** (laptop, with gaps and the 12-03 outage).
+An always-on VM runs `active` up to 8×/day; new epochs are bounded by what CelesTrak publishes, so the upper
+estimate is ≈ 60k rows/day (includes the republished duplicate sets, docs/iss_duplicate_element_sets.md).
+
+**Cost per OMM row:** 1,246 B (row + TOAST) + ≈ 93 B indexes ≈ 1.34 KB. `raw_payload` is 545 B of it and is
+byte-identical to `omm` in all 380,344 OMM rows; nothing reads it.
+
+| | Without 012 | With 012 |
+|---|---|---|
+| New OMM row (measured on scratch through `write_validated`) | 1,243 B | 699 B (−44 %) |
+| Indexes on `tle_history` | 95.2 MB (4) | 63.0 MB (3): −32 MB at once |
+| Growth at 31k rows/day | ≈ 1.25 GB/month | ≈ 0.70 GB/month |
+| Growth at 60k rows/day (always-on upper) | ≈ 2.4 GB/month | ≈ 1.4 GB/month |
+| 200 GB block volume full after (DB only, upper rate) | ≈ 7 years | ≈ 12 years |
+
+Existing copies (≈ 207 MB) are not reclaimed: 012 changes no row. A gzip dump is ≈ 13 % of the DB, so seven daily
+dumps kept on the same volume take about as much as the DB itself: with them, ≈ 3.5 years without 012 and ≈ 6 with it.
+**Verdict:** disk is not the constraint either way; 012 is still worth applying because it nearly halves growth,
+dump size and restore time and keeps more of the table in the VM's RAM, at no data risk. Not urgent.
+
+**012 as written** (`db/migrations/012_storage_trims.sql`, `.down.sql`): `raw_payload` DROP NOT NULL (with a
+column comment) and DROP INDEX `idx_tle_entity_epoch` (duplicate of the unique `(entity_id, epoch)` index, which
+the planner already uses backwards: "Index Only Scan Backward using tle_history_entity_id_epoch_key", 1.3 ms).
+Refuses if already applied or if the unique index is missing. The pipeline (`normalize_omm.raw_payload_for_omm`,
+also used by `spacetrack_gp`) writes NULL only once the column is nullable, so the same code is correct before and
+after 012. Down: copies `omm` back into the NULL rows (the bytes the column always held), restores NOT NULL and the
+index.
+
+**Scratch test** (`ephemeris_scratch_012`): before 1,037,906,403 B DB / 963,207,168 B table / 95,166,464 B indexes,
+4 indexes, NOT NULL → after up 1,005,760,995 / 931,061,760 / 63,021,056, 3 indexes, nullable, schema_migrations 012;
+re-applying refused; down → exactly the before sizes; re-up → the after sizes. Insert before 012 keeps the copy;
+after 012 writes NULL with `omm` intact; down with a committed post-012 row refilled it (1 row) and left 0 NULLs and
+0 mismatches. Not applied to live. Applying on live: fresh dump first (standing rule 4), then
+`docker exec -i ephemeris1-db psql -U ephemeris -d ephemeris -v ON_ERROR_STOP=1 < db/migrations/012_storage_trims.sql`.

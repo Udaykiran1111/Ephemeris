@@ -108,7 +108,7 @@ INSERT INTO tle_history (
     entity_id, epoch, line1, line2, element_format, omm,
     inclination_deg, eccentricity, raan_deg, arg_perigee_deg, mean_anomaly_deg,
     mean_motion_rev_per_day, bstar, apogee_km, perigee_km, source, raw_payload)
-VALUES ($1, $2, NULL, NULL, 'OMM', $3::jsonb, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'space-track', $3::jsonb)
+VALUES ($1, $2, NULL, NULL, 'OMM', $3::jsonb, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'space-track', {raw})
 ON CONFLICT (entity_id, epoch) DO NOTHING
 """
 
@@ -135,12 +135,14 @@ async def write_merge(conn: Any, plan: MergePlan) -> int:
         return 0
     if await conn.fetchval(BOUNDARY_VIEWS_SQL) != 2:
         raise RuntimeError("Space-Track rows may only be written after migration 010 (private-data views)")
+    from pipeline.normalize_omm import raw_payload_for_omm      # migration 012: NULL raw_payload once nullable
+    insert_sql = INSERT_SQL.format(raw=await raw_payload_for_omm(conn))
     inserted = 0
     async with conn.transaction():
         for entity_id, r in plan.inserts:
             e = r.elements
             status = await conn.execute(
-                INSERT_SQL, entity_id, r.epoch, json.dumps(r.omm),
+                insert_sql, entity_id, r.epoch, json.dumps(r.omm),
                 e["inclination_deg"], e["eccentricity"], e["raan_deg"], e["arg_perigee_deg"],
                 e["mean_anomaly_deg"], e["mean_motion_rev_per_day"], e["bstar"], e["apogee_km"], e["perigee_km"])
             if status.endswith(" 1"):
