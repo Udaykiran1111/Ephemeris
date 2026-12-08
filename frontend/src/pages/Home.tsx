@@ -1,3 +1,4 @@
+import BrandMark from "../components/BrandMark";
 import { OPEN_ACCESS } from "../lib/authMode";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -88,8 +89,7 @@ export default function Home() {
     <div className={`lp-root${prefersReducedMotion() ? " lp-root--still" : ""}`}>
       <nav className="lp-bar" aria-label="Main">
         <Link to="/" className="lp-brand" aria-label="Ephemeris home">
-          <img src="/logo2-mark.png" alt="" />
-          <img src="/name1.png" alt="Ephemeris" />
+          <BrandMark size={24} withWordmark />
         </Link>
         <div className="lp-bar__links">
           {showNews && <a href="#news">News</a>}

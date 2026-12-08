@@ -1,3 +1,4 @@
+import BrandMark from "../components/BrandMark";
 import { Link } from "react-router-dom";
 import { ReactNode } from "react";
 
@@ -8,7 +9,7 @@ export default function StubPage({ title, children }: { title: string; children:
         <Link to="/" className="mb-10 flex items-center gap-2 w-fit" aria-label="Ephemeris home">
           
 
-          <img src="/logo2-mark.png" alt="" className="h-6 w-6 object-contain" />
+          <BrandMark size={22} withWordmark />
         </Link>
         <Link to="/" className="text-muted text-sm hover:text-white">&larr; Back home</Link>
         <h1 className="text-3xl font-bold mt-6 mb-6">{title}</h1>

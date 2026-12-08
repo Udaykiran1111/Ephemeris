@@ -10,7 +10,17 @@ Written for the owner, in plain language. Details are in the linked documents.
   for other visitors. Owner login only with `AUTH_MODE=login` (local). Anonymous abuse limits per IP, per
   browser and globally. Needs migration 015 on the VM (`deploy.migrate up`); not applied to the live laptop DB.
   Smoke test: `--open-access` (26/26 on scratch). Details: docs/security_audit.md "Open access re-run".
-- Not started yet: developer page, Plan visuals, logo (S5 phases 2, 4, 5).
+
+**2026-12-08, session S5 phases 2, 4, 5:**
+- Developer page at `/developer` (footer and landing links): bio, three links, e-mail assembled in the browser,
+  owner photo (480 px WebP, 9 KB), independence and not-safety-of-life line. No form, tracking or third-party script.
+- Plan tab charts (SVG, no library): ground track with encounter markers, altitude/speed, encounter timeline,
+  closest objects, unresolved reasons; V2 adds the liftoff x T+ heatmap. Tier hatches plus text, data tables as
+  text alternatives, never green. API gained additive `track` and `heatmap` fields only.
+- Logo: one original SVG mark (planet, orbit, tracked object) and an Inter 600 wordmark on every top bar, the
+  developer page and an SVG favicon. The owner's `devloper/eplogo2.png` (reads "EPEMERIS", no font file or
+  name found) was not used; no font is bundled beyond Inter (SIL OFL). Old PNG logos are kept but unused
+  (`logo1.jpg` stays as the apple-touch icon).
 
 **2026-12-08, session S5 phase 3 (real OEM support):**
 - OEM files in EME2000 (J2000) are accepted and converted to TEME (checked to 1–2 m in LEO against the astropy
@@ -149,6 +159,9 @@ computes a collision probability. The `/scope` page ("What Ephemeris is — and 
 | Docs: DEPLOY_ORACLE, RUNBOOK, LAUNCH_CHECKLIST, scope / terms / privacy pages | **pass** |
 
 ## What the owner still has to do
+
+00. **Logo and font.** If you want your own lettering, send the font name and its licence (OFL or similar can
+   be self-hosted) or an SVG of the corrected wordmark; `devloper/eplogo2.png` spells "EPEMERIS".
 
 0. **Open access decision.** The public build now defaults to open access (no accounts). To keep invitation-only
    accounts instead, set `AUTH_MODE=login` in `deploy/.env.production` and build with `VITE_AUTH_MODE=login`.

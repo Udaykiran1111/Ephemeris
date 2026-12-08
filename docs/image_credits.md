@@ -11,6 +11,7 @@ no third-party photos, logos or text are used. `tests/test_landing_budget.py` fa
 | `textures/earth_night_1024.jpg`, `earth_night_4096.jpg`, `earth_night_8192.jpg` | Earth at night (city lights) | NASA Black Marble 2016, `BlackMarble_2016_3km.jpg` from https://assets.science.nasa.gov/content/dam/science/esd/eo/images/imagerecords/144000/144898/ (sha256 `230aac44…6725`), resized | NASA imagery, not subject to US copyright. Credit: "NASA Earth Observatory" (Suomi NPP VIIRS). Also used as the Login page background. |
 | `logo1.jpg`, `logo2.png`, `logo2-mark.png`, `name1.png`, `name2.png`, `name3.png`, `favicon.svg` | Ephemeris mark and wordmark | Project's own artwork | © Ephemeris project. Not for reuse outside this project. |
 | `developer/uday-kiran.webp` | Portrait on /developer | The owner's own photo (`devloper/IMG_1705.png`, cropped square, 480 px, WebP) | © Uday Kiran. Not for reuse. |
+| `brand/ephemeris-mark.svg`, `brand/ephemeris-logo.svg`, `brand/favicon.svg` | Ephemeris mark (planet, orbit, tracked object) and wordmark, S5.5 | Project's own artwork, drawn as SVG for this project; wordmark set in Inter (SIL OFL 1.1) | © Ephemeris project. Not for reuse outside this project. |
 | `world.png` | Flat world map | **Origin not recorded** | Used only by `IssOrbitWidget`, which no page renders. Do not ship it on a page until its source and licence are confirmed. |
 
 Retired (moved to `_to_delete/step12/`, not shipped): `earth_day_bmng_200412_4096.jpg`,

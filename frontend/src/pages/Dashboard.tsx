@@ -1,3 +1,4 @@
+import BrandMark from "../components/BrandMark";
 import { OPEN_ACCESS } from "../lib/authMode";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -453,8 +454,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
         {/* Top-left: own mark and data-scope label */}
         <div className="absolute left-6 top-5 z-30 flex items-center gap-3 select-none">
           <Link to="/" className="flex items-center gap-2 hover:opacity-85" aria-label="Ephemeris home">
-            <img src="/logo2-mark.png" alt="" className="h-4 w-auto object-contain" />
-            <img src="/name1.png" alt="Ephemeris" className="h-4 w-auto max-w-[130px] object-contain" />
+            <BrandMark size={18} withWordmark />
           </Link>
           <span className="text-[9.5px] uppercase tracking-[0.18em] text-emerald-400/80">Public orbital data only</span>
         </div>

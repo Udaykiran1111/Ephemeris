@@ -1,3 +1,4 @@
+import BrandMark from "../components/BrandMark";
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import { API_BASE } from "../lib/apiBase";
@@ -32,7 +33,7 @@ export default function Login() {
 
   return <main className="login-page">
     <div className="login-page__veil" />
-    <Link to="/" aria-label="Return to Ephemeris home" className="login-brand"><img src="/logo2-mark.png" alt="" className="brand-mark" /><img src="/name1.png" alt="Ephemeris" className="brand-name" /></Link>
+    <Link to="/" aria-label="Return to Ephemeris home" className="login-brand"><BrandMark size={30} withWordmark /></Link>
     <section className="login-card">
       <p className="home-eyebrow">Secure workspace</p>
       <h1>REQUEST ACCESS</h1>
