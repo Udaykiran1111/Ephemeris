@@ -4,6 +4,15 @@ Written for the owner, in plain language. Details are in the linked documents.
 
 ## What changed since 2026-12-06
 
+**2026-12-08, later (session S4):**
+- The ISS errors were compared with the radius radius-v3 gives a 400–800 km payload of the same age. All age
+  bins are covered, so no change to radius-v3 is proposed. Table under "Known limitations".
+- Cutover notes were added to `docs/DEPLOY_ORACLE.md` ("Go-live order", free DuckDNS/sslip.io host name, seed
+  rebuilt on deploy day, step 10a smoke test) and `docs/RUNBOOK.md` (10 the VM scheduler's first 24 h, 11 retire
+  the laptop task `Ephemeris\IngestionTick`, 12 smoke test failed).
+
+**2026-12-08 (session S3, the security, accuracy and smoke-test session):**
+
 - **Security Medium findings fixed** (`docs/security_audit.md`, status table):
   - an over-long password now gets a plain 401, not a server error;
   - saved screens are **personal**, like sweeps: others get 404;
@@ -80,6 +89,19 @@ computes a collision probability. The `/scope` page ("What Ephemeris is — and 
   the 18th Space Defense Squadron.
 - **The screening radius is a judgement.** radius-v3 = max(75 km, 2 × q99 + 8 km). The factor and margin are
   chosen, not derived from a validated error model.
+- **ISS errors vs the radius for 400–800 km payloads** (`docs/accuracy_iss_report.md`): every age bin is covered.
+
+  | Age bin | ISS q99 | Payload radius (radius-v3) | Covered | Margin |
+  |---|---|---|---|---|
+  | 0–6 h | 1.45 km | 75 km | yes | 73.5 km |
+  | 6 h–1 d | 1.73 km | 75 km | yes | 73.3 km |
+  | 1–3 d | 3.45 km | 352 km (over the 300 km cap: unresolved) | yes (no radius applied) | — |
+  | 3–7 d | 31.2 km | 1,691 km (unresolved) | yes (no radius applied) | — |
+  | 7–14 d | 162.4 km | 5,940 km (unresolved) | yes (no radius applied) | — |
+
+  A payload at that height is screened with a radius only up to 1 day old, and there the radius is the 75 km floor
+  against an ISS error under 2 km. One caution: at 0–6 h the ISS's q99 (1.45 km) is slightly above the table's
+  own payload q99 (1.37 km). The floor covers it 50 times over.
 - **The accuracy check covers one object.** radius-v3 gives the ISS no radius at all (crewed stations are
   unresolved). Its own errors would stay inside the 75 km floor up to 7 days but **exceed it from about 9.9
   days** (q99 162 km at 7–14 days). For ordinary LEO payloads the table radius is already over the 300 km cap
@@ -112,8 +134,9 @@ computes a collision probability. The `/scope` page ("What Ephemeris is — and 
 1. **Oracle account and VM.** Create the Oracle Cloud account and an Always Free Ampere A1 VM (2 OCPU / 12 GB,
    Ubuntu 24.04 aarch64), following `docs/DEPLOY_ORACLE.md` steps 1–6, including "Instance metadata service:
    Version 2 only" in step 3.
-2. **Domain.** Register or choose a domain and point an A record at the VM's reserved IP (DEPLOY_ORACLE step 7).
-   Caddy then gets the TLS certificate automatically.
+2. **Domain or free host name.** Either point a domain's A record at the VM's reserved IP, or, for the first
+   deployment, use a free DuckDNS or sslip.io name (DEPLOY_ORACLE step 5, "No domain yet"). Caddy gets the
+   TLS certificate automatically either way.
 3. **age backup key.** Generate the age key pair on your own computer. Put only the public recipient (`age1…`) in
    the VM's env file. Keep the private key **off the VM**, in two safe places (RUNBOOK, backups).
 4. **First analyst.** Create the first analyst account on the VM with `python -m backend.accounts create …`
@@ -121,7 +144,14 @@ computes a collision probability. The `/scope` page ("What Ephemeris is — and 
 5. **Pay As You Go decision.** Decide whether to upgrade the Oracle account to Pay As You Go. It costs nothing at
    Always Free usage, but it protects an idle Always Free VM from reclamation and improves A1 capacity
    availability. It also means a card on file that could be charged if non-free resources are created.
-6. **Before launch:**
+6. **Go live in the documented order** (DEPLOY_ORACLE "Go-live order"):
+   - rebuild and verify the seed that day;
+   - deploy;
+   - smoke test with `--base-url` (temporary `smoke` account, then disable it);
+   - first analyst;
+   - scheduler on, then disable the laptop task `Ephemeris\IngestionTick` after the VM's first good fetch;
+   - monitors, then announce.
+7. **Before launch:**
    - run `deploy/smoke_test.sh --base-url https://<domain>` from the laptop (then with `--allow-writes --user
      <analyst>`), `deploy.check` and the restore drill on the VM (`deploy/rehearsal.md`); or free about 6 GB of
      RAM for the local Docker rehearsal;
