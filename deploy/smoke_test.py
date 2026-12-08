@@ -1,6 +1,21 @@
-"""Smoke test of the running production stack (the laptop rehearsal: deploy/rehearse.sh up). One line per check.
+"""Smoke test of the running production stack. One line per check.
 
-    deploy/smoke_test.sh            (= python -m deploy.smoke_test)
+    deploy/smoke_test.sh            (= python -m deploy.smoke_test): the laptop rehearsal (deploy/rehearse.sh up)
+    deploy/smoke_test.sh --base-url https://ephemeris.example.org [options]: any running deployment, over HTTP only
+
+REMOTE MODE (--base-url; see remote_main and deploy/rehearsal.md "Smoke test against any URL"):
+* default: read-only checks only. Health and status line, 401s without a token, docs disabled, CORS, the edge
+  headers (skip with --no-edge when talking to the API directly), a route budget and the per-IP limit (skip with
+  --skip-limits; they block your IP for up to a minute). Read-only means no request that can write: no login,
+  no sweep; refused requests (401, 404, 429) write nothing.
+* --allow-writes --user NAME (password from SMOKE_PASSWORD or a prompt): the SAFE write checks, which add only
+  audit rows, failed-login counts and one saved sweep for that user: "alice" cannot log in, analyst login,
+  8 h sweep refused, one 2 h sweep accepted and finished, a second one refused, the per-user limit.
+* --lockout (with --allow-writes): 5 wrong passwords lock that account for LOGIN_LOCKOUT_MINUTES (15).
+What remote mode cannot check (run these on the VM itself, DEPLOY_ORACLE / RUNBOOK): deploy.check, rows added at
+startup, scheduler and monitors silent, backup and restore drill.
+
+REHEARSAL MODE (no --base-url):
 
 Talks to https://localhost:8443 through Caddy (TLS verified against Caddy's local CA), and to the containers with
 `docker compose -p ephemeris-rehearsal`. Writes only to the rehearsal database. No external network calls: the
@@ -8,6 +23,8 @@ scheduler probe runs on the internal network against a recording mock proxy.
 """
 from __future__ import annotations
 
+import argparse
+import getpass
 import json
 import os
 import subprocess
@@ -117,7 +134,8 @@ def main() -> int:
     auth = {"Authorization": f"Bearer {token}"}
     traj = json.loads((ROOT / "testpack/v2/v2_valid_550km_2h.json").read_text(encoding="utf-8"))
     w = traj["valid_liftoff_window_utc"]
-    r = c.post("/api/plan/v2/sweeps", headers=auth, json={"name": "smoke", "trajectory": traj,
+    wide = {**traj, "valid_liftoff_window_utc": {**w, "end": w["start"].replace("T00:00:00", "T08:00:00")}}
+    r = c.post("/api/plan/v2/sweeps", headers=auth, json={"name": "smoke", "trajectory": wide,
                                                           "window_start_utc": w["start"],
                                                           "window_end_utc": w["start"].replace("T00:00:00", "T08:00:00")})
     check("8 h window refused (public limit 4 h)", r.status_code == 422 and "4 h" in r.text, f"{r.status_code} {r.text[:120]}")
@@ -131,7 +149,7 @@ def main() -> int:
     status, t0 = None, time.time()
     while job and time.time() - t0 < 600:
         s = c.get(f"/api/plan/v2/sweeps/{job}", headers=auth).json()
-        status = s.get("status")
+        status = (s.get("status") or "").lower()
         if status not in ("queued", "running"):
             break
         time.sleep(3)
@@ -213,5 +231,141 @@ def main() -> int:
     return 1 if failed else 0
 
 
+# ---------------------------------------------------------------------------------------------- remote mode
+PROTECTED = (("GET", "/cases"), ("GET", "/plan/v2/saved-sweeps"), ("POST", "/assistant/ask"),
+             ("GET", "/entities/stats/system_logs"), ("POST", "/alerts/1/acknowledge"))
+
+
+def parse_remote_args(argv: list[str]) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(prog="deploy/smoke_test.sh", description="Smoke test against any base URL.")
+    ap.add_argument("--base-url", required=True, help="e.g. https://ephemeris.example.org or http://127.0.0.1:8020")
+    ap.add_argument("--api-prefix", default="/api", help="'/api' behind Caddy (default); '' when talking to the API directly")
+    ap.add_argument("--origin", help="the site's own origin for the CORS check (default: the base URL's)")
+    ap.add_argument("--no-edge", action="store_true", help="skip the Caddy header checks (direct API)")
+    ap.add_argument("--skip-limits", action="store_true", help="skip the rate-limit checks (they block your IP ~1 min)")
+    ap.add_argument("--expect-scheduler", choices=("on", "off"), help="also require 'scheduler on|off' in the status line")
+    ap.add_argument("--allow-writes", action="store_true", help="also run the safe write checks (needs --user)")
+    ap.add_argument("--user", help="analyst account for the write checks (password: SMOKE_PASSWORD or a prompt)")
+    ap.add_argument("--lockout", action="store_true", help="with --allow-writes: lock --user for 15 min on purpose")
+    ap.add_argument("--ca", help="CA bundle for TLS verification (default: the system store)")
+    ap.add_argument("--sweep-timeout", type=int, default=600)
+    a = ap.parse_args(argv)
+    if a.allow_writes and not a.user:
+        ap.error("--allow-writes needs --user")
+    if a.lockout and not a.allow_writes:
+        ap.error("--lockout needs --allow-writes")
+    a.base_url = a.base_url.rstrip("/")
+    a.api_prefix = ("/" + a.api_prefix.strip("/")) if a.api_prefix.strip("/") else ""
+    if not a.origin:
+        u = httpx.URL(a.base_url)
+        a.origin = f"{u.scheme}://{u.host}" + (f":{u.port}" if u.port else "")
+    return a
+
+
+def remote_main(argv: list[str], client: httpx.Client | None = None, password: str | None = None) -> int:
+    a = parse_remote_args(argv)
+    c = client or httpx.Client(base_url=a.base_url, verify=a.ca or True, timeout=30)
+    api = a.api_prefix
+    mode = "read-only" + (" + safe writes" if a.allow_writes else "") + (" + lockout" if a.lockout else "")
+    print(f"[smoke] {a.base_url}  api prefix '{api}'  ({mode})", flush=True)
+
+    # 1. health and status line
+    r = c.get(f"{api}/health")
+    check("health OK", r.status_code == 200 and r.json().get("status") == "ok" and r.json().get("db") == "ok", r.text[:80])
+    r = c.get(f"{api}/health/status")
+    line = r.text.strip()
+    ok = r.status_code == 200 and line.startswith("ephemeris ") and " | " in line and "FAIL" not in line.split("|")[0]
+    if a.expect_scheduler:
+        ok = ok and f"scheduler {a.expect_scheduler}" in line
+    check("status line", ok, line[:140])
+
+    # 2. protected routes without a token (refused before anything is written)
+    for method, path in PROTECTED:
+        r = c.request(method, api + path, json={})
+        check(f"401 without token: {method} {path}", r.status_code == 401, str(r.status_code))
+
+    # 3. docs disabled, CORS, edge headers
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        r = c.get(api + path)
+        check(f"docs disabled: {api}{path}", r.status_code == 404, str(r.status_code))
+    pre = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization,content-type"}
+    ok_o = c.options(f"{api}/auth/login", headers={"Origin": a.origin, **pre})
+    bad_o = c.options(f"{api}/auth/login", headers={"Origin": "https://evil.example", **pre})
+    check(f"CORS: {a.origin} allowed, other origin not",
+          ok_o.headers.get("access-control-allow-origin") == a.origin and "access-control-allow-origin" not in bad_o.headers,
+          f"own={ok_o.headers.get('access-control-allow-origin')} other={bad_o.headers.get('access-control-allow-origin')}")
+    if not a.no_edge:
+        h = c.get("/").headers
+        csp = h.get("content-security-policy", "")
+        check("security headers (HSTS, CSP frame-ancestors 'none', nosniff, DENY, referrer, no Server)",
+              "max-age=31536000" in h.get("strict-transport-security", "") and "frame-ancestors 'none'" in csp
+              and h.get("x-content-type-options") == "nosniff" and h.get("x-frame-options") == "DENY"
+              and h.get("referrer-policy") == "strict-origin-when-cross-origin" and "server" not in h,
+              f"server={h.get('server')}")
+
+    # 4. safe writes (explicit flag only)
+    if a.allow_writes:
+        pw = password if password is not None else (os.environ.get("SMOKE_PASSWORD") or getpass.getpass(f"password for {a.user}: "))
+        r = c.post(f"{api}/auth/login", json={"username": "alice", "password": "alice123"})
+        check("alice cannot log in", r.status_code == 401, str(r.status_code))
+        r = c.post(f"{api}/auth/login", json={"username": a.user, "password": pw})
+        token = r.json().get("access_token") if r.status_code == 200 else None
+        check(f"analyst login ({a.user})", bool(token), str(r.status_code))
+        if token:
+            auth = {"Authorization": f"Bearer {token}"}
+            traj = json.loads((ROOT / "testpack/v2/v2_valid_550km_2h.json").read_text(encoding="utf-8"))
+            w = traj["valid_liftoff_window_utc"]
+            body = {"name": "smoke", "trajectory": traj, "window_start_utc": w["start"]}
+            end8 = w["start"].replace("T00:00:00", "T08:00:00")      # declared window widened, so the limit refuses it
+            wide = {**traj, "valid_liftoff_window_utc": {**w, "end": end8}}
+            r = c.post(f"{api}/plan/v2/sweeps", headers=auth, json={**body, "trajectory": wide, "window_end_utc": end8})
+            check("8 h window refused (over the deployment's limit)", r.status_code == 422 and "limit" in r.text,
+                  f"{r.status_code} {r.text[:120]}")
+            r = c.post(f"{api}/plan/v2/sweeps", headers=auth, json={**body, "window_end_utc": w["end"]})
+            job = r.json().get("job_id") if r.status_code == 202 else None
+            check("2 h sweep accepted", bool(job), f"{r.status_code} {r.text[:120]}")
+            r2 = c.post(f"{api}/plan/v2/sweeps", headers=auth, json={**body, "name": "smoke2", "window_end_utc": w["end"]})
+            check("second sweep for the same user refused while one is active", r2.status_code in (409, 429), str(r2.status_code))
+            status, t0 = None, time.time()
+            while job and time.time() - t0 < a.sweep_timeout:
+                status = (c.get(f"{api}/plan/v2/sweeps/{job}", headers=auth).json().get("status") or "").lower()
+                if status not in ("queued", "running"):
+                    break
+                time.sleep(3)
+            check("sweep finished", status in ("done", "completed", "succeeded", "finished"), f"{status} in {time.time() - t0:.0f} s")
+            if not a.skip_limits:
+                user_limit = int(os.environ.get("RATE_LIMIT_USER_PER_MIN") or 300)
+                got = [c.get(f"{api}/plan/v2/saved-sweeps", headers=auth).status_code for _ in range(user_limit + 5)]
+                check(f"per-user limit ({user_limit}/min) -> 429", 429 in got and got.index(429) <= user_limit + 1,
+                      f"first 429 at request {got.index(429) + 1 if 429 in got else '-'}")
+        if a.lockout:
+            codes = [c.post(f"{api}/auth/login", json={"username": a.user, "password": "wrong-password-x"}).status_code
+                     for _ in range(6)]
+            locked = c.post(f"{api}/auth/login", json={"username": a.user, "password": pw}).status_code
+            check("lockout after 5 failures (even the right password is refused)",
+                  codes[:5] == [401] * 5 and codes[5] == 429 and locked == 429, f"{codes} then {locked}")
+            print(f"[smoke] {a.user} is now locked for LOGIN_LOCKOUT_MINUTES; unlock on the server with "
+                  f"`python -m backend.accounts unlock {a.user}` or wait.")
+
+    # 5. rate limits last: they block this client's IP for up to a minute
+    if not a.skip_limits:
+        budget = int(os.environ.get("RATE_LIMIT_UPSTREAM_PER_MIN") or 30)
+        got = [c.get(f"{api}/public/apod").status_code for _ in range(budget + 2)]
+        check(f"route budget: /public/apod {budget}/min -> 429", 429 in got and got.index(429) <= budget,
+              f"first 429 at request {got.index(429) + 1 if 429 in got else '-'}")
+        ip_limit = int(os.environ.get("RATE_LIMIT_IP_PER_MIN") or 600)
+        got = [c.get(f"{api}/ingestion/status").status_code for _ in range(ip_limit + 5)]
+        r = c.get(f"{api}/ingestion/status")
+        check(f"per-IP limit ({ip_limit}/min) -> 429 with Retry-After", 429 in got and "retry-after" in r.headers,
+              f"first 429 at request {got.index(429) + 1 if 429 in got else '-'}")
+        check("/health stays reachable while limited", c.get(f"{api}/health").status_code == 200)
+
+    failed = [r for r in results if not r[1]]
+    print(f"\n[smoke] {len(results) - len(failed)}/{len(results)} checks passed ({mode})")
+    print("[smoke] not checked here (run on the server): deploy.check, rows added at startup, scheduler and "
+          "monitors silent, backup + restore drill")
+    return 1 if failed else 0
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(remote_main(sys.argv[1:]) if any(x.startswith("--base-url") for x in sys.argv[1:]) else main())

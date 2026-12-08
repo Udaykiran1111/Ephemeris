@@ -349,6 +349,10 @@ After a day of clean runs, you can turn on the per-launch feeds: set `EPHEMERIS_
 
 ## 13. External uptime check
 
+First, from the laptop, run the smoke test against the live site (deploy/rehearsal.md, "Smoke test against any
+URL"): `deploy/smoke_test.sh --base-url https://<domain> --expect-scheduler off`, then the same with
+`--allow-writes --user <analyst>`. Every line must say PASS.
+
 Set up the two free UptimeRobot monitors in [MONITORING.md](MONITORING.md) (health + `ephemeris OK` keyword).
 
 ## 14. Later: turn on the alert monitors (VM)

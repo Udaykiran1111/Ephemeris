@@ -501,12 +501,15 @@ async def _start_v2_job(name: str, trajectory_doc: dict, start: datetime, end: d
     except V2ScreenRefused as exc:
         raise HTTPException(422, {"errors": [str(exc)]})
     scope = scope_from_authorization(authorization)
+    owner = _actor(authorization)
+    if tracker.busy(owner):                                 # refuse before the catalogue load (~4 s); create()
+        raise HTTPException(409, "You already have a sweep running or queued. "   # re-checks under its lock
+                                 "Wait for it to finish, then try again.")
     ingestion, catalog, feeds, no_elements, snapshot = await _load_screen_inputs(scope, start)
     try:
         check_window(traj, start, end, ingestion)           # adds the 7-day lead limit
     except V2ScreenRefused as exc:
         raise HTTPException(422, {"errors": [str(exc)]})
-    owner = _actor(authorization)
     try:
         job = tracker.create(owner, scope, kind)
     except SweepRateLimited as exc:

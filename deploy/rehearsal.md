@@ -40,3 +40,34 @@ What the smoke test checks:
 What the rehearsal cannot show (only the VM can): Let's Encrypt issuance for the real domain, the arm64 images
 running natively (they are proven under QEMU), Oracle's security list and iptables, and uploads to real object
 storage (rclone is tested against a local-path target).
+
+## Smoke test against any URL (no Docker needed)
+
+`deploy/smoke_test.sh --base-url URL` runs the HTTP checks against any running deployment. It needs no Docker and no
+server access, so it is the way to check the VM on deploy day, and the laptop fallback when there is not enough
+memory for the rehearsal.
+
+| Flag | Effect |
+|---|---|
+| *(none)* | **Read-only**: health, status line, 401s without a token, docs 404, CORS, Caddy headers, a route budget (`/public/apod` 30/min) and the per-IP limit. No login and no sweep. The limit checks block your IP for up to a minute. |
+| `--api-prefix ""` / `--no-edge` | Talk to the API directly (no `/api` prefix, no Caddy headers). |
+| `--skip-limits` | Leave out the rate-limit checks. |
+| `--expect-scheduler on\|off` | Also require that state in the status line. |
+| `--allow-writes --user NAME` | **Safe writes**, explicit only: "alice" cannot log in, analyst login, 8 h sweep refused, one 2 h sweep (saved for NAME), a second refused, per-user limit. Password from `SMOKE_PASSWORD` or a prompt, never argv. |
+| `--lockout` | With `--allow-writes`: 5 wrong passwords lock NAME for 15 min (unlock: `python -m backend.accounts unlock NAME`). |
+
+On the VM, on deploy day (after DEPLOY_ORACLE step 10, from the laptop):
+
+```bash
+deploy/smoke_test.sh --base-url https://<domain> --expect-scheduler off               # read-only
+deploy/smoke_test.sh --base-url https://<domain> --allow-writes --user <analyst>      # then the safe writes
+```
+
+Remote mode cannot see inside the server. Run these on the VM yourself: `docker compose … exec api python -m
+deploy.check`; `deploy/status.sh` (scheduler and monitors off, containers healthy); the backup timer and the
+restore drill (DEPLOY_ORACLE step 11).
+
+**Run on the laptop, 2026-12-08** (2.6 GB free RAM, so no containers): `backend.main` in production mode
+(`ENV=production`, `EPHEMERIS_DEPLOYMENT=public`, `ENABLE_PUBLIC_UPSTREAM=false`, HF offline) on 127.0.0.1:8020
+against the scratch seed copy `ephemeris_seed_verify`, with a throwaway `smoke` account there. Read-only 14/14;
+with `--allow-writes --lockout` 22/22; `python -m deploy.check` PASS ×4. The live database was not used.

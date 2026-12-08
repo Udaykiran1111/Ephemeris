@@ -103,6 +103,11 @@ class SweepTracker:
         return job
 
     # lifecycle --------------------------------------------------------------------
+    def busy(self, owner_sub: str | None) -> bool:
+        """True while this user has a job that is not final (cheap pre-check before loading the catalogue)."""
+        with self._lock:
+            return any(j.owner_sub == owner_sub and j.status not in FINAL for j in self._jobs.values())
+
     def create(self, owner_sub: str | None, scope: str, kind: str) -> SweepJob:
         with self._lock:
             user = owner_sub or "anonymous"
