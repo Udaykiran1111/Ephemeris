@@ -259,7 +259,10 @@ export default function Home() {
           </p>
           <div className="lp-actions">
             {OPEN_ACCESS ? (
-              <Link to="/app" className="lp-btn">Open the workspace</Link>
+              <>
+                <Link to="/app" className="lp-btn">Open the workspace</Link>
+                <Link to="/developer" className="lp-btn lp-btn--ghost">Who builds Ephemeris</Link>
+              </>
             ) : (
               <>
                 <Link to="/login" className="lp-btn">Request access</Link>
@@ -269,9 +272,9 @@ export default function Home() {
           </div>
         </div>
         <footer className="lp-footer">
-          <span>Ephemeris · built on public orbital data · screening, not operational</span>
+          <span>Ephemeris · built on public orbital data · screening, not operational · built by <Link to="/developer">Uday Kiran</Link></span>
           <span>Earth imagery: NASA Earth Observatory (Blue Marble: Next Generation; Black Marble 2016)</span>
-          <span className="lp-footer__links"><Link to="/about">About</Link><Link to="/scope">What this is and isn't</Link><Link to="/docs">Docs</Link><Link to="/status">Status</Link><Link to="/terms">Terms</Link><Link to="/privacy">Privacy</Link></span>
+          <span className="lp-footer__links"><Link to="/about">About</Link><Link to="/scope">What this is and isn't</Link><Link to="/docs">Docs</Link><Link to="/status">Status</Link><Link to="/terms">Terms</Link><Link to="/privacy">Privacy</Link><Link to="/developer">Developer</Link></span>
         </footer>
       </section>
     </div>

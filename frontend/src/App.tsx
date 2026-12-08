@@ -7,6 +7,7 @@ import { OPEN_ACCESS } from "./lib/authMode";
 // globe). Every other route is a separate chunk fetched on navigation.
 const Login = lazy(() => import("./pages/Login"));
 const About = lazy(() => import("./pages/About"));
+const Developer = lazy(() => import("./pages/Developer"));
 const Docs = lazy(() => import("./pages/Docs"));
 const Status = lazy(() => import("./pages/Status"));
 const Changelog = lazy(() => import("./pages/Changelog"));
@@ -40,6 +41,7 @@ export default function App() {
           <Route path="/explore" element={<Dashboard isGuest={!OPEN_ACCESS} />} />
           <Route path="/login" element={OPEN_ACCESS ? <Navigate to="/app" replace /> : <Login />} />
           <Route path="/about" element={<About />} />
+          <Route path="/developer" element={<Developer />} />
           <Route path="/docs" element={<Docs />} />
           <Route path="/status" element={<Status />} />
           <Route path="/changelog" element={<Changelog />} />
