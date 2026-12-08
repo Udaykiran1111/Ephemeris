@@ -99,6 +99,10 @@ Per-step evidence: `docs/step3_ingestion_pipeline.md`, `docs/step4_alerts.md`, `
 | S2.3 QA runner | `44f5001` | `tools/qa/run_guide_checks.py`: TEST_GUIDE §1, 2 (data), 3, 4 (incl. bad inputs), 5 (read), 7 (ten questions, offline resolver), 8, 9 (ISS vs independent astropy WGS84: lat +0.178°, lon +0.0004°, alt +9.03 km, in tolerance). Live read-only in process; screens/sweeps/sign-in on scratch; outbound name resolution refused (none attempted). **86 pass, 0 fail.** Fixed: reopened screen timestamps differed (`default=str` storage). TEST_GUIDE 2.5 and 2.10 updated (Constellations defined; freshness chips filter). |
 | S2.4 ISS accuracy tool | `d7aad94` | `tools/accuracy/iss_vs_nasa.py` + 8 offline tests (TEME→GCRS size matches precession: 0.377° vs 0.376°, pole 0.151° vs 0.150°; EME2000≈GCRS < 0.8 m). **Download blocked**: approval was for a nasa.gov host; the official file is on `nasa-public-data.s3.amazonaws.com`, NASA's trajectory page is 404. `docs/accuracy_iss_report.md` has no numbers yet. |
 | S2.5 Final status | *(this commit)* | `docs/FINAL_STATUS.md`: what it does, validated vs not, limitations, readiness table, owner actions (Oracle VM, domain, age key, first analyst, Pay As You Go). 715 tests pass, build passes. |
+| S3.1 Security Medium findings | `b35f5a2` | S-04 over-long password/username → counted 401; S-05 saved screens per user (404 for others, NULL creator = owner only; no migration: `created_by` existed; SQL checked read-only on scratch); S-06 `backend/upstream_cache.py` (15 min, single flight, last good, 60 s back-off, `ENABLE_PUBLIC_UPSTREAM`); S-07 per-IP route budgets (positions 60, orbit details 12, look angles 30, PDF 10, upstream 30 /min; from Ops step 2 timings + a scratch timing run: orbit details ≈ 3 s); S-08 Python upgrades, WeasyPrint + 9 packages + Pango layer removed, pip-audit leaves chromadb only; S-09 react-router 7.18.7, Vite 8.4.1, npm audit 0; S-12 DEPLOY_ORACLE IMDS v2. TEST_GUIDE 3.14, QA runner 3.14 PASS. 735 tests. |
+| S3.2 ISS accuracy run | `24f60ad` | One approved GET (S3, HTTP 200, 717,586 B, sha256 041cf2dc…). 1,801 comparisons, essentially one element set: q99 1.5–1.9 km ≤ 2 d, 3.6 km 2–3 d, 31 km 5–7 d, 162 km 7–14 d; first > 75 km at 9.9 d; almost all along-track. radius-v3 gives the ISS no radius (crewed = unresolved). `docs/accuracy_iss_report.md`. |
+| S3.3 Smoke test, any URL | `201ddf8` | Rehearsal not run (2.6 GB free RAM < 4 GB; no containers started). `smoke_test.sh --base-url` (read-only default; `--allow-writes --user`, `--lockout`). On 127.0.0.1:8020, `backend.main` production mode on scratch `ephemeris_seed_verify`: 14/14 read-only, 22/22 with writes; `deploy.check` PASS ×4. Fixed: smoke status case, 8 h check vs declared window, early 409 for a busy user's second sweep (was racy). Scratch DBs and `deploy/.rehearsal/` kept (deletion approval was tied to a passing rehearsal). 741 tests. |
+| S3.4 Final status | *(this commit)* | `docs/FINAL_STATUS.md` refreshed (what changed, validated, not validated, owner actions). |
 
 Live database state (read-only check, 2026-12-06 11:30 UTC):
 - Migrations **003–012 applied**; **013 and 014 NOT applied** to live (VM only).
@@ -106,7 +110,7 @@ Live database state (read-only check, 2026-12-06 11:30 UTC):
 - Ingestion: last success 2026-12-06 10:30 UTC. Scheduler on (DB switch true, not halted).
 - Alert monitors: cannot run on live (013 not applied).
 
-Tests: 696 offline, all pass; frontend build passes.
+Tests: 741 offline, all pass; frontend build passes (2026-12-08).
 
 Backups (outside the repo, never delete): `D:\Downloads\backups\`
 - `ephemeris_backup.sql` (pre-remediation, moved in Step 0)

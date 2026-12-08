@@ -1,6 +1,23 @@
-# Ephemeris: where things stand (2026-12-06)
+# Ephemeris: where things stand (2026-12-08)
 
 Written for the owner, in plain language. Details are in the linked documents.
+
+## What changed since 2026-12-06
+
+- **Security Medium findings fixed** (`docs/security_audit.md`, status table):
+  - an over-long password now gets a plain 401, not a server error;
+  - saved screens are **personal**, like sweeps: others get 404;
+  - the APOD, news, weather and launch pages are served from a 15-minute server cache, with a switch
+    (`ENABLE_PUBLIC_UPSTREAM=false`) that turns off every outside call;
+  - heavy public pages have their own, much smaller per-IP limits;
+  - dependencies are upgraded: only chromadb's 5 unfixable advisories remain; WeasyPrint is removed; npm audit
+    reports 0;
+  - DEPLOY_ORACLE has the "metadata service Version 2 only" steps.
+- **ISS accuracy measured** against NASA's ephemeris (one approved download): results below and in
+  `docs/accuracy_iss_report.md`.
+- **The smoke test runs against any URL.** On the laptop it passed 22/22 against the real app in production mode
+  on the scratch seed copy. While doing this, one defect was found and fixed: a second sweep for a busy user
+  could slip through.
 
 ## What the product does
 
@@ -27,22 +44,25 @@ computes a collision probability. The `/scope` page ("What Ephemeris is — and 
 
 | Area | How | Result |
 |---|---|---|
-| Code behaviour | 715 offline unit and integration tests; frontend production build | all pass |
+| Code behaviour | 741 offline unit and integration tests; frontend production build (Vite 8, react-router 7) | all pass |
 | Honesty wording | Permanent lint (`tests/test_honesty_lint.py`) over API texts, the frontend source and build, and generated PDFs: never "safe", "cleared", "go/no-go", "window open" or a probability value | passes; one page sentence fixed |
 | Manual test guide | `tools/qa/run_guide_checks.py` automates the API side of `docs/TEST_GUIDE.md` sections 1–5, 7, 8 and 9. Live data read-only; screens and sweeps on a scratch copy; no network | **86 pass, 0 fail**. One small defect found and fixed: a reopened screen's timestamps were formatted differently |
 | UI views | Headless-browser screenshots on localhost only (`logs/screenshots/s2_*.png`): Constellations chip, Fresh / Stale filters, inspector with the data source, footer in both monitor states, V1 synthetic result with the 18 SDS warning, saved screen + Export, V2 sweep, `/scope` | captured; no external host contacted |
 | ISS position | Ephemeris's live ISS position vs an independent WGS84 conversion of the same element set (`run_guide_checks` 9.x) | within the guide's tolerances (latitude +0.18°, longitude +0.0004°, altitude +9.0 km: the known sphere-vs-ellipsoid convention) |
-| Security | Independent audit (`docs/security_audit.md`): 14 areas, 3 High findings fixed (request-size limit, crafted-token crash, PDF markup injection) | High fixed; Medium listed |
+| Security | Independent audit (`docs/security_audit.md`): 14 areas; 3 High and 6 Medium findings fixed, S-12 documented | High and Medium fixed (chromadb: no fix exists) |
 | Private-data boundary | A planted Space-Track-only row was visible only to the owner token, never to analysts or anonymous users | holds |
-| Accuracy tool | `tools/accuracy/iss_vs_nasa.py` tested on synthetic data; the frame conversion matches precession theory | tool ready; **no real NASA comparison yet** |
+| ISS vs NASA ephemeris | One public NASA/JSC file (2026-12-07 → 12-22), 1,801 comparisons, two CelesTrak element sets | error q99 ≤ 1.9 km up to 2 days, 3.6 km at 2–3 days, 31 km at 5–7 days, 162 km at 7–14 days; first error over 75 km at 9.9 days |
+| Smoke test (no Docker) | `deploy/smoke_test.sh --base-url` against `backend.main` in production mode on the scratch seed copy, port 8020 | read-only 14/14; with safe writes and lockout 22/22; `deploy.check` PASS ×4 |
 
 ## What has NOT been validated
 
-- **The production stack as a whole.** The Docker rehearsal and `deploy/smoke_test.sh` are written but have
-  never run: the laptop had too little free memory. This covers Caddy TLS and headers, rate limits through the
-  proxy, backup and restore, and the scheduler staying quiet.
-- **Accuracy against a precise orbit.** The NASA ISS file was not downloaded. The approval named a nasa.gov
-  host; the file lives on an Amazon S3 host (`docs/accuracy_iss_report.md`).
+- **The production stack as a whole.** The Docker rehearsal has still not run: the laptop had 2.6 GB of free
+  memory, below 4 GB. So the following are still unverified: Caddy TLS and headers, rate limits through the
+  proxy, the containers (including the new image without WeasyPrint's libraries, on arm64), backup and restore,
+  and the scheduler and monitors staying quiet. The app-level checks did pass without Docker (above). The rest
+  is for the VM on deploy day (`deploy/rehearsal.md`, "Smoke test against any URL").
+- **Accuracy for anything but the ISS.** The NASA comparison covers one object, one file and essentially one
+  element set. Most of it compares two forecasts. It is a sanity check, not a calibration.
 - **The assistant's live LLM (Gemini) path.** Only the offline resolver was tested.
 - **Visual-only test steps.** Colours and legends, the scrubber, keyboard shortcuts and the Cases tab still need
   a person (list printed by the QA runner).
@@ -60,8 +80,10 @@ computes a collision probability. The `/scope` page ("What Ephemeris is — and 
   the 18th Space Defense Squadron.
 - **The screening radius is a judgement.** radius-v3 = max(75 km, 2 × q99 + 8 km). The factor and margin are
   chosen, not derived from a validated error model.
-- **The accuracy check covers one object.** Even once run, the ISS check is a sanity check on the radius model
-  for a single, unusual object, not a calibration.
+- **The accuracy check covers one object.** radius-v3 gives the ISS no radius at all (crewed stations are
+  unresolved). Its own errors would stay inside the 75 km floor up to 7 days but **exceed it from about 9.9
+  days** (q99 162 km at 7–14 days). For ordinary LEO payloads the table radius is already over the 300 km cap
+  after 1 day, so those are unresolved anyway.
 - **Alert monitors are inactive** on the current laptop database (migration 013 is not applied there). The app
   says so, rather than implying "no alerts = no risk".
 - **Data is CelesTrak-only.** Space-Track data is owner-only and refused on the public deployment.
@@ -75,20 +97,21 @@ computes a collision probability. The `/scope` page ("What Ephemeris is — and 
 | TEST_GUIDE automated checks | **pass** (86/86) |
 | TEST_GUIDE manual (visual) steps | not yet |
 | Security audit, High findings | **pass** (fixed) |
-| Security audit, Medium findings (login with an over-long password returns a server error; saved screens visible team-wide; public pages call outside services without caching; heavy public pages share the general rate limit; dependency updates) | not yet |
+| Security audit, Medium findings | **pass** (fixed; chromadb advisories have no fix) |
 | Production configuration, Caddyfile, compose, deploy checker | **pass** (static checks) |
-| Local production rehearsal + smoke test | not yet (needs about 6 GB free RAM) |
+| Smoke test, app level (no Docker, scratch copy) | **pass** (22/22) |
+| Local Docker rehearsal | not yet (2.6 GB free RAM; replaced by the smoke test on the VM) |
 | Backup and restore drill | not yet (part of the rehearsal) |
 | Seed database for the VM | **pass** (verified against its manifest) |
 | Oracle VM, domain, TLS | not yet (owner) |
-| ISS accuracy vs NASA | not yet (download approval) |
+| ISS accuracy vs NASA | **done** (one object; see limitations) |
 | Docs: DEPLOY_ORACLE, RUNBOOK, LAUNCH_CHECKLIST, scope / terms / privacy pages | **pass** |
 
 ## What the owner still has to do
 
 1. **Oracle account and VM.** Create the Oracle Cloud account and an Always Free Ampere A1 VM (2 OCPU / 12 GB,
-   Ubuntu 24.04 aarch64), following `docs/DEPLOY_ORACLE.md` steps 1–6. Afterwards set the instance metadata
-   service to "Version 2 only" (security audit S-12).
+   Ubuntu 24.04 aarch64), following `docs/DEPLOY_ORACLE.md` steps 1–6, including "Instance metadata service:
+   Version 2 only" in step 3.
 2. **Domain.** Register or choose a domain and point an A record at the VM's reserved IP (DEPLOY_ORACLE step 7).
    Caddy then gets the TLS certificate automatically.
 3. **age backup key.** Generate the age key pair on your own computer. Put only the public recipient (`age1…`) in
@@ -99,6 +122,9 @@ computes a collision probability. The `/scope` page ("What Ephemeris is — and 
    Always Free usage, but it protects an idle Always Free VM from reclamation and improves A1 capacity
    availability. It also means a card on file that could be charged if non-free resources are created.
 6. **Before launch:**
-   - free about 6 GB of RAM and run `deploy/rehearse.sh up` and `deploy/smoke_test.sh` (or ask Claude to);
-   - approve the one NASA ephemeris download (exact URL in `docs/accuracy_iss_report.md`);
-   - decide the Medium security findings, especially whether saved screens should be per user.
+   - run `deploy/smoke_test.sh --base-url https://<domain>` from the laptop (then with `--allow-writes --user
+     <analyst>`), `deploy.check` and the restore drill on the VM (`deploy/rehearsal.md`); or free about 6 GB of
+     RAM for the local Docker rehearsal;
+   - decide `ENABLE_PUBLIC_UPSTREAM` (default on, cached; off hides the landing picture and news);
+   - after the rehearsal or the VM checks pass, approve dropping the scratch databases (`ephemeris_scratch_mig`,
+     `_mig2`, `ephemeris_seed_verify`) and deleting `deploy/.rehearsal/` (kept until then).
