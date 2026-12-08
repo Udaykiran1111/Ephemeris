@@ -1,3 +1,4 @@
+import { V2Charts } from "./PlanCharts";
 import { useState } from "react";
 import type { ProvidedScreenResult, SweepInterval, SweepSummary } from "../../api";
 import SweepStrip from "./SweepStrip";
@@ -134,6 +135,7 @@ export default function SweepResults({ summary, loadDetail }: {
 
       <section className="rounded-xl border border-white/10 bg-black px-4 py-3">
         <SweepStrip summary={summary} onSelect={open} />
+        <V2Charts summary={summary} />
         <div className="mt-2 space-y-0.5 text-[11px] text-gray-300">
           {resIdx !== null && resNorad !== null && (
             <p>Closest approach inside the radius: <span className="font-mono tabular-nums">{summary.closest_approach_per_second.km[resIdx]?.toFixed(1)} km</span> — {resObj?.name ?? `NORAD ${resNorad}`} (NORAD {resNorad}), liftoff {formatUtc(secondToIso(summary.window_utc.start, resIdx))} / {formatIst(secondToIso(summary.window_utc.start, resIdx)).slice(11)}</p>

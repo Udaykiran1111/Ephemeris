@@ -17,6 +17,7 @@ const Privacy = lazy(() => import("./pages/Privacy"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 // Development only: Plan V2 strip preview for screenshots (removed from production builds).
 const SweepPreview = import.meta.env.DEV ? lazy(() => import("./dev/SweepPreview")) : null;
+const PlanChartsPreview = import.meta.env.DEV ? lazy(() => import("./dev/PlanChartsPreview")) : null;
 
 function AppShell() {
   if (OPEN_ACCESS) return <Dashboard isGuest={false} />;   // open access: no sign-in, every tab usable
@@ -50,6 +51,7 @@ export default function App() {
           <Route path="/privacy" element={<Privacy />} />
           <Route path="/app" element={<AppShell />} />
           {SweepPreview && <Route path="/dev/sweep-preview" element={<SweepPreview />} />}
+          {PlanChartsPreview && <Route path="/dev/plan-charts" element={<PlanChartsPreview />} />}
         </Routes>
       </Suspense>
     </BrowserRouter>

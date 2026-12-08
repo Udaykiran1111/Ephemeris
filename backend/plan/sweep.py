@@ -37,7 +37,7 @@ import numpy as np
 from sgp4.api import jday
 
 from backend.elements import satrec_from_record
-from backend.plan import frames
+from backend.plan import chart_data, frames
 from backend.plan.conjunction import (
     CONFIDENCE_SCREENING_MULTIPLIER, MAX_SCREENABLE_TLE_AGE_DAYS, classify_catalog_epochs, classify_radius_status,
     effective_screening_radius, finalize_report, get_sat_epoch_dt_from_rec, risk_level,
@@ -691,6 +691,9 @@ class SweepEngine:
             "unresolved_by_category": category_counts(unresolved),
             "not_screened_note": self.ctx0["result"].get("not_screened_note"),
             "objects_screened": len(self.band),
+            "track": chart_data.track_from_itrf(self.grid, self.r_itrf, self.v_itrf),
+            "heatmap": chart_data.heatmap(self.rows["k"], self.rows["j"], self.rows["d"], self.rows["unresolved"],
+                                          total, self.grid),
             "engine": {**self.stats, "sgp4_cpu_s": round(self.stats["sgp4_cpu_s"], 1),
                        "screen_cpu_s": round(self.stats["screen_cpu_s"], 1)},
         }

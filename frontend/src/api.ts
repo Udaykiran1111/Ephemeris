@@ -957,6 +957,10 @@ export type LaunchSite = PlanLaunchSite;
 
 // ─── Provided Trajectory V1 screening (Step 8c) ────────────────────────────────
 export type ProvidedTrajectoryV1 = ProvidedTrajectory;
+/** Plan charts (S5 phase 4): downsampled screened trajectory. */
+export type TrackPoint = { t: number; lat: number; lon: number; alt_km: number; speed_kms: number };
+export type SweepHeat = { note: string; liftoff_bin_s: number; t_bin_s: number; rows: number; cols: number; cells: [number, number, number, number][] };
+
 export type ProvidedEncounter = {
   norad_id: number;
   entity_name: string | null;
@@ -1009,6 +1013,8 @@ export type ProvidedScreenResult = {
   not_screened_note?: string | null;
   unresolved: ProvidedUnresolvedObject[];
   unresolved_total: number;
+  unresolved_by_category?: Record<string, number>;
+  track?: TrackPoint[];
   warnings: string[];
   /** 18 SDS conjunction-assessment warning (backend/plan/wording.py; every result and saved screen). */
   warning?: string;
@@ -1280,6 +1286,8 @@ export interface SweepSummary {
   not_screened_note: string | null;
   objects_screened: number;
   data_scope?: string;
+  track?: TrackPoint[];
+  heatmap?: SweepHeat;
 }
 
 export interface SweepJob {

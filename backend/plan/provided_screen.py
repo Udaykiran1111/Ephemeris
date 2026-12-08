@@ -324,6 +324,13 @@ async def screen_provided_trajectory(
     return finish_screen(ctx, report)
 
 
+def _chart_track(trajectory: ProvidedTrajectory, epoch: datetime) -> list[dict]:
+    """Downsampled ground track / altitude / speed for the Plan charts (backend.plan.chart_data)."""
+    from backend.plan.chart_data import track_from_teme
+    pts = trajectory.points
+    return track_from_teme(epoch, [p.t_sec for p in pts], [p.pos_eci_km for p in pts], [p.vel_eci_kms for p in pts])
+
+
 def prepare_screen(
     trajectory: ProvidedTrajectory,
     catalog: list[dict],
@@ -384,6 +391,7 @@ def prepare_screen(
         "screened_at": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
         "not_screened_note": no_elements_sentence(no_elements),
         **honesty_fields(trajectory.synthetic),      # 18 SDS warning always; SYNTHETIC banner when flagged
+        "track": _chart_track(trajectory, epoch),
     }
 
     # 1. Freshness gate: a stale catalogue never produces a verdict other than CANNOT_SCREEN.

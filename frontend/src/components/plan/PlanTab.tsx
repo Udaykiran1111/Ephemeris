@@ -1,3 +1,4 @@
+import { V1Charts } from "./PlanCharts";
 import { useEffect, useMemo, useState } from "react";
 import {
   createScreen,
@@ -562,6 +563,7 @@ export default function PlanTab() {
                 </div>
               </Card>
 
+              <V1Charts result={result} />
               {result.encounters.length > 0 && (
                 <Card title={`Objects inside the screening radius — element sets ≤ 14 d (${result.encounters_total.toLocaleString()})`} step="3">
                   <table className="w-full text-[11px]">

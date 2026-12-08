@@ -134,6 +134,45 @@ class FrontendText(unittest.TestCase):
         self.assertEqual(found, [])
 
 
+class ChartTexts(unittest.TestCase):
+    """Plan charts (S5 phase 4): the forbidden words, plus chart-specific rules: no "clear"/"safe" imagery or
+    wording outside the verdict phrase, never green, every tier drawn with a hatch AND named in text, tabular
+    numbers, a text alternative (data table) for every chart, black background."""
+    CHARTS = ROOT / "frontend/src/components/plan/PlanCharts.tsx"
+
+    @staticmethod
+    def code(path: Path) -> str:
+        """Source without comments (comments are not user-facing)."""
+        text = re.sub(r"/\*.*?\*/", " ", path.read_text(encoding="utf-8"), flags=re.S)
+        return re.sub(r"(?m)^\s*//.*$|\s//\s.*$", " ", text)
+
+    def test_chart_text(self):
+        src = self.code(self.CHARTS)
+        self.assertEqual(violations(src), [])
+        words = re.sub(r"Cannot be CLEAR|block a CLEAR verdict", " ", src)
+        self.assertIsNone(re.search(r"clear|safe|all clear|no risk|go for launch", words, re.I))
+
+    def test_never_green(self):
+        src = self.code(self.CHARTS) + self.code(ROOT / "frontend/src/components/plan/sweepStripModel.ts")
+        self.assertIsNone(re.search(r"green|emerald|lime|#0f0|#00ff00|#(?:2|3|4)[0-9a-f]{1}[c-f][0-9a-f]{3}", src, re.I))
+        for hexcol in re.findall(r"#([0-9a-fA-F]{6})", src):
+            r, g, b = (int(hexcol[i:i + 2], 16) for i in (0, 2, 4))
+            self.assertFalse(g > r + 30 and g > b + 30, f"greenish colour #{hexcol}")
+
+    def test_every_tier_hatched_and_named_and_every_chart_has_a_table(self):
+        src = self.code(self.CHARTS)
+        for k in ("A", "B", "C", "L"):
+            self.assertIn(f'p("{k}"', src)                          # a hatch pattern per tier
+        self.assertIn("KIND_TEXT[k]", src)                           # legends print the tier text
+        self.assertIn("ReasonHatches", src)                          # unresolved reasons: grey hatches + text
+        figures = src.count("<Figure ")
+        self.assertEqual(figures, 6)
+        self.assertEqual(src.count("table={<Table"), figures)        # text alternative for each chart
+        self.assertGreaterEqual(src.count('role="img"'), 6)
+        self.assertIn("tabular-nums", src)
+        self.assertIn("bg-black", src)
+
+
 class PdfText(unittest.TestCase):
     @staticmethod
     def text(pdf: bytes) -> str:

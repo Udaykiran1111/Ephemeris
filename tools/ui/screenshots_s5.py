@@ -24,7 +24,7 @@ base.BLOCK_PATHS = ("/api/public/", "/api/assistant")
 
 
 def parse_shot(spec: str) -> tuple[str, str, int, int, float]:
-    path, rest = spec.split("=", 1)
+    path, _, rest = spec.rpartition("=")
     name, _, size = rest.partition("@")
     w, h, s = (size.split("x") if size else ("1600", "1000", "1"))
     return path, name, int(w), int(h), float(s)
