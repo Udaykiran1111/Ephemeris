@@ -198,3 +198,73 @@ can also reclaim capacity, and accounts can be closed.
    resources stay free (DEPLOY_ORACLE.md step 3.9).
 3. If the VM or its boot volume is gone: section 4, "Rebuild from nothing", from the object-storage backup. If
    the public IP changed (no reserved IP), update the DNS A record first.
+
+## 10. The VM scheduler's first 24 hours (after cutover)
+
+The seed carries the laptop's ingestion ledger (`ingestion_runs`), so the VM continues the same schedule. It does
+**not** fetch everything again. CelesTrak serves only current element sets, so there is no backlog to replay. One
+successful `active` fetch brings the active catalogue up to date. The rules (`pipeline/scheduler.py`):
+
+- **One job per tick, one HTTP request per job**, one tick every 30 min at :00/:30. At most 48 requests a day,
+  however much is due. No retries.
+- **Gaps:** `active` every 3 h; the four debris/`planet` groups and SATCAT every 24 h each. A failed or
+  interrupted run is retried after 2 h, never sooner. Due jobs run in this order: active, the daily groups,
+  SATCAT.
+- **Per-launch feeds** (15 launches, only once `EPHEMERIS_SCHEDULER_LAUNCHES=true`): one launch per tick, only
+  when nothing else is due, each re-fetched **72 h** after an attempt that got HTTP 200. Leave them off for the
+  first day.
+- **Halts:** a 429, or a 403 other than "not updated", halts all jobs until you clear it (section 7). On a launch
+  feed **any** 403 or 429 halts.
+
+**What to expect in the first 24 h**, with the seed built the same day:
+- First tick after you switch it on (step 12): usually `active`, if 3 h have passed since the laptop's last
+  `active` fetch. Otherwise it is due within 3 h.
+- Over the day: about 8 `active` fetches, plus one each for the four groups and SATCAT, when their 24 h come round
+  (at the same times of day as on the laptop). That is about **13 requests in 24 h**. Most ticks do nothing,
+  and the log says why.
+- CelesTrak's "has not updated" 403 is **normal**: it is recorded as `not_modified` and does not halt.
+- The status line moves from `ingestion STALE` to `OK` after the first successful `active` fetch.
+- Check it: `dc exec api python -m pipeline.scheduler --status` (next due times), `dc logs --since 24h scheduler`,
+  `curl -s https://<domain>/api/health/status`.
+- Alerts start from the VM's own monitors only after you turn them on (DEPLOY_ORACLE step 14).
+
+If the seed is older than a day, the first ticks run the daily groups too, still one per tick: everything due is
+fetched within about 3 hours.
+
+## 11. Retire the laptop's fetching (once, at cutover)
+
+The laptop has a Windows task, `Ephemeris\IngestionTick`, which runs `tools\scheduler\run_tick.cmd` every 30 min.
+Two machines fetching from CelesTrak doubles our requests and risks a block. As soon as the VM's first `active`
+fetch has **succeeded** (section 10), disable the laptop task in PowerShell (as your own user):
+
+```powershell
+schtasks /Change /TN "Ephemeris\IngestionTick" /DISABLE
+schtasks /Query /TN "Ephemeris\IngestionTick" /FO LIST      # Status: Disabled
+```
+
+Disable it, do not delete it, so you can switch back if the VM has to be rebuilt (`/ENABLE`). The laptop
+database then stops changing. It stays the owner-only copy (Space-Track data never leaves it). Do not turn the
+laptop task back on while the VM scheduler is running.
+
+## 12. Smoke test failed
+
+Do not create analysts and do not announce the address until every line passes. Re-run the whole test after
+each fix, and wait a minute between runs (the limit checks block your IP for a minute). If an **update** caused
+the failure, roll back first (section 6), then investigate.
+
+| Failing check | Likely cause | What to do |
+|---|---|---|
+| health / status line | api not healthy, DB down, seed not loaded | `dc ps`, `dc logs --tail 50 api`; DEPLOY_ORACLE step 9 |
+| any "401 without token" | **security**: a protected route is open | Stop. `dc stop web` (site offline) until fixed; report it |
+| docs not 404 | `ENV=production` missing | check `deploy/.env.production`; `dc up -d api` |
+| CORS | `DOMAIN` wrong (`PUBLIC_ORIGIN` follows it), or `--base-url` uses another name | fix `DOMAIN=`, `dc up -d web api` |
+| security headers | traffic not through Caddy, or an old Caddyfile | `dc logs web`; test with `https://<domain>` |
+| TLS / certificate error | DNS not pointing at the VM, port 80/443 closed, Let's Encrypt limit | DEPLOY_ORACLE steps 1, 4, 5; `dc logs web \| tail -30` |
+| route budget / per-IP limit not 429 | rate limits off (`ENV` not production), or a changed `RATE_LIMIT_*` | check the env file |
+| everyone limited at once | the API sees Caddy's IP for every client | `dc logs api` client addresses; keep Caddy as the only proxy |
+| "alice cannot log in" fails | a demo account exists: **security** | `dc exec api python -m backend.accounts disable alice`; rebuild the seed (it must have no users) |
+| analyst login | wrong `smoke` password, or locked | `accounts reset-password smoke` / `unlock smoke` |
+| sweep refused or not finished | catalogue not loaded, memory, window limit | `dc logs --tail 80 api`, `deploy/status.sh` |
+
+When the cause is unclear, keep the site unannounced, save `dc logs --since 1h > smoke_fail.log` and the smoke test
+output, and fix on the laptop: tests, new tag, RUNBOOK 5 "Update".

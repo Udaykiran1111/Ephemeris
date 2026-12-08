@@ -9,15 +9,33 @@ Time: about 1.5 hours, half of it waiting for builds and DNS.
 
 **You need**
 - an Oracle Cloud account (cloud.oracle.com, "Sign up"; a card is needed for identity checks only);
-- a domain name you control (any registrar), e.g. `ephemeris.example.org`;
+- a domain name you control (any registrar), e.g. `ephemeris.example.org`, **or** for the first deployment a free
+  DuckDNS or sslip.io host name (step 5, "No domain yet");
 - on the laptop: this repository with all tests passing, `ssh`, `scp`, and `age` (from age-encryption.org,
   or `winget install FiloSottile.age` on Windows);
-- the clean seed made with `deploy/make_seed.sh`, which has passed `deploy/verify_seed.sh`. That gives three
-  files in `deploy/seed/`: `.dump`, `.dump.sha256` and `.dump.manifest.json`.
+- the clean seed made with `deploy/make_seed.sh` **on deploy day**, which has passed `deploy/verify_seed.sh`
+  (step 7, "Rebuild the seed"). That gives three files in `deploy/seed/`: `.dump`, `.dump.sha256` and
+  `.dump.manifest.json`.
 
 Terms used below: **VCN** = the VM's private network in Oracle; **security list** = Oracle's firewall for it.
 After launch, the day-to-day work is in [RUNBOOK.md](RUNBOOK.md) and [MONITORING.md](MONITORING.md); the
 go-live checks are in [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md).
+
+## Go-live order (cutover from the laptop)
+
+Do these in this order. The site is not announced until step G6.
+
+| # | What | Where |
+|---|---|---|
+| G1 | Rebuild and verify the seed **on deploy day** | step 7, "Rebuild the seed" |
+| G2 | Deploy: steps 1–9 (VM, network, DNS or a free host name, Docker, files, secrets, seed, first start) and step 11 (timers) | below |
+| G3 | **Smoke test from the laptop** with `--base-url`, scheduler still off: read-only, then safe writes with a temporary `smoke` account, which you disable afterwards | step 10a |
+| G4 | Create the first analyst and sign in once | step 10 |
+| G5 | Turn on the VM scheduler. After its first successful `active` fetch, **disable the laptop's task `Ephemeris\IngestionTick`**, so only one machine fetches | step 12; RUNBOOK 10 and 11 |
+| G6 | Uptime monitors (step 13), then announce the address | step 13 |
+
+If any smoke check fails at G3, stop there: RUNBOOK 12, "Smoke test failed". Do not create analysts or
+announce anything until the whole smoke test passes.
 
 ---
 
@@ -133,6 +151,34 @@ If there is an **AAAA** record for that name, delete it, unless you also set up 
 `nslookup ephemeris.example.org` must show the VM's IP. This can take from 5 minutes to an hour. HTTPS
 certificates (step 9) need it.
 
+### No domain yet: a free DuckDNS or sslip.io host name
+
+The first deployment does not need a bought domain. Caddy gets a normal Let's Encrypt certificate for either of
+these through port 80 (the HTTP challenge). Caddy needs no plugin and no DNS token.
+
+**DuckDNS (recommended):**
+1. Go to https://www.duckdns.org and sign in (GitHub, Google, Reddit or X account).
+2. Under **domains**, type a name, e.g. `ephemeris-ab12`, then **add domain**.
+3. In **current ip** for that line, type the VM's reserved public IP (step 3.8), then **update ip**. With a
+   reserved IP you never need DuckDNS's update script.
+4. Check from the laptop: `nslookup ephemeris-ab12.duckdns.org` shows the VM's IP.
+5. Your host name is `ephemeris-ab12.duckdns.org`.
+
+**sslip.io (no sign-up):** the name already contains the IP: `198-51-100-20.sslip.io` resolves to
+`198.51.100.20`. Use the VM's reserved IP with dashes. Nothing to register; check it with `nslookup`. The name
+changes if the IP changes, and Let's Encrypt's weekly limits may be shared with other users of the service. If
+`dc logs web` shows "too many certificates" or "rateLimited", switch to DuckDNS.
+
+**Caddy setup, either way:** put the host name in the env file in step 8 as `DOMAIN=ephemeris-ab12.duckdns.org`
+(no `https://`, no slash). Nothing else changes. The Caddyfile serves `{$DOMAIN}`, and the compose file sets
+`PUBLIC_ORIGIN=https://$DOMAIN` for CORS and the production checks. Everywhere below, use your host name in
+place of `ephemeris.example.org`.
+
+**Moving to a real domain later:** add its A record (above), change `DOMAIN=` in `deploy/.env.production`, then run
+`dc up -d web api` (both are recreated with the new name; Caddy gets the new certificate on the first request).
+Re-run the smoke test with the new `--base-url` and update the UptimeRobot monitors. Sessions stay valid; users
+just need the new address.
+
 ## 6. Install Docker (VM)
 
 ```bash
@@ -162,6 +208,25 @@ sudo systemctl restart docker systemd-journald
 
 The code goes as a release archive of a tagged commit. Secrets and the seed are copied separately; neither is
 in git.
+
+### Rebuild the seed on deploy day (laptop)
+
+The catalogue changes every day, so build the seed **the same day** you deploy. An older seed works, but the VM
+then starts with stale element sets and alerts that the scheduler has to catch up on. Docker and the
+`ephemeris1-db` container must be running. The build needs about 3 GB free on the Docker disk: check C: first.
+
+```bash
+# laptop, Git Bash, in the repository
+deploy/make_seed.sh --from-db ephemeris
+#   reads the live DB with pg_dump only; builds and drops a temporary database; prints the new file name
+ls -t deploy/seed/*.dump | head -1                     # e.g. deploy/seed/ephemeris_seed_20261215T0800Z.dump
+deploy/verify_seed.sh deploy/seed/ephemeris_seed_20261215T0800Z.dump
+#   must end with "30/30 checks passed": no Space-Track rows, no users (no alice), no cases or audit rows,
+#   counts equal to the manifest. Stop if anything else is printed.
+```
+
+Use the new file name in the `scp` below and as `SEED=` in step 9. The VM's first scheduler due times come from
+the ingestion ledger inside this seed (step 12, RUNBOOK 10).
 
 ```bash
 # laptop, in the repository, after tests + build pass
@@ -293,6 +358,25 @@ Then repeat from `dc exec -T db pg_restore ...`.
 If the certificate does not arrive, run `dc logs web | tail -30`. The usual causes are DNS not yet pointing at
 the VM, or port 80/443 closed (steps 1 and 4).
 
+## 10a. Smoke test before anyone signs in (laptop)
+
+The scheduler is still off. First a temporary test account (VM), then the test from the laptop:
+
+```bash
+# VM
+dc exec api python -m backend.accounts create smoke --role analyst          # a throwaway password
+```
+
+```bash
+# laptop, in the repository
+deploy/smoke_test.sh --base-url https://ephemeris.example.org --expect-scheduler off
+deploy/smoke_test.sh --base-url https://ephemeris.example.org --allow-writes --user smoke   # asks for the password
+```
+
+Every line must say PASS. Each run's rate-limit checks block your laptop's IP for about a minute, so wait a
+minute between runs. Then, on the VM: `dc exec api python -m deploy.check` (PASS ×4) and
+`dc exec api python -m backend.accounts disable smoke`. If anything fails: RUNBOOK 12.
+
 ## 10. Create the first analyst (VM)
 
 There is no sign-up page. Accounts are created here.
@@ -346,6 +430,8 @@ After the next :00 or :30, run `dc logs --tail 20 scheduler` and check
 
 After a day of clean runs, you can turn on the per-launch feeds: set `EPHEMERIS_SCHEDULER_LAUNCHES=true` and run
 `dc up -d scheduler`.
+
+What the first 24 hours look like, and when to switch off the laptop's fetching: RUNBOOK 10 and 11.
 
 ## 13. External uptime check
 
