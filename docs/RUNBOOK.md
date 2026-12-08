@@ -208,8 +208,8 @@ successful `active` fetch brings the active catalogue up to date. The rules (`pi
 - **One job per tick, one HTTP request per job**, one tick every 30 min at :00/:30. At most 48 requests a day,
   however much is due. No retries.
 - **Gaps:** `active` every 3 h; the four debris/`planet` groups and SATCAT every 24 h each. A failed or
-  interrupted run is retried after 2 h, never sooner. Due jobs run in this order: active, the daily groups,
-  SATCAT.
+  interrupted run is retried after 2 h, never sooner. When several are due: `active` first, then the most
+  overdue daily job.
 - **Per-launch feeds** (15 launches, only once `EPHEMERIS_SCHEDULER_LAUNCHES=true`): one launch per tick, only
   when nothing else is due, each re-fetched **72 h** after an attempt that got HTTP 200. Leave them off for the
   first day.
