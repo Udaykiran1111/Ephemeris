@@ -100,6 +100,38 @@ regime and age bin.
    unresolved anyway. The ISS's errors at every age sit below the table's q99 for that class and age, except in
    the 0–6 h bin, where both are about 1.5 km and the 75 km floor dominates.
 
+## ISS errors vs the radius-v3 radius for 400–800 km payloads (2026-12-08)
+
+The ISS's error q99 is recomputed on radius-v3's own age bins, from the same 1,801 comparisons
+(`logs/accuracy_iss.json`, the tool's linear-interpolation quantile). Each row compares it with the radius that
+`backend/plan/data/radius_v3.json` gives a payload with perigee 400–800 km (the ISS's height):
+R = max(75, 2 × q99 + 8) km. Radii over the 300 km cap are never applied: such an object is unresolved.
+
+| Age bin | n | ISS q99 km | ISS max km | Payload table q99 km | Radius km | Covered | Margin (radius − ISS q99) |
+|---|---|---|---|---|---|---|---|
+| 0–6 h | 30 | 1.45 | 1.47 | 1.37 | 75 | **yes** | 73.5 km |
+| 6 h–1 d | 125 | 1.73 | 1.84 | 18.6 | 75 | **yes** | 73.3 km |
+| 1–3 d | 240 | 3.45 | 3.61 | 172.0 | 352 → over the cap: unresolved | **yes** (no radius applied) | 348.6 km before the cap |
+| 3–7 d | 480 | 31.21 | 31.76 | 841.7 | 1,691 → unresolved | **yes** (no radius applied) | 1,660 km before the cap |
+| 7–14 d | 840 | 162.36 | 164.88 | 2,966.0 | 5,940 → unresolved | **yes** (no radius applied) | 5,778 km before the cap |
+
+**No bin is uncovered.** In the two bins where a 400–800 km payload is actually screened with a radius (up to
+1 day), the radius is the 75 km floor and the ISS's largest error is under 2 km. From 1 day on, the table already
+makes such a payload unresolved, so a too-small radius cannot occur there. No change to radius-v3 is proposed.
+
+What it means, and its limits:
+- The ISS itself is unresolved in every screen (crewed station). The comparison is only a proxy for other
+  objects at that height with similar drag, and the ISS (heavy, tracked closely, high-quality sets) is probably
+  among the *best*-behaved of them.
+- One small warning sign: in the 0–6 h bin the ISS's q99 (1.45 km) is slightly **above** the table's payload q99
+  (1.37 km). The table's q99 is therefore not a conservative bound for every object, but the 75 km floor
+  covers it 50 times over.
+- For debris and rocket bodies at 400–800 km (not the ISS's class) the radius is 75 km up to 3 days, 185.5 km at
+  3–7 days and over the cap after that. The ISS's errors would fit inside those too (3.6 km vs 75; 31.8 km vs
+  185.5).
+- Comparing two forecasts, a single object and essentially a single element set cannot validate the factor 2
+  or the +8 km.
+
 ## What these numbers do NOT say
 
 - **It is one object, one file, two element sets.** The ISS is crewed, heavy, flies at about 410 km with high drag, and is reboosted often.
