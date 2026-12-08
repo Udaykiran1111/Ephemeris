@@ -1,25 +1,22 @@
 # ISS accuracy check: SGP4 element sets vs NASA's ISS ephemeris
 
-Status 2026-12-06: **tool built and tested offline; no real NASA data was downloaded, so there are no numbers yet.**
+Status 2026-12-08: **run once against NASA's public ISS ephemeris.** Results below. One object, one 15-day
+file: a sanity check, not a calibration.
 
-## Why there are no numbers yet
+## The data
 
-The owner approved exactly one HTTPS GET of the official public ISS ephemeris file **from a nasa.gov host**.
-- The web search found the official public distribution file only on NASA's public data bucket. The data.nasa.gov
-  "ISS coordinates" datasets point to it, but the bucket is an Amazon S3 host, not a nasa.gov one:
-  `https://nasa-public-data.s3.amazonaws.com/iss-coords/current/ISS_OEM/ISS.OEM_J2K_EPH.txt`.
-  (The dated archive copies follow `…/iss-coords/<YYYY-MM-DD>/ISS_OEM/ISS.OEM_J2K_EPH.txt`.)
-- NASA's ISS trajectory-data page, `https://spotthestation.nasa.gov/trajectory_data.cfm`, returned **404**, so
-  no nasa.gov link to the file could be confirmed.
-- A guessed nasa.gov path was not tried: it would spend the single approved request on an unverified URL.
-
-**Owner action:** approve the one GET from the S3 URL above, or give a nasa.gov URL. Then run:
-
-```
-venv\Scripts\python.exe -m tools.accuracy.iss_vs_nasa --oem <path outside the repo>\ISS.OEM_J2K_EPH.txt --from-db --step-min 10 --json logs\accuracy_iss.json
-```
-
-Then paste the printed table into the "Results" section below.
+- **One HTTPS GET**, approved by the owner, on 2026-12-08: `https://nasa-public-data.s3.amazonaws.com/iss-coords/current/ISS_OEM/ISS.OEM_J2K_EPH.txt`
+  (NASA's public data bucket). Default TLS verification, User-Agent `Ephemeris/0.3`, no retries, no redirects
+  followed. HTTP 200, 717,586 bytes, sha256 `041cf2dc94f05260a41e097e34fe9244d5f6bd83f05ce7b3ef3fd47e740f465b`.
+  Saved outside the repository (`D:\Downloads\ephemeris_external\iss_oem_2026-12-08\`).
+- The file: CCSDS OEM 2.0, `ORIGINATOR = NASA/JSC/FOD/TOPO`, created 2026-12-07 16:49 UTC, `REF_FRAME = EME2000`,
+  `TIME_SYSTEM = UTC`, 5,404 states every 4 min from **2026-12-07 14:57 to 2026-12-22 14:57 UTC**. Its comments
+  list mass and drag area only; no planned manoeuvre is mentioned.
+- Element sets: NORAD 25544 from `tle_history_shared` (live DB, read-only transaction; CelesTrak only). Only **two**
+  sets are current inside the file's span: epoch 2026-12-06 22:32 (used for the first 35 samples) and
+  **2026-12-07 21:45** (used for the other 1,766). So almost every sample is that one set propagated forward.
+- Run: `python -m tools.accuracy.iss_vs_nasa --oem … --from-db --step-min 10 --json logs/accuracy_iss.json`,
+  1,801 comparisons every 10 min.
 
 ## What the tool does (`tools/accuracy/iss_vs_nasa.py`)
 
@@ -59,23 +56,58 @@ about accuracy.
 
 ## Results
 
-*None yet (see above).*
+Position difference |SGP4 − NASA| in km, by element-set age. Radial / along-track / cross-track are the q99 of
+each component, on the NASA state's axes.
 
-## What the numbers will and will not say about radius-v3
+| Set age (h) | n | median km | q95 km | q99 km | max km | radial / along / cross q99 km | max(75, 2·q99 + 8) km |
+|---|---|---|---|---|---|---|---|
+| 0–6 | 30 | 0.95 | 1.41 | 1.45 | 1.47 | 0.17 / 1.45 / 0.29 | 75 |
+| 6–12 | 30 | 0.67 | 1.57 | 1.68 | 1.69 | 0.23 / 1.67 / 0.32 | 75 |
+| 12–24 | 95 | 0.94 | 1.52 | 1.74 | 1.84 | 0.21 / 1.73 / 0.32 | 75 |
+| 24–48 | 120 | 0.59 | 1.63 | 1.93 | 2.02 | 0.25 / 1.91 / 0.47 | 75 |
+| 48–72 | 120 | 1.76 | 3.32 | 3.58 | 3.61 | 0.25 / 3.53 / 0.68 | 75 |
+| 72–120 | 240 | 7.65 | 12.29 | 12.88 | 13.01 | 0.31 / 12.86 / 1.11 | 75 |
+| 120–168 | 240 | 20.83 | 30.71 | 31.33 | 31.76 | 0.44 / 31.31 / 1.59 | 75 |
+| 168–336 | 840 | 87.78 | 155.74 | 162.36 | 164.88 | 2.25 / 162.33 / 3.12 | 333 |
+| > 336 | 86 | 173.55 | 181.09 | 181.76 | 181.86 | 2.76 / 181.73 / 3.42 | 372 |
 
-radius-v3 = max(75 km, 2 × q99 + 8 km), where q99 is the 99th-percentile position error for an element set of
-a given age.
+What the table shows:
+- **Almost all of the difference is along-track.** Radial stays under 3 km and cross-track under 3.5 km even
+  at 15 days. The along-track difference grows smoothly and roughly quadratically: about 3 km after 3 days,
+  13 km after 5 days, 32 km after 7 days, 77 km after 10 days and 164 km after 14 days. That is the signature
+  of a small difference in the drag (mean-motion decay) assumed by the element set and by NASA's prediction.
+- **No step that would mark a reboost** appears in the daily along-track change. A small manoeuvre inside the
+  file cannot be ruled out, and NASA's file would contain any planned one.
+- **The first error over 75 km** is at an element-set age of **238 h (9.9 days)**, at 2026-12-17 19:43 UTC.
+- Below 1 day the ISS's q99 (1.5–1.7 km) is close to the radius table's q99 for ordinary 400–800 km payloads
+  in the 0–6 h bin (1.4 km). For older sets the ISS is much better than that table: 1.9–3.6 km at 1–3 days
+  against 172 km, and 13–31 km at 3–7 days against 842 km.
 
-**They will say:**
-- How far SGP4 positions from public element sets were from NASA's ISS trajectory, as a function of set age.
-- Whether the ISS's q99 at the ages Ephemeris accepts (≤ 14 days; "fresh" < 3 days) sits comfortably inside the
-  radius radius-v3 uses. For example, if q99 at 1–2 days is a few km, `2·q99 + 8` stays at the 75 km floor.
+## What this says about radius-v3
 
-**They will not say:**
-- **It is one object.** The ISS is crewed, heavy, flies at about 410 km with high drag, and is reboosted often.
+radius-v3 = max(75 km, 2 × q99 + 8 km), with q99 taken from `backend/plan/data/radius_v3.json` by class, perigee
+regime and age bin.
+
+1. **radius-v3 does not apply to the ISS at all.** Crewed stations match the station-keeping pattern
+   (`ISS (`), so the ISS gets **no radius**: it is listed as unresolved ("manoeuvring or drag-affected: public
+   element set cannot bound position") and never sets a verdict. This run does not change that rule.
+2. **If the 75 km floor were applied to the ISS's own errors**, it would hold with a wide margin up to 7 days
+   (largest error 31.8 km) and would be **exceeded from about 9.9 days**. At 7–14 days the ISS's q99 is
+   **162 km, more than twice the 75 km floor**, and the formula applied to the ISS's own q99 gives 333 km. That
+   is over radius-v3's 300 km cap, so such an object would be unresolved, not screened with 75 km.
+3. **The table radii for ordinary LEO payloads (400–800 km perigee) cover the ISS's errors**: 75 km up to 1
+   day. From 1 day on, 2 × q99 + 8 is already over the 300 km cap (352 km at 1–3 days), so such a payload is
+   unresolved anyway. The ISS's errors at every age sit below the table's q99 for that class and age, except in
+   the 0–6 h bin, where both are about 1.5 km and the 75 km floor dominates.
+
+## What these numbers do NOT say
+
+- **It is one object, one file, two element sets.** The ISS is crewed, heavy, flies at about 410 km with high drag, and is reboosted often.
   Debris, rocket bodies, high-drag cubesats, GEO and HEO objects behave differently, so this does **not**
-  calibrate radius-v3 for the catalogue.
-- **The NASA file is not exact truth.** It is mostly a **prediction** that changes after each reboost or
+  calibrate radius-v3 for the catalogue. Almost every sample comes from one element set, so the age bins are not
+  independent samples.
+- **The NASA file is not exact truth.** Apart from its first ~2 hours it is a **prediction** made on
+  2026-12-07, and every sample after the run date (2026-12-08) is a forecast compared with a forecast. It changes after each reboost or
   debris-avoidance manoeuvre, so the comparison measures the difference between two estimates. Samples after an
   unannounced manoeuvre will show large errors that belong to the manoeuvre, not to SGP4.
 - **It cannot validate the radius factor.** The factor 2 and the +8 km in radius-v3 are a judgement. One
