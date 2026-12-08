@@ -1,6 +1,7 @@
 """Step 11: shared positions computation, cache warm-up, public timeouts/fallbacks, alert-monitor honesty.
 Offline: no DB, no network (upstream calls and the positions computation are patched)."""
 import asyncio
+import os
 import json
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -87,9 +88,20 @@ class WarmUp(unittest.TestCase):
                                 ("active", 5000, "system:cache-warm")])
 
 
+def _expire_all():
+    """Simulate the 15-min cache period and the failure back-off passing (S-06 server cache)."""
+    from backend import upstream_cache
+    for e in upstream_cache._entries.values():
+        e["good_until"], e["retry_at"] = 0.0, None
+
+
 class PublicFallbacks(unittest.TestCase):
     def setUp(self):
-        public._LAST_GOOD.clear()
+        from backend import upstream_cache
+        upstream_cache.clear()
+        self._env = mock.patch.dict(os.environ, {"ENABLE_PUBLIC_UPSTREAM": "true"})
+        self._env.start()
+        self.addCleanup(self._env.stop)
 
     def test_total_deadline_covers_slow_connect_plus_read(self):
         import time as _t
@@ -112,10 +124,12 @@ class PublicFallbacks(unittest.TestCase):
         with mock.patch.object(public, "_get_json", side_effect=httpx.ConnectTimeout("slow")):
             self.assertEqual(run(public.space_news(r1, limit=6)), [])
         self.assertEqual(r1.headers["x-ephemeris-fallback"], "unavailable")
+        _expire_all()
         good = {"results": [{"id": 1, "title": "T", "summary": "S", "url": "u", "image_url": None,
                              "news_site": "x", "published_at": "2026-11-25"}]}
         with mock.patch.object(public, "_get_json", mock.AsyncMock(return_value=good)):
             fresh = run(public.space_news(Response(), limit=6))
+        _expire_all()
         r3 = Response()
         with mock.patch.object(public, "_get_json", side_effect=httpx.HTTPStatusError("500", request=None, response=None)):
             self.assertEqual(run(public.space_news(r3, limit=6)), fresh)
@@ -129,17 +143,18 @@ class PublicFallbacks(unittest.TestCase):
         self.assertEqual(body["available"], False)
         self.assertNotIn("url", body)                               # no stand-in picture
         self.assertEqual(r.headers["x-ephemeris-fallback"], "unavailable")
+        _expire_all()
         with mock.patch.object(public, "_get_json", mock.AsyncMock(return_value={"title": "Nebula", "url": "https://apod.nasa.gov/apod/image/2611/x.jpg",
                                                                                   "media_type": "image", "date": "2026-11-25",
                                                                                   "explanation": "E"})):
             good = run(public.astronomy_picture_of_the_day(Response()))
+        _expire_all()
         r2 = Response()
         with mock.patch.object(public, "_get_json", side_effect=httpx.ReadTimeout("slow")):
             self.assertEqual(run(public.astronomy_picture_of_the_day(r2)), good)
         self.assertEqual(r2.headers["x-ephemeris-fallback"], "stale-cache")
 
     def test_launches_query_timeout_falls_back(self):
-        launches._LAST_GOOD.clear()
 
         async def slow(limit):
             await asyncio.sleep(1)
@@ -148,10 +163,12 @@ class PublicFallbacks(unittest.TestCase):
             r = Response()
             self.assertEqual(run(launches.upcoming_launches(r, limit=6)), [])
         self.assertEqual(r.headers["x-ephemeris-fallback"], "unavailable")
+        _expire_all()
         rows = [{"id": 1, "launch_library_id": "a", "name": "L", "provider": None, "vehicle": None, "net": None,
                  "status": None, "pad_location": None, "entity_id": None}]
         with mock.patch.object(launches, "_query_upcoming", mock.AsyncMock(return_value=rows)):
             run(launches.upcoming_launches(Response(), limit=6))
+        _expire_all()
         with mock.patch.object(launches, "QUERY_TIMEOUT_S", 0.05), mock.patch.object(launches, "_query_upcoming", side_effect=slow):
             r2 = Response()
             self.assertEqual(run(launches.upcoming_launches(r2, limit=6)), rows)

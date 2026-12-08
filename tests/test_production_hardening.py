@@ -139,7 +139,7 @@ class Accounts(unittest.TestCase):
             with self.assertRaises(accounts.AccountError):
                 accounts.validate_username(bad)
         accounts.validate_password("correct horse battery", "ana")
-        for bad in ("short", "ana-is-my-password-ok", "aaaaaaaaaaaaaaaa"):
+        for bad in ("short", "ana-is-my-password-ok", "aaaaaaaaaaaaaaaa", "Zq8#" + "é" * 35):   # 74 bytes
             with self.assertRaises(accounts.AccountError):
                 accounts.validate_password(bad, "ana")
 
@@ -222,6 +222,24 @@ class LoginRoute(unittest.TestCase):
                 self.attempt(FakeUsersConn(disabled=True), "ana", "correct horse battery")[1],
                 self.attempt(FakeUsersConn(), "ana", "wrong-password-x")[1]}
         self.assertEqual(same, {"Invalid username or password"})
+
+    def test_over_long_password_or_username_is_a_plain_401(self):
+        conn = FakeUsersConn()
+        for user, pw in (("ana", "p" * 100), ("nobody", "p" * 100), ("ana", "é" * 40), ("u" * 65, "whatever")):
+            self.assertEqual(self.attempt(conn, user, pw), (401, "Invalid username or password"))
+        self.assertEqual(conn.row["failed_logins"], 2)                     # counted against the account
+        self.assertGreater(ratelimit.login_ip_blocked("10.0.0.1", {"LOGIN_IP_MAX_PER_15MIN": "4"}), 0)
+
+    def test_over_long_password_through_the_app_is_401_not_500(self):
+        from fastapi.testclient import TestClient
+        from backend.main import app
+        from backend.routers import auth as r
+        with mock.patch.object(r, "get_pool", return_value=Pool(FakeUsersConn())),              mock.patch.dict(os.environ, {"LOGIN_IP_MAX_PER_15MIN": "50", "ENABLE_BACKGROUND_JOBS": "false",
+                                          "JWT_SECRET": GOOD}):
+            resp = TestClient(app, raise_server_exceptions=False).post(
+                "/auth/login", json={"username": "nobody", "password": "p" * 100})
+        self.assertEqual(resp.status_code, 401)
+        self.assertNotIn("p" * 100, resp.text)
 
     def test_ip_throttle(self):
         for _ in range(3):

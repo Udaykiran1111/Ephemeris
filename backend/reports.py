@@ -1,7 +1,7 @@
 """
 Ephemeris situation-report PDF engine v2 (Operational Intelligence Redesign).
 
-Engine: reportlab (pure Python, cross-platform) with WeasyPrint fallback.
+Engine: reportlab (pure Python, cross-platform, built-in fonts only).
 Theme: Dark console executive aesthetic (Hex #0b0f19, #1a1a2e, #1e293b).
 
 Redesign Sections:

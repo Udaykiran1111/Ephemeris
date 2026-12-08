@@ -28,6 +28,18 @@ before or soon after launch. **Low / Info** = hardening or by design.
 | S-14 | Low | The session token is in `localStorage`, readable by any script on the origin. | `frontend/src/api.ts`. CSP `script-src 'self'` and no `dangerouslySetInnerHTML` / `innerHTML` anywhere in `frontend/src` limit XSS. | Keep the CSP strict; an httpOnly cookie would need CSRF protection. |
 | S-15 | Info | `web` drops all capabilities except NET_BIND_SERVICE, runs as uid 10002 with no-new-privileges; binding 80/443 relies on Docker's default `ip_unprivileged_port_start=0`. | Compose and Dockerfile; **unverified** (rehearsal not run). | The smoke test covers it; if Caddy cannot bind, add `sysctls: net.ipv4.ip_unprivileged_port_start: 0` to `web`. |
 
+## Medium findings: status (2026-12-08)
+
+| ID | Status | What was done |
+|---|---|---|
+| S-04 | fixed | An over-long password (> 72 bytes) or username (> 64 characters) is a normal failed login: the same 401 "Invalid username or password", counted against the IP and the account, never a 500 and never echoed. `backend/accounts.py` refuses passwords over 72 bytes when an account is created or reset. Tests in `tests/test_production_hardening.py` (route and through the app). |
+| S-05 | fixed (owner decision: personal) | Saved V1/OEM screens are per user, like sweeps: list, read and export only for the creator (404 for anyone else, the owner included). Rows with no recorded creator are visible to the owner scope only. No migration was needed (`created_by` already existed); the SQL was checked read-only on `ephemeris_seed_verify`. Tests in `tests/test_screen_store.py`; QA runner check 3.14; TEST_GUIDE 3.14; privacy page. |
+| S-06 | fixed | `backend/upstream_cache.py`: APOD, space news, Open-Meteo weather (coordinates rounded to 0.1°) and upcoming launches are fetched at most once per 15 min per key (`PUBLIC_UPSTREAM_TTL_S`), single flight, last good value on failure with a 60 s back-off, at most 256 keys. `ENABLE_PUBLIC_UPSTREAM=false` makes no outside request at all. `tests/test_upstream_cache.py`. |
+| S-07 | fixed | Per-IP route budgets in `backend/ratelimit.py`, checked before the general 600/min: positions bulk/compact 60/min (the time scrubber's designed one request per second), orbit details 12/min (≈ 3 s CPU each), look angles 30/min, PDFs 10/min, outside-service routes 30/min. Each has an env override. `tests/test_route_budgets.py`. Residual: 60 bulk requests a minute that all miss the 60-s cache could still use most of one core. |
+| S-08 | fixed except chromadb | aiohttp 3.14.4 (yarl 1.25.1), urllib3 2.8.0, Pillow 13.0.0, certifi 2026.10.18, dnspython 2.9.2, multidict 6.9.1, pyasn1 0.6.5, filelock 4.3.0, oauthlib 4.0.1, OpenTelemetry 1.45.2, setuptools 84.1.0. WeasyPrint removed with pydyf, tinycss2, tinyhtml5, cssselect2, pyphen, fonttools, zopfli, brotli and webencodings (nothing else used them), and the Pango/HarfBuzz layer is gone from `deploy/api.Dockerfile`. pip-audit afterwards: only chromadb 1.5.9 (5 advisories, no fixed release; embedded, no server). The arm64 image build is **unverified** until the rehearsal or the VM. |
+| S-09 | fixed | react-router-dom 6 → 7.18.7 (no 6.x release fixes the advisories) and Vite 5 → 8.4.1 with @vitejs/plugin-react; `npm audit`: 0 vulnerabilities; build passes. |
+| S-12 | documented | DEPLOY_ORACLE step 3: set the instance metadata service to "Version 2 only", with a `curl` check; LAUNCH_CHECKLIST line. |
+
 ## Checks that found nothing to fix
 
 | # | Area | Result |

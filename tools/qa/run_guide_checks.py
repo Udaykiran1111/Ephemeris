@@ -421,6 +421,12 @@ async def section3(c, auth) -> None:
     ex = await get(c, f"/plan/screens/{sid}/export", headers=auth)
     keys = list(json.loads(ex.text)) if ex.status_code == 200 else []
     rec("3.9", keys[:2] == ["warning", "synthetic_banner"] and SDS in ex.text, f"export keys start {keys[:3]}")
+    from backend.auth import create_token as _tok
+    other = {"Authorization": "Bearer " + _tok("qa-other-analyst", "analyst", 1)}
+    codes = [(await get(c, u, headers=other)).status_code for u in (f"/plan/screens/{sid}", f"/plan/screens/{sid}/export")]
+    other_ids = [x.get("screen_id") for x in (await get(c, "/plan/screens", params={"limit": 100}, headers=other)).json()]
+    rec("3.14", codes == [404, 404] and sid not in other_ids,
+        f"another analyst: read/export {codes}, listed {sid in other_ids}")
     ex_u = json.loads((await get(c, f"/plan/screens/{res_u.get('screen_id')}/export", headers=auth)).text)
     rec("3.9b", ex_u.get("synthetic_banner") is None, "unflagged export: synthetic_banner is null")
 

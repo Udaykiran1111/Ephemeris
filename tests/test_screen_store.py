@@ -104,7 +104,7 @@ class Persistence(unittest.TestCase):
                   "unresolved": [{"norad_id": 1}], "unresolved_total": 1}
         saved = run(screen_store.save_screen(FakeConn(db), v["sha256"], result, {"feeds": {}}, "analyst"))
         # "Restart": a different connection object, nothing shared but the database.
-        back = run(screen_store.get_screen(FakeConn(db), saved["screen_id"]))
+        back = run(screen_store.get_screen(FakeConn(db), saved["screen_id"], "shared", "analyst"))
         self.assertEqual(back["verdict"], "CANNOT_SCREEN")
         self.assertEqual(back["result"]["unresolved_total"], 1)
         self.assertEqual(back["object_name"], "TESTSAT")
@@ -133,3 +133,38 @@ class StoredFormat(unittest.TestCase):
         src = pathlib.Path(screen_store.__file__).read_text(encoding="utf-8")
         save = src.split("async def save_screen", 1)[1].split("\nasync def ", 1)[0]
         self.assertNotIn("default=str", save)
+
+
+class PerUserScreens(unittest.TestCase):
+    """Saved screens are personal (security audit S-05): only the creator lists, reads or exports them."""
+
+    def test_visibility_rule(self):
+        mine = {"created_by": "ana", "result": {"data_scope": "shared"}}
+        self.assertTrue(screen_store.visible(mine, "ana", "shared"))
+        self.assertFalse(screen_store.visible(mine, "ben", "shared"))
+        self.assertFalse(screen_store.visible(mine, None, "shared"))
+        self.assertFalse(screen_store.visible(mine, "owner", "owner"))           # not even the owner scope
+        legacy = {"created_by": None, "data_scope": "shared"}                    # stored before created_by existed
+        self.assertFalse(screen_store.visible(legacy, "ana", "shared"))
+        self.assertTrue(screen_store.visible(legacy, "owner", "owner"))
+        owner_screen = {"created_by": "ana", "result": {"data_scope": "owner"}}
+        self.assertFalse(screen_store.visible(owner_screen, "ana", "shared"))
+
+    def test_other_users_screen_is_none_and_sql_filters_by_creator(self):
+        db, raw = FakeDb(), oem_text()
+        v = screen_store.validate_raw(raw, "oem")
+        run(screen_store.store_trajectory(FakeConn(db), raw, "oem", v, "ana"))
+        result = {"outcome": "CANNOT_SCREEN", "launch_time_utc": "2026-11-24T12:00:00Z", "statement": "x",
+                  "unresolved": [], "unresolved_total": 0}
+        saved = run(screen_store.save_screen(FakeConn(db), v["sha256"], result, {}, "ana"))
+        self.assertIsNotNone(run(screen_store.get_screen(FakeConn(db), saved["screen_id"], "shared", "ana")))
+        self.assertIsNone(run(screen_store.get_screen(FakeConn(db), saved["screen_id"], "shared", "ben")))
+        self.assertIsNone(run(screen_store.get_screen(FakeConn(db), saved["screen_id"], "shared", None)))
+        self.assertIn("s.created_by = $3", screen_store.VISIBLE_SQL)
+        self.assertIn("s.created_by IS NULL AND $2::text = 'owner'", screen_store.VISIBLE_SQL)
+
+    def test_routes_pass_the_requester(self):
+        import inspect
+        from backend.routers import plan
+        for fn in (plan.list_saved_screens, plan.get_saved_screen, plan.export_saved_screen):
+            self.assertIn("_actor(authorization)", inspect.getsource(fn))

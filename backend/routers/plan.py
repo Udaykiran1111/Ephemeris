@@ -738,7 +738,7 @@ async def list_saved_screens(response: Response, limit: int = Query(20, ge=1, le
     response.headers.update(response_headers(scope))
     pool = get_pool()
     async with pool.acquire() as conn:
-        return await screen_store.list_screens(conn, limit, scope)
+        return await screen_store.list_screens(conn, limit, scope, _actor(authorization))
 
 
 @router.get("/screens/{screen_id}")
@@ -746,7 +746,7 @@ async def get_saved_screen(screen_id: int, response: Response, authorization: st
     scope = scope_from_authorization(authorization)
     pool = get_pool()
     async with pool.acquire() as conn:
-        row = await screen_store.get_screen(conn, screen_id, scope)     # owner-only screens: 404 for others
+        row = await screen_store.get_screen(conn, screen_id, scope, _actor(authorization))   # others' screens: 404
     if row is not None:
         response.headers.update(response_headers((row.get("result") or {}).get("data_scope") or "shared"))
     if row is None:
@@ -764,7 +764,7 @@ async def export_saved_screen(screen_id: int, authorization: str | None = Header
     from backend.plan.wording import CONJUNCTION_ASSESSMENT_WARNING, SYNTHETIC_BANNER
     scope = scope_from_authorization(authorization)
     async with get_pool().acquire() as conn:
-        row = await screen_store.get_screen(conn, screen_id, scope)
+        row = await screen_store.get_screen(conn, screen_id, scope, _actor(authorization))
     if row is None:
         raise HTTPException(404, "Screen not found.")
     try:

@@ -183,25 +183,50 @@ def _screen_row(row) -> dict:
     return d
 
 
-async def get_screen(conn: Any, screen_id: int, scope: str = "shared") -> dict | None:
-    """Owner-only screens are invisible (None -> 404, not 403) to every scope but owner."""
+# Saved screens are personal, like sweeps: only the user who created a screen can list, read or export it (404
+# for anyone else, never 403). Rows stored before created_by was recorded (NULL) are visible to the owner scope
+# only. Owner-scope screens additionally stay invisible outside the owner scope.
+VISIBLE_SQL = ("($2::text = 'owner' OR " + SCOPE_OF + " = 'shared') "
+               "AND (s.created_by = $3 OR (s.created_by IS NULL AND $2::text = 'owner'))")
+
+
+def _scope_arg(scope: str) -> str:
+    return "owner" if scope == "owner" else "shared"
+
+
+def visible(row: dict, requester: str | None, scope: str) -> bool:
+    scope = _scope_arg(scope)
+    owner_of = row.get("created_by")
+    if owner_of is None:
+        mine = scope == "owner"
+    else:
+        mine = requester is not None and owner_of == requester
+    row_scope = ((row.get("result") or {}).get("data_scope") if isinstance(row.get("result"), dict)
+                 else row.get("data_scope")) or "shared"
+    return mine and (scope == "owner" or row_scope == "shared")
+
+
+async def get_screen(conn: Any, screen_id: int, scope: str = "shared", requester: str | None = None) -> dict | None:
+    """The requester's own screen, or None (-> 404) when it does not exist or belongs to someone else."""
     row = await conn.fetchrow(
         """SELECT s.id AS screen_id, s.trajectory_sha256, s.verdict, s.launch_time_utc, s.catalogue_snapshot,
                   s.unresolved_total, s.result, s.screening_model, s.created_at, s.created_by,
                   t.source_format, t.size_bytes, t.state_count, t.source_metadata->>'OBJECT_NAME' AS object_name
            FROM plan_screen_results s JOIN plan_trajectories t ON t.sha256 = s.trajectory_sha256
-           WHERE s.id = $1 AND ($2::text = 'owner' OR """ + SCOPE_OF + """ = 'shared')""", screen_id,
-        "owner" if scope == "owner" else "shared")
-    return _screen_row(row) if row else None
+           WHERE s.id = $1 AND """ + VISIBLE_SQL, screen_id, _scope_arg(scope), requester)
+    if not row:
+        return None
+    d = _screen_row(row)
+    return d if visible(d, requester, scope) else None          # belt and braces: the SQL already filters
 
 
-async def list_screens(conn: Any, limit: int = 20, scope: str = "shared") -> list[dict]:
+async def list_screens(conn: Any, limit: int = 20, scope: str = "shared", requester: str | None = None) -> list[dict]:
     rows = await conn.fetch(
         """SELECT s.id AS screen_id, s.trajectory_sha256, s.verdict, s.launch_time_utc, s.unresolved_total,
-                  s.created_at, t.source_format, t.source_metadata->>'OBJECT_NAME' AS object_name,
+                  s.created_at, s.created_by, t.source_format, t.source_metadata->>'OBJECT_NAME' AS object_name,
                   (s.result->>'synthetic')::boolean AS synthetic,
                   """ + SCOPE_OF + """ AS data_scope
            FROM plan_screen_results s JOIN plan_trajectories t ON t.sha256 = s.trajectory_sha256
-           WHERE ($2::text = 'owner' OR """ + SCOPE_OF + """ = 'shared')
-           ORDER BY s.created_at DESC, s.id DESC LIMIT $1""", limit, "owner" if scope == "owner" else "shared")
-    return [dict(r) for r in rows]
+           WHERE """ + VISIBLE_SQL + """
+           ORDER BY s.created_at DESC, s.id DESC LIMIT $1""", limit, _scope_arg(scope), requester)
+    return [dict(r) for r in rows if visible(dict(r), requester, scope)]

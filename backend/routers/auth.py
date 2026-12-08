@@ -4,6 +4,10 @@ Throttling (backend.ratelimit): failed logins per client IP (429 after LOGIN_IP_
 per-username lockout after LOGIN_MAX_FAILURES consecutive failures (LOGIN_LOCKOUT_MINUTES). A wrong password, an
 unknown or a disabled username all get the same 401 text and the same bcrypt cost, so the response does not reveal
 which usernames exist. Passwords are never logged.
+
+bcrypt only accepts 72-byte passwords (bcrypt 5 raises ValueError above that). An over-long password or a username
+over MAX_USERNAME characters is a failed attempt like any other: the same 401, counted against the IP and the
+username, never a 500.
 """
 import asyncio
 import math
@@ -25,6 +29,8 @@ from backend.db import get_pool
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 INVALID = "Invalid username or password"
+MAX_PASSWORD_BYTES = 72
+MAX_USERNAME = 64
 _dummy_hash: dict[str, bytes] = {}
 
 
@@ -36,6 +42,16 @@ class LoginRequest(BaseModel):
 class LoginResponse(BaseModel):
     access_token: str
     role: str
+
+
+def _check_password(password: str, hash_bytes: bytes) -> bool:
+    pw = password.encode()
+    if len(pw) > MAX_PASSWORD_BYTES:
+        return False
+    try:
+        return bcrypt.checkpw(pw, hash_bytes)
+    except ValueError:
+        return False
 
 
 def _dummy() -> bytes:
@@ -57,6 +73,9 @@ async def login(body: LoginRequest, request: Request):
     if wait:
         raise _too_many(wait, "from this address")
     username = body.username.strip()
+    if len(username) > MAX_USERNAME:
+        ratelimit.record_login_failure_ip(ip)
+        raise HTTPException(401, INVALID)
     max_fail, lock_minutes = ratelimit.lockout_policy()
 
     pool = get_pool()
@@ -75,7 +94,7 @@ async def login(body: LoginRequest, request: Request):
         usable = row is not None and not (db_lockout and row["disabled_at"] is not None)
         hash_bytes = row["password_hash"].encode() if usable else _dummy()
         loop = asyncio.get_running_loop()
-        pw_ok = await loop.run_in_executor(None, bcrypt.checkpw, body.password.encode(), hash_bytes)
+        pw_ok = await loop.run_in_executor(None, _check_password, body.password, hash_bytes)
         ok = usable and pw_ok
 
         if not ok:

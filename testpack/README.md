@@ -86,7 +86,8 @@ server answer is in brackets, for an API test.
 
 Validating a file writes nothing. These actions **do** write to the live database:
 
-- **Screen** (V1 or OEM): stores the trajectory (immutable, cannot be deleted) and the screen result.
+- **Screen** (V1 or OEM): stores the trajectory (immutable, cannot be deleted) and the screen result. Saved
+  screens are personal, like sweeps: only the analyst who ran a screen can list, reopen or export it (others get 404).
 - **Run sweep** (V2): stores the sweep in `plan_sweep_runs` (the newest 20 per user are kept).
 - Both add one `audit_log` row.
 - **Export** (saved screen or sweep) adds one `audit_log` row and nothing else.

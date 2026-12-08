@@ -17,6 +17,7 @@ Tick every line before sharing the address. "VM" lines run on the VM in `/opt/ep
 - [ ] From the laptop, `nmap -Pn -p 22,80,443,5432,8000 <VM IP>` (or https://www.yougetsignal.com/tools/open-ports/)
       shows only 80/443 open, plus 22 from your own IP.
 - [ ] DNS A record points at the VM (`nslookup <domain>`); no stale AAAA record.
+- [ ] Instance metadata service set to **Version 2 only**; on the VM the v1 `curl` in DEPLOY_ORACLE step 3 answers 404.
 - [ ] Boot volume 100 GB; `df -h /` below 30 % used.
 - [ ] Optional: reserved public IP; account upgraded to Pay As You Go with a $1 budget alert (idle reclamation).
 

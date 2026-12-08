@@ -7,11 +7,12 @@ so CORS is never a concern for the browser.
 
 import asyncio
 import os
-from datetime import datetime, timezone
 from typing import Any
 
 import httpx
 from fastapi import APIRouter, Query, Response
+
+from backend import upstream_cache
 
 router = APIRouter(prefix="/public", tags=["public"])
 
@@ -24,16 +25,10 @@ NASA_APOD_URL = "https://api.nasa.gov/planetary/apod"
 NASA_API_KEY = os.environ.get("NASA_API_KEY", "DEMO_KEY")
 
 
-# Step 11: short upstream timeout, last good response kept in memory, clean fallback instead of a 500.
+# Step 11: short upstream timeout and a clean fallback instead of a 500. S-06: every answer comes from the server
+# cache in backend.upstream_cache (one outside request per 15 min at most; last good value on failure;
+# ENABLE_PUBLIC_UPSTREAM=false makes no outside request at all).
 UPSTREAM_TIMEOUT_S = 3.0
-_LAST_GOOD: dict[str, dict] = {}          # name -> {"data": ..., "fetched_at": iso}
-
-
-def _fallback_headers(kind: str, fetched_at: str | None = None) -> dict:
-    h = {"X-Ephemeris-Fallback": kind}
-    if fetched_at:
-        h["X-Ephemeris-Fetched-At"] = fetched_at
-    return h
 
 
 async def _fetch(url: str, params: dict) -> Any:
@@ -49,78 +44,65 @@ async def _get_json(url: str, params: dict) -> Any:
     return await asyncio.wait_for(_fetch(url, params), timeout=UPSTREAM_TIMEOUT_S)
 
 
-def _remember(name: str, data: Any) -> None:
-    _LAST_GOOD[name] = {"data": data, "fetched_at": datetime.now(timezone.utc).isoformat()}
+async def _news_items(limit: int) -> list[dict]:
+    data = await _get_json(SPACEFLIGHT_NEWS_URL, {"limit": limit, "ordering": "-published_at"})
+    return [
+        {
+            "id": item["id"],
+            "title": item["title"],
+            "summary": (item.get("summary") or "")[:220],
+            "url": item["url"],
+            "image_url": item.get("image_url"),
+            "news_site": item.get("news_site"),
+            "published_at": item.get("published_at"),
+        }
+        for item in data.get("results", [])
+    ]
 
 
 @router.get("/space-news")
 async def space_news(response: Response, limit: int = Query(6, ge=1, le=20)):
-    """Latest articles from the Spaceflight News API. On upstream error/timeout: the last good list
-    (header X-Ephemeris-Fallback: stale-cache) or an empty list (X-Ephemeris-Fallback: unavailable)."""
-    name = f"space-news:{limit}"
-    try:
-        data = await _get_json(SPACEFLIGHT_NEWS_URL, {"limit": limit, "ordering": "-published_at"})
-        items = [
-            {
-                "id": item["id"],
-                "title": item["title"],
-                "summary": (item.get("summary") or "")[:220],
-                "url": item["url"],
-                "image_url": item.get("image_url"),
-                "news_site": item.get("news_site"),
-                "published_at": item.get("published_at"),
-            }
-            for item in data.get("results", [])
-        ]
-        _remember(name, items)
-        return items
-    except Exception as exc:
-        print(f"[public] space-news upstream failed: {type(exc).__name__}")
-        last = _LAST_GOOD.get(name)
-        if last:
-            response.headers.update(_fallback_headers("stale-cache", last["fetched_at"]))
-            return last["data"]
-        response.headers.update(_fallback_headers("unavailable"))
-        return []
+    """Latest articles from the Spaceflight News API (server cache, 15 min). On upstream error/timeout: the last
+    good list (header X-Ephemeris-Fallback: stale-cache) or an empty list (X-Ephemeris-Fallback: unavailable)."""
+    data, state, fetched_at = await upstream_cache.get(f"space-news:{limit}", lambda: _news_items(limit))
+    response.headers.update(upstream_cache.fallback_headers(state, fetched_at))
+    return data if data is not None else []
 
 
 APOD_IMAGE_PREFIX = "https://apod.nasa.gov/apod/image/"
 
 
+async def _apod_item() -> dict:
+    data = await _get_json(NASA_APOD_URL, {"api_key": NASA_API_KEY})
+    # Step 12: the API has been seen returning a degraded record whose "image" is the NASA insignia
+    # (science.nasa.gov/.../nasa-logo@2x.png, title "NASA Science"). Accept an image only when it is
+    # an actual APOD image; otherwise treat the picture as unavailable (last good, or hidden).
+    if data.get("media_type") == "image" and not str(data.get("url") or "").startswith(APOD_IMAGE_PREFIX):
+        raise ValueError("APOD returned an image outside apod.nasa.gov/apod/image/")
+    copyright_holder = (data.get("copyright") or "").strip() or None
+    return {
+        "available": True,
+        # APOD includes "copyright" only for third-party images; without it the image is NASA's
+        # (public domain). The landing page shows the image only when public_domain is true.
+        "copyright": copyright_holder,
+        "public_domain": copyright_holder is None,
+        "title": data.get("title"),
+        "explanation": data.get("explanation"),
+        "url": data.get("url"),
+        "media_type": data.get("media_type"),
+        "date": data.get("date"),
+    }
+
+
 @router.get("/apod")
 async def astronomy_picture_of_the_day(response: Response):
-    """NASA Astronomy Picture of the Day. On upstream error/timeout/rate limit: the last good picture
-    (X-Ephemeris-Fallback: stale-cache) or {"available": false} — never placeholder content."""
-    try:
-        data = await _get_json(NASA_APOD_URL, {"api_key": NASA_API_KEY})
-        # Step 12: the API has been seen returning a degraded record whose "image" is the NASA insignia
-        # (science.nasa.gov/.../nasa-logo@2x.png, title "NASA Science"). Accept an image only when it is
-        # an actual APOD image; otherwise treat the picture as unavailable (last good, or hidden).
-        if data.get("media_type") == "image" and not str(data.get("url") or "").startswith(APOD_IMAGE_PREFIX):
-            raise ValueError("APOD returned an image outside apod.nasa.gov/apod/image/")
-        copyright_holder = (data.get("copyright") or "").strip() or None
-        item = {
-            "available": True,
-            # APOD includes "copyright" only for third-party images; without it the image is NASA's
-            # (public domain). The landing page shows the image only when public_domain is true.
-            "copyright": copyright_holder,
-            "public_domain": copyright_holder is None,
-            "title": data.get("title"),
-            "explanation": data.get("explanation"),
-            "url": data.get("url"),
-            "media_type": data.get("media_type"),
-            "date": data.get("date"),
-        }
-        _remember("apod", item)
-        return item
-    except Exception as exc:
-        print(f"[public] apod upstream failed: {type(exc).__name__}")
-        last = _LAST_GOOD.get("apod")
-        if last:
-            response.headers.update(_fallback_headers("stale-cache", last["fetched_at"]))
-            return last["data"]
-        response.headers.update(_fallback_headers("unavailable"))
+    """NASA Astronomy Picture of the Day (server cache, 15 min). On upstream error/timeout/rate limit: the last
+    good picture (X-Ephemeris-Fallback: stale-cache) or {"available": false} — never placeholder content."""
+    data, state, fetched_at = await upstream_cache.get("apod", _apod_item)
+    response.headers.update(upstream_cache.fallback_headers(state, fetched_at))
+    if data is None:
         return {"available": False, "reason": "NASA APOD is unavailable right now."}
+    return data
 
 
 # NOTE: formerly exposed as an UNAUTHENTICATED `POST /public/delete-mock` that

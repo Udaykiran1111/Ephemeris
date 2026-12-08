@@ -3,6 +3,8 @@
 Enforced when ENV=production or RATE_LIMITS_ENABLED=true:
   * per client IP:   RATE_LIMIT_IP_PER_MIN requests per rolling minute (default 600)
   * per signed-in user (token subject): RATE_LIMIT_USER_PER_MIN (default 300)
+  * per client IP and route group (S-07): CPU-heavy or outside-service routes have their own, much smaller budget,
+    checked before the general one (ROUTE_BUDGETS below; each can be changed with its env variable)
   /health is exempt. Over a limit: 429 with Retry-After. The client IP is the one Caddy forwards (uvicorn
   --proxy-headers); the API port is never published, so the header cannot be forged from outside.
 
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import threading
 import time
 from collections import deque
@@ -96,10 +99,39 @@ def token_subject(authorization: str | None) -> str | None:
         return None
 
 
+# S-07 route budgets, per client IP per rolling minute. Costs measured on the laptop (docs/step_ops_scratch_report.md
+# section 2 and the S-07 timing run; an Ampere A1 core is assumed about 1.5x slower):
+#   positions bulk ~0.7-1.2 s on a cache miss (compact 0.05-0.8 s): 60/min, the time scrubber's designed maximum
+#     of one request per second (most scrubber requests hit the 60-s bucket cache);
+#   orbit details ~2.7-3.1 s each: 12/min (the ISS widget polls every 20 s = 3/min per open tab);
+#   look angles ~0.3 s: 30/min;  PDF reports ~0.5 s: 10/min;
+#   routes backed by outside services or their cache (APOD, news, weather, launches): 30/min.
+ROUTE_BUDGETS: tuple[tuple[str, "re.Pattern[str]", str, int], ...] = (
+    ("positions", re.compile(r"^/entities/positions/(bulk|compact)/?$"), "RATE_LIMIT_POSITIONS_PER_MIN", 60),
+    ("orbit", re.compile(r"^/entities/(norad/)?\d+/orbit_details/?$"), "RATE_LIMIT_ORBIT_DETAILS_PER_MIN", 12),
+    ("lookangle", re.compile(r"^/lookangle/"), "RATE_LIMIT_LOOKANGLE_PER_MIN", 30),
+    ("pdf", re.compile(r"^/(reports/|plan/pdf/)"), "RATE_LIMIT_PDF_PER_MIN", 10),
+    ("upstream", re.compile(r"^/(public/(apod|space-news)|mission/weather|launches/upcoming)/?$"),
+     "RATE_LIMIT_UPSTREAM_PER_MIN", 30),
+)
+
+
+def route_budget(path: str, environ=None) -> tuple[str, int] | None:
+    for name, pattern, env_name, default in ROUTE_BUDGETS:
+        if pattern.match(path):
+            return name, _int_env(env_name, default, environ)
+    return None
+
+
 def check_request(path: str, ip: str, authorization: str | None, environ=None, now: float | None = None) -> int:
     """0 when the request may proceed, else Retry-After seconds."""
     if not enabled(environ) or path in EXEMPT_PATHS:
         return 0
+    budget = route_budget(path, environ)
+    if budget:
+        wait = requests_window.hit(f"route:{budget[0]}:{ip}", budget[1], 60.0, now)
+        if wait:
+            return wait
     wait = requests_window.hit("ip:" + ip, _int_env("RATE_LIMIT_IP_PER_MIN", 600, environ), 60.0, now)
     if wait:
         return wait

@@ -42,7 +42,8 @@ export default function Privacy() {
 
       <h2 className="text-white font-semibold text-base pt-2">What you upload</h2>
       <p>
-        Trajectories and screens you save are stored with your username. Stored trajectories cannot be changed
+        Trajectories and screens you save are stored with your username. Saved screens and sweeps are personal:
+        other analysts cannot list, open or export them. Stored trajectories cannot be changed
         afterwards: each is identified by a fingerprint (SHA-256) of the file.
       </p>
 

@@ -29,6 +29,7 @@ from backend.production import DEMO_USERNAMES
 ROLES = ("analyst", "supervisor", "admin")
 USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{2,39}$")
 MIN_PASSWORD = 12
+MAX_PASSWORD_BYTES = 72
 
 _cols_cache: dict[str, bool] = {}
 
@@ -49,6 +50,8 @@ def validate_username(username: str) -> str:
 def validate_password(password: str, username: str) -> None:
     if len(password) < MIN_PASSWORD:
         raise AccountError(f"password must be at least {MIN_PASSWORD} characters")
+    if len(password.encode()) > MAX_PASSWORD_BYTES:
+        raise AccountError(f"password must be at most {MAX_PASSWORD_BYTES} bytes (bcrypt limit)")
     if username.lower() in password.lower():
         raise AccountError("password must not contain the username")
     if len(set(password)) < 6:

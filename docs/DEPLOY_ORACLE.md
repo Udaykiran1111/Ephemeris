@@ -88,6 +88,26 @@ ssh -i ~/.ssh/ephemeris_oci ubuntu@198.51.100.20
 
 Answer `yes` to the fingerprint question. You are now "on the VM".
 
+**Instance metadata service: Version 2 only** (security audit S-12). The legacy (v1) metadata endpoints answer
+any process on the VM, including a container, without a header. Turn them off:
+
+1. ☰ → **Compute → Instances** → click `ephemeris`.
+2. On the **Instance information** tab, find **Instance metadata service** (it shows **Versions 1 and 2**) and click
+   **Edit** next to it.
+3. Select **Version 2 only** → **Save changes**. The VM does not restart.
+4. Check it on the VM:
+
+```bash
+# VM: v1 must now be refused (404), v2 with its header must work (200)
+curl -s -o /dev/null -w "v1 %{http_code}
+" http://169.254.169.254/opc/v1/instance/
+curl -s -o /dev/null -w "v2 %{http_code}
+" -H "Authorization: Bearer Oracle" http://169.254.169.254/opc/v2/instance/
+```
+
+   Expect `v1 404` and `v2 200`. If the console offers no **Edit** link there, use **More actions → Edit** on the
+   instance page → **Show advanced options** → **Instance metadata service** → **Version 2 only** → **Save**.
+
 ## 4. Open 80/443 in the VM's own firewall (VM)
 
 Oracle's Ubuntu images ship with an iptables firewall that allows only SSH, on top of the security list.

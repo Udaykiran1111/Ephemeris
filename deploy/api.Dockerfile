@@ -12,12 +12,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     SENTENCE_TRANSFORMERS_HOME=/app/models/sentence_transformers \
     EPHEMERIS_LOG_DIR=/app/logs
 
-# WeasyPrint (PDF reports) needs Pango/HarfBuzz/fontconfig; no compiler: every dependency installs from a wheel
-# (verified for linux/aarch64 and amd64, CPython 3.13).
-RUN apt-get update \
- && apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz0b libharfbuzz-subset0 \
-        libfontconfig1 fonts-liberation fonts-dejavu-core shared-mime-info \
- && rm -rf /var/lib/apt/lists/*
+# No system libraries: PDFs use ReportLab with its built-in fonts (WeasyPrint and its Pango/HarfBuzz libraries were
+# removed in the S-08 dependency pass). Every dependency installs from a wheel (linux/aarch64 and amd64, CPython 3.13).
 
 WORKDIR /app
 COPY requirements.txt .

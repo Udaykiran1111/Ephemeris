@@ -1,13 +1,13 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime
 
 from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel
 
+from backend import upstream_cache
 from backend.db import get_pool
 
 QUERY_TIMEOUT_S = 3.0
-_LAST_GOOD: dict[int, dict] = {}          # limit -> {"data": [...], "fetched_at": iso}
 
 router = APIRouter(prefix="/launches", tags=["launches"])
 
@@ -41,7 +41,7 @@ async def _query_upcoming(limit: int) -> list[dict]:
 
 
 @router.get("/upcoming", response_model=list[LaunchOut])
-async def upcoming_launches(response: Response, limit: int = Query(10, le=50)):
+async def upcoming_launches(response: Response, limit: int = Query(10, ge=1, le=50)):
     """
     Public, no-auth endpoint -- this is what the marketing front's launch
     ticker calls directly. Returns ONLY real launches from the Launch Library
@@ -50,20 +50,14 @@ async def upcoming_launches(response: Response, limit: int = Query(10, le=50)):
 
     Step 11: the query has a 3 s timeout; on timeout/error the last good list is returned
     (X-Ephemeris-Fallback: stale-cache) or an empty list (X-Ephemeris-Fallback: unavailable).
+    S-06: answers come from the server cache (15 min; one database query per period, not per page view).
     """
-    try:
-        data = await asyncio.wait_for(_query_upcoming(limit), timeout=QUERY_TIMEOUT_S)
-        _LAST_GOOD[limit] = {"data": data, "fetched_at": datetime.now(timezone.utc).isoformat()}
-        return data
-    except Exception as exc:
-        print(f"[launches] upcoming query failed: {type(exc).__name__}")
-        last = _LAST_GOOD.get(limit)
-        if last:
-            response.headers["X-Ephemeris-Fallback"] = "stale-cache"
-            response.headers["X-Ephemeris-Fetched-At"] = last["fetched_at"]
-            return last["data"]
-        response.headers["X-Ephemeris-Fallback"] = "unavailable"
-        return []
+    async def query() -> list[dict]:
+        return await asyncio.wait_for(_query_upcoming(limit), timeout=QUERY_TIMEOUT_S)
+
+    data, state, fetched_at = await upstream_cache.get(f"launches:{limit}", query, outside=False)
+    response.headers.update(upstream_cache.fallback_headers(state, fetched_at))
+    return data if data is not None else []
 
 
 ISS_LIVE_STREAM_INFO = {

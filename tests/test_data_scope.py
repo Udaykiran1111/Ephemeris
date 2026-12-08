@@ -200,7 +200,7 @@ class OwnerScreens(unittest.TestCase):
         asyncio.run(ss.list_screens(c, 10, "owner"))
         self.assertIsNone(asyncio.run(ss.get_screen(c, 7, "shared")))
         asyncio.run(ss.get_screen(c, 7, "bogus"))
-        self.assertEqual([a[-1] for _s, a in c.calls], ["shared", "owner", "shared", "shared"])
+        self.assertEqual([a[1] for _s, a in c.calls], ["shared", "owner", "shared", "shared"])
         self.assertIn("COALESCE(s.result->>'data_scope', 'shared')", c.calls[0][0])
         with self.assertRaises(RuntimeError):            # owner screen cannot be stored before 010
             asyncio.run(ss.save_screen(c, "a" * 64, {"outcome": "CLEAR", "launch_time_utc": "2026-11-26T00:00:00Z",

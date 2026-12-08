@@ -169,13 +169,15 @@ class CompactPositions(unittest.TestCase):
 class ApodLicensing(unittest.TestCase):
     def test_public_domain_flag_follows_copyright_field(self):
         import backend.routers.public as public
-        public._LAST_GOOD.clear()
+        from backend import upstream_cache
+        upstream_cache.clear()
         u = "https://apod.nasa.gov/apod/image/2611/galaxy.jpg"
         cases = ({"title": "A", "url": u, "media_type": "image", "date": "2026-11-25", "explanation": "e"},
                  {"title": "B", "url": u, "media_type": "image", "date": "2026-11-25", "explanation": "e",
                   "copyright": "\nJane Doe\n"})
         out = []
         for payload in cases:
+            upstream_cache.clear()                                 # 15-min server cache (S-06)
             with mock.patch.object(public, "_get_json", mock.AsyncMock(return_value=payload)):
                 out.append(asyncio.run(public.astronomy_picture_of_the_day(Response())))
         self.assertEqual((out[0]["public_domain"], out[0]["copyright"]), (True, None))
@@ -183,13 +185,14 @@ class ApodLicensing(unittest.TestCase):
 
     def test_non_apod_image_such_as_the_nasa_logo_is_rejected(self):
         import backend.routers.public as public
-        public._LAST_GOOD.clear()
+        from backend import upstream_cache
+        upstream_cache.clear()
         logo = {"title": "NASA Science", "media_type": "image", "date": "2026-11-24", "explanation": "e",
                 "url": "https://science.nasa.gov/wp-content/themes/nasa-child/assets/images/nasa-logo@2x.png"}
         with mock.patch.object(public, "_get_json", mock.AsyncMock(return_value=logo)):
             out = asyncio.run(public.astronomy_picture_of_the_day(Response()))
         self.assertFalse(out["available"])
-        self.assertNotIn("apod", public._LAST_GOOD)            # never remembered as a good picture
+        self.assertIsNone(upstream_cache._entries["apod"]["fetched_at"])   # never remembered as a good picture
 
 
 if __name__ == "__main__":
