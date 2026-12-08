@@ -76,6 +76,9 @@ def env_refusals(environ: Mapping[str, str] | None = None) -> list[str]:
         out.append("EPHEMERIS_DEPLOYMENT must be 'public' in production")
     if not (e.get("PUBLIC_ORIGIN") or "").startswith("https://"):
         out.append("PUBLIC_ORIGIN (https://$DOMAIN) is not set")
+    from backend.identity import auth_mode
+    if auth_mode(e) == "open" and (e.get("COOKIE_SECURE") or "true").strip().lower() in ("0", "false", "no"):
+        out.append("COOKIE_SECURE=false: the browser-id cookie must be Secure in production")
     return out
 
 
@@ -90,6 +93,10 @@ async def db_refusals(conn: Any, environ: Mapping[str, str] | None = None) -> li
                                   "WHERE table_name = 'users' AND column_name = 'disabled_at'")
     if not has_014:
         out.append("migration 014 (account columns) is not applied: run python -m deploy.migrate up")
+    from backend.identity import auth_mode
+    if auth_mode(environ) == "open" and not await conn.fetchval(
+            "SELECT to_regclass('public.visitor_alert_marks') IS NOT NULL"):
+        out.append("AUTH_MODE=open needs migration 015 (visitor_alert_marks): run python -m deploy.migrate up")
     return out
 
 

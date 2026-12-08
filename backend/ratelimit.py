@@ -113,6 +113,9 @@ ROUTE_BUDGETS: tuple[tuple[str, "re.Pattern[str]", str, int], ...] = (
     ("pdf", re.compile(r"^/(reports/|plan/pdf/)"), "RATE_LIMIT_PDF_PER_MIN", 10),
     ("upstream", re.compile(r"^/(public/(apod|space-news)|mission/weather|launches/upcoming)/?$"),
      "RATE_LIMIT_UPSTREAM_PER_MIN", 30),
+    # uploads, validations and screen/sweep starts (bodies up to 5 MiB; stored uploads are permanent): 20/min
+    ("upload", re.compile(r"^/plan/(trajectories|oem/validate|v2/validate|provided-trajectory/screen|screens|"
+                          r"v2/screen|v2/sweeps)/?$"), "RATE_LIMIT_UPLOAD_PER_MIN", 20),
 )
 
 
@@ -123,8 +126,10 @@ def route_budget(path: str, environ=None) -> tuple[str, int] | None:
     return None
 
 
-def check_request(path: str, ip: str, authorization: str | None, environ=None, now: float | None = None) -> int:
-    """0 when the request may proceed, else Retry-After seconds."""
+def check_request(path: str, ip: str, authorization: str | None, environ=None, now: float | None = None,
+                  browser: str | None = None) -> int:
+    """0 when the request may proceed, else Retry-After seconds. `browser` (AUTH_MODE=open): the anonymous
+    browser's owner key, limited like a signed-in user (RATE_LIMIT_USER_PER_MIN); tokens are then ignored."""
     if not enabled(environ) or path in EXEMPT_PATHS:
         return 0
     budget = route_budget(path, environ)
@@ -135,7 +140,7 @@ def check_request(path: str, ip: str, authorization: str | None, environ=None, n
     wait = requests_window.hit("ip:" + ip, _int_env("RATE_LIMIT_IP_PER_MIN", 600, environ), 60.0, now)
     if wait:
         return wait
-    sub = token_subject(authorization)
+    sub = browser if browser else token_subject(authorization)
     if sub:
         return requests_window.hit("user:" + sub, _int_env("RATE_LIMIT_USER_PER_MIN", 300, environ), 60.0, now)
     return 0

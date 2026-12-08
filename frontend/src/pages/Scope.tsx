@@ -1,3 +1,4 @@
+import { OPEN_ACCESS } from "../lib/authMode";
 import { Link } from "react-router-dom";
 import StubPage from "./StubPage";
 
@@ -21,6 +22,12 @@ export default function Scope() {
           A monitoring and investigation tool for analysts: rule-based alerts with literal thresholds, cases and
           reports, and an assistant that answers only from Ephemeris's own records.
         </li>
+        {OPEN_ACCESS && (
+          <li>
+            Open to anyone, without accounts. Your cases, saved screens and sweeps, and the alerts you acknowledge or
+            close are personal to your browser: acknowledging an alert does not change it for anyone else.
+          </li>
+        )}
       </ul>
 
       <h2 className="text-white font-semibold text-base pt-2">What it is not</h2>

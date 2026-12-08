@@ -247,10 +247,13 @@ def parse_remote_args(argv: list[str]) -> argparse.Namespace:
     ap.add_argument("--allow-writes", action="store_true", help="also run the safe write checks (needs --user)")
     ap.add_argument("--user", help="analyst account for the write checks (password: SMOKE_PASSWORD or a prompt)")
     ap.add_argument("--lockout", action="store_true", help="with --allow-writes: lock --user for 15 min on purpose")
+    ap.add_argument("--open-access", action="store_true",
+                    help="the site runs AUTH_MODE=open (no accounts): browser-cookie checks; with --allow-writes, "
+                         "two-browser isolation instead of an analyst login")
     ap.add_argument("--ca", help="CA bundle for TLS verification (default: the system store)")
     ap.add_argument("--sweep-timeout", type=int, default=600)
     a = ap.parse_args(argv)
-    if a.allow_writes and not a.user:
+    if a.allow_writes and not a.user and not a.open_access:
         ap.error("--allow-writes needs --user")
     if a.lockout and not a.allow_writes:
         ap.error("--lockout needs --allow-writes")
@@ -260,6 +263,121 @@ def parse_remote_args(argv: list[str]) -> argparse.Namespace:
         u = httpx.URL(a.base_url)
         a.origin = f"{u.scheme}://{u.host}" + (f":{u.port}" if u.port else "")
     return a
+
+
+class Browser:
+    """One anonymous browser: its own client and the eph_bid cookie, sent explicitly (the cookie is Secure, so a
+    cookie jar would drop it on plain http when testing locally)."""
+
+    def __init__(self, base_url: str, verify, client: httpx.Client | None = None):
+        self.c = client or httpx.Client(base_url=base_url, verify=verify, timeout=60)
+        self.bid: str | None = None
+        self.set_cookie = ""
+
+    def req(self, method: str, url: str, **kw) -> httpx.Response:
+        headers = dict(kw.pop("headers", {}) or {})
+        if self.bid:
+            headers["cookie"] = f"eph_bid={self.bid}"
+        r = self.c.request(method, url, headers=headers, **kw)
+        sc = r.headers.get("set-cookie", "")
+        if "eph_bid=" in sc:
+            self.set_cookie, self.bid = sc, sc.split("eph_bid=")[1].split(";")[0]
+        return r
+
+
+def open_read_checks(c: httpx.Client, api: str) -> None:
+    b = Browser("", None, client=c)
+    b.req("GET", f"{api}/alerts", params={"limit": 1})
+    sc = b.set_cookie
+    check("browser id cookie: HttpOnly, Secure, SameSite=Lax, 128-bit",
+          "HttpOnly" in sc and "Secure" in sc and "SameSite=Lax" in sc and len(b.bid or "") == 22, sc[:20] + "…")
+    r = b.req("GET", f"{api}/alerts", params={"limit": 1})
+    check("same browser keeps its id", "eph_bid=" not in r.headers.get("set-cookie", ""))
+    r = c.post(f"{api}/auth/login", json={"username": "owner", "password": "x" * 12})
+    check("sign-in is off (404)", r.status_code == 404, str(r.status_code))
+    r = b.req("GET", f"{api}/cases", headers={"Authorization": "Bearer not-a-token"})
+    check("tokens are ignored (personal cases list, 200)", r.status_code == 200 and isinstance(r.json(), list),
+          str(r.status_code))
+    r = b.req("GET", f"{api}/entities/stats/system_logs")
+    check("system logs closed (404)", r.status_code == 404, str(r.status_code))
+
+
+def open_write_checks(a: argparse.Namespace, api: str, client: httpx.Client | None) -> None:
+    import concurrent.futures as cf
+    verify = a.ca or True
+    A, B, C = (Browser(a.base_url, verify, client=client) for _ in range(3))
+    for x in (A, B, C):
+        x.req("GET", f"{api}/health/status")
+    check("three browsers get three different ids", len({A.bid, B.bid, C.bid}) == 3 and None not in (A.bid, B.bid, C.bid))
+
+    # cases are personal
+    r = A.req("POST", f"{api}/cases", json={"title": "smoke case", "notes": "private to A", "alert_ids": []})
+    cid = r.json().get("id") if r.status_code == 200 else None
+    check("A creates a case", bool(cid), f"{r.status_code} {r.text[:80]}")
+    if cid:
+        mine = [x["id"] for x in A.req("GET", f"{api}/cases").json()]
+        theirs = [x["id"] for x in B.req("GET", f"{api}/cases").json()]
+        codes = [B.req("GET", f"{api}/cases/{cid}/alerts").status_code,
+                 B.req("PATCH", f"{api}/cases/{cid}", json={"notes": "B was here"}).status_code,
+                 B.req("GET", f"{api}/reports/case/{cid}").status_code,
+                 B.req("DELETE", f"{api}/cases/{cid}").status_code]
+        check("B cannot list, read, change, export or delete A's case (404)",
+              cid in mine and cid not in theirs and codes == [404] * 4, f"A sees {cid in mine}, B sees {cid in theirs}, {codes}")
+        notes = next((x.get("notes") for x in A.req("GET", f"{api}/cases").json() if x["id"] == cid), None)
+        check("A's case unchanged", notes == "private to A", str(notes))
+
+    # alert marks are personal; the shared row never changes
+    lst = C.req("GET", f"{api}/alerts", params={"status": "open", "min_severity": "info", "limit": 1,
+                                                    "hours": 24 * 365 * 30}).json()
+    if lst:
+        aid = lst[0]["id"]
+        r = A.req("POST", f"{api}/alerts/{aid}/acknowledge")
+        check("A acknowledges an alert (personal mark)", r.status_code == 200 and r.json().get("status") == "acknowledged",
+              f"{r.status_code}")
+        def status_for(x):
+            for row in x.req("GET", f"{api}/alerts", params={"min_severity": "info", "limit": 5000,
+                                                              "hours": 24 * 365 * 30}).json():
+                if row["id"] == aid:
+                    return row["status"], row.get("acknowledged_by")
+            return None, None
+        check("B and a fresh browser still see it open; no names shown",
+              status_for(B) == ("open", None) and status_for(Browser(a.base_url, verify, client=client)) == ("open", None)
+              and status_for(A) == ("acknowledged", None), f"A {status_for(A)} B {status_for(B)}")
+    else:
+        check("an open alert exists to test personal marks", False, "no open alert at all")
+
+    # saved sweeps are personal; the engine is shared (one running + one queued)
+    traj = json.loads((ROOT / "testpack/v2/v2_valid_550km_2h.json").read_text(encoding="utf-8"))
+    w = traj["valid_liftoff_window_utc"]
+    body = {"name": "smoke", "trajectory": traj, "window_start_utc": w["start"], "window_end_utc": w["end"]}
+    r = A.req("POST", f"{api}/plan/v2/sweeps", json=body)
+    job = r.json().get("job_id") if r.status_code == 202 else None
+    check("A starts a sweep", bool(job), f"{r.status_code} {r.text[:100]}")
+    with cf.ThreadPoolExecutor(2) as ex:
+        fb, fc = ex.submit(B.req, "POST", f"{api}/plan/v2/sweeps", json=body), ex.submit(C.req, "POST", f"{api}/plan/v2/sweeps", json=body)
+        rb, rc = fb.result(), fc.result()
+    codes = sorted([rb.status_code, rc.status_code])
+    busy = [x for x in (rb, rc) if x.status_code == 409]
+    check("engine shared: one more queued, the third told to try again", codes == [202, 409]
+          and "try again in a minute" in busy[0].text.lower() if busy else False, f"{codes} {busy[0].text[:90] if busy else ''}")
+    status, t0 = None, time.time()
+    while job and time.time() - t0 < a.sweep_timeout:
+        status = (A.req("GET", f"{api}/plan/v2/sweeps/{job}").json().get("status") or "").lower()
+        if status not in ("queued", "running"):
+            break
+        time.sleep(3)
+    check("A's sweep finished", status == "completed", f"{status} in {time.time() - t0:.0f} s")
+    check("B cannot see A's running job (404)", B.req("GET", f"{api}/plan/v2/sweeps/{job}").status_code == 404)
+    time.sleep(2)
+    saved = A.req("GET", f"{api}/plan/v2/saved-sweeps").json().get("sweeps", [])
+    sid = saved[0]["id"] if saved else None
+    b_list = [x["id"] for x in B.req("GET", f"{api}/plan/v2/saved-sweeps").json().get("sweeps", [])]
+    codes = [B.req("GET", f"{api}/plan/v2/saved-sweeps/{sid}").status_code,
+             B.req("GET", f"{api}/plan/v2/saved-sweeps/{sid}/export").status_code] if sid else []
+    check("B cannot list, open or export A's saved sweep (404)", bool(sid) and sid not in b_list and codes == [404, 404],
+          f"sweep {sid}; B lists it {sid in b_list}; {codes}")
+    if cid:
+        check("A deletes its own case", A.req("DELETE", f"{api}/cases/{cid}").status_code == 200)
 
 
 def remote_main(argv: list[str], client: httpx.Client | None = None, password: str | None = None) -> int:
@@ -279,10 +397,13 @@ def remote_main(argv: list[str], client: httpx.Client | None = None, password: s
         ok = ok and f"scheduler {a.expect_scheduler}" in line
     check("status line", ok, line[:140])
 
-    # 2. protected routes without a token (refused before anything is written)
-    for method, path in PROTECTED:
-        r = c.request(method, api + path, json={})
-        check(f"401 without token: {method} {path}", r.status_code == 401, str(r.status_code))
+    # 2. protected routes without a token (refused before anything is written); open mode: the browser checks
+    if a.open_access:
+        open_read_checks(c, api)
+    else:
+        for method, path in PROTECTED:
+            r = c.request(method, api + path, json={})
+            check(f"401 without token: {method} {path}", r.status_code == 401, str(r.status_code))
 
     # 3. docs disabled, CORS, edge headers
     for path in ("/docs", "/redoc", "/openapi.json"):
@@ -304,7 +425,9 @@ def remote_main(argv: list[str], client: httpx.Client | None = None, password: s
               f"server={h.get('server')}")
 
     # 4. safe writes (explicit flag only)
-    if a.allow_writes:
+    if a.allow_writes and a.open_access:
+        open_write_checks(a, api, client)
+    elif a.allow_writes:
         pw = password if password is not None else (os.environ.get("SMOKE_PASSWORD") or getpass.getpass(f"password for {a.user}: "))
         r = c.post(f"{api}/auth/login", json={"username": "alice", "password": "alice123"})
         check("alice cannot log in", r.status_code == 401, str(r.status_code))

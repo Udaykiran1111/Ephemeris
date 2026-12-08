@@ -39,6 +39,7 @@ connection directly rather than through the `Depends` dependency, for the
 same reason and for consistency - there is now exactly one pattern for
 touching the database in this file, and it's the one that can't race.
 """
+import contextlib
 import asyncio
 from typing import Any
 
@@ -358,17 +359,38 @@ def _v1_screen_checks(trajectory) -> None:
 
 async def _v1_screen(trajectory, catalog, ingestion, *, user: str | None = None, **kwargs) -> dict:
     """The unchanged V1 screen, run in a worker process so the API is never blocked (Plan V2, B5).
-    At most 120 points (422) and one running screen per user (409): backend.plan.screen_limits."""
-    from backend.plan.screen_limits import ScreenBusy, user_screen_slot
+    The caller holds _v1_admitted(user) (per-user slot + global admission) for the whole request."""
     from backend.plan.workers import WorkerTimeout, run_v1_screen_in_worker
     _v1_screen_checks(trajectory)
     try:
-        with user_screen_slot(user):
-            return await run_v1_screen_in_worker(trajectory, catalog, ingestion, **kwargs)
-    except ScreenBusy as exc:
-        raise HTTPException(409, str(exc))
+        return await run_v1_screen_in_worker(trajectory, catalog, ingestion, **kwargs)
     except WorkerTimeout as exc:
         raise HTTPException(503, str(exc))
+
+
+@contextlib.contextmanager
+def _v1_admitted(authorization: str | None):
+    """Before any catalogue load: one running screen per user (browser), a global admission limit, and in open
+    mode a per-IP hourly cap (cookies can be dropped). 409 / 429 with a plain message."""
+    from backend import identity
+    from backend.plan.screen_limits import ScreenBusy, v1_admission
+    visitor = identity.current_visitor()
+    if visitor is not None:
+        from backend import ratelimit
+        per_hour = ratelimit._int_env("SCREENS_PER_IP_PER_HOUR", 20)
+        wait = ratelimit.requests_window.hit("screenip:" + visitor["ip"], per_hour, 3600.0)
+        if wait:
+            raise HTTPException(429, f"This address has run {per_hour} screens in the last hour; "
+                                     f"try again in {max(1, wait // 60)} min.", headers={"Retry-After": str(wait)})
+    try:
+        cm = v1_admission(_actor(authorization))
+        cm.__enter__()
+    except ScreenBusy as exc:
+        raise HTTPException(409, str(exc))
+    try:
+        yield
+    finally:
+        cm.__exit__(None, None, None)
 
 
 @router.post("/provided-trajectory/screen")
@@ -383,13 +405,14 @@ async def screen_provided(body: ProvidedScreenRequest, response: Response,
     _v1_screen_checks(body.trajectory)
     scope = scope_from_authorization(authorization)
     pool = get_pool()
-    async with pool.acquire() as conn:
-        ingestion = await get_ingestion_status(conn)
-        catalog = await fetch_screening_catalog(conn, scope)   # also needed for the freshness figures
-        feeds = await fetch_feed_context(conn)
-        no_elements = await fetch_no_element_count(conn, body.trajectory.reference_epoch_utc, scope)
-    result = await _v1_screen(body.trajectory, catalog, ingestion, name=body.name, feeds=feeds,
-                              no_elements=no_elements, user=_actor(authorization))
+    with _v1_admitted(authorization):
+        async with pool.acquire() as conn:
+            ingestion = await get_ingestion_status(conn)
+            catalog = await fetch_screening_catalog(conn, scope)   # also needed for the freshness figures
+            feeds = await fetch_feed_context(conn)
+            no_elements = await fetch_no_element_count(conn, body.trajectory.reference_epoch_utc, scope)
+        result = await _v1_screen(body.trajectory, catalog, ingestion, name=body.name, feeds=feeds,
+                                  no_elements=no_elements, user=_actor(authorization))
     result.update(screen_scope_fields(catalog))
     response.headers.update(response_headers(result["data_scope"]))
     await log_action(_actor(authorization) or "anonymous", "screen_provided", "plan_screen", None,
@@ -423,6 +446,9 @@ async def _read_capped(request: Request, limit: int = MAX_FILE_BYTES) -> bytes:
 
 
 def _actor(authorization: str | None) -> str | None:
+    from backend import identity
+    if identity.is_open():
+        return identity.current_owner()                     # the anonymous browser; tokens are ignored
     if not authorization or not authorization.lower().startswith("bearer "):
         return None
     try:
@@ -502,6 +528,15 @@ async def _start_v2_job(name: str, trajectory_doc: dict, start: datetime, end: d
         raise HTTPException(422, {"errors": [str(exc)]})
     scope = scope_from_authorization(authorization)
     owner = _actor(authorization)
+    from backend import identity
+    visitor = identity.current_visitor()
+    if visitor is not None:                                 # open mode: cookies can be dropped, so also per IP
+        from backend import ratelimit
+        per_hour = ratelimit._int_env("SWEEPS_PER_IP_PER_HOUR", 6)
+        wait = ratelimit.requests_window.hit("sweepip:" + visitor["ip"], per_hour, 3600.0, record=False)
+        if wait:
+            raise HTTPException(429, f"This address has started {per_hour} sweeps in the last hour; "
+                                     f"try again in {max(1, wait // 60)} min.", headers={"Retry-After": str(wait)})
     if tracker.busy(owner):                                 # refuse before the catalogue load (~4 s); create()
         raise HTTPException(409, "You already have a sweep running or queued. "   # re-checks under its lock
                                  "Wait for it to finish, then try again.")
@@ -512,6 +547,8 @@ async def _start_v2_job(name: str, trajectory_doc: dict, start: datetime, end: d
         raise HTTPException(422, {"errors": [str(exc)]})
     try:
         job = tracker.create(owner, scope, kind)
+        if visitor is not None:                             # count only sweeps that actually started
+            ratelimit.requests_window.hit("sweepip:" + visitor["ip"], 10 ** 9, 3600.0)
     except SweepRateLimited as exc:
         raise HTTPException(429, str(exc), headers={"Retry-After": str(exc.retry_after)})
     except SweepBusy as exc:
@@ -711,19 +748,20 @@ async def create_screen(body: ScreenRequest, response: Response, authorization: 
     """Screen a stored trajectory at its reference epoch and persist the result (read-only for the catalogue)."""
     scope = scope_from_authorization(authorization)
     pool = get_pool()
-    async with pool.acquire() as conn:
-        stored = await screen_store.load_trajectory(conn, body.trajectory_sha256)
-        if stored is None:
-            raise HTTPException(404, "No stored trajectory with that SHA-256; upload it first.")
-        ingestion = await get_ingestion_status(conn)
-        catalog = await fetch_screening_catalog(conn, scope)
-        feeds = await fetch_feed_context(conn)
-        snapshot = await screen_store.catalogue_snapshot(conn, ingestion)
-        trajectory = ProvidedTrajectory.model_validate(stored["normalized"])
-        no_elements = await fetch_no_element_count(conn, trajectory.reference_epoch_utc, scope)
-    name = (stored["source_metadata"] or {}).get("OBJECT_NAME") or "provided-trajectory"
-    result = await _v1_screen(trajectory, catalog, ingestion, name=name, feeds=feeds, no_elements=no_elements,
-                              user=_actor(authorization))
+    with _v1_admitted(authorization):
+        async with pool.acquire() as conn:
+            stored = await screen_store.load_trajectory(conn, body.trajectory_sha256)
+            if stored is None:
+                raise HTTPException(404, "No stored trajectory with that SHA-256; upload it first.")
+            ingestion = await get_ingestion_status(conn)
+            catalog = await fetch_screening_catalog(conn, scope)
+            feeds = await fetch_feed_context(conn)
+            snapshot = await screen_store.catalogue_snapshot(conn, ingestion)
+            trajectory = ProvidedTrajectory.model_validate(stored["normalized"])
+            no_elements = await fetch_no_element_count(conn, trajectory.reference_epoch_utc, scope)
+        name = (stored["source_metadata"] or {}).get("OBJECT_NAME") or "provided-trajectory"
+        result = await _v1_screen(trajectory, catalog, ingestion, name=name, feeds=feeds, no_elements=no_elements,
+                                  user=_actor(authorization))
     result.update(screen_scope_fields(catalog))
     response.headers.update(response_headers(result["data_scope"]))
     async with pool.acquire() as conn:

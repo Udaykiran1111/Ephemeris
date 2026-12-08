@@ -1,3 +1,4 @@
+import { OPEN_ACCESS } from "../lib/authMode";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import Globe from "../components/Globe";
@@ -60,7 +61,7 @@ function matchesCatalogueQuery(entity: CatalogEntity, query: string) {
 
 export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean }) {
   const token = localStorage.getItem("ephemeris_token");
-  const isGuest = propIsGuest !== undefined ? propIsGuest : !token;
+  const isGuest = OPEN_ACCESS ? false : propIsGuest !== undefined ? propIsGuest : !token;
 
   // Active navigation tab (left sidebar)
   // Options: 'global', 'alerts', 'cases', 'data_ai', 'plan'
@@ -487,7 +488,12 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
 
         {/* Top-right: session */}
         <div className="absolute right-6 top-5 z-30">
-          {isGuest ? (
+          {OPEN_ACCESS ? (
+            <Link to="/privacy" className="text-[11px] uppercase tracking-widest text-gray-400 hover:text-white"
+                  title="No account: your saved items are kept for this browser only">
+              This browser only
+            </Link>
+          ) : isGuest ? (
             <Link to="/login" className="text-[11px] font-semibold tracking-wider px-3 py-1.5 rounded-lg bg-[#c23b3b] text-white hover:bg-[#a61c28]">
               Analyst sign-in
             </Link>

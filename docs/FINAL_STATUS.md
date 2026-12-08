@@ -4,6 +4,14 @@ Written for the owner, in plain language. Details are in the linked documents.
 
 ## What changed since 2026-12-06
 
+**2026-12-08, session S5 (phase 1 of 5):**
+- Open access without accounts (`AUTH_MODE=open`, default in production): each browser has a random cookie id
+  that owns its saved Plan items, cases and alert acknowledge/close marks; nothing it does changes shared state
+  for other visitors. Owner login only with `AUTH_MODE=login` (local). Anonymous abuse limits per IP, per
+  browser and globally. Needs migration 015 on the VM (`deploy.migrate up`); not applied to the live laptop DB.
+  Smoke test: `--open-access` (26/26 on scratch). Details: docs/security_audit.md "Open access re-run".
+- Not started yet: developer page, real OEM support, Plan visuals, logo (S5 phases 2–5).
+
 **2026-12-08, later (session S4):**
 - The ISS errors were compared with the radius radius-v3 gives a 400–800 km payload of the same age. All age
   bins are covered, so no change to radius-v3 is proposed. Table under "Known limitations".
@@ -130,6 +138,9 @@ computes a collision probability. The `/scope` page ("What Ephemeris is — and 
 | Docs: DEPLOY_ORACLE, RUNBOOK, LAUNCH_CHECKLIST, scope / terms / privacy pages | **pass** |
 
 ## What the owner still has to do
+
+0. **Open access decision.** The public build now defaults to open access (no accounts). To keep invitation-only
+   accounts instead, set `AUTH_MODE=login` in `deploy/.env.production` and build with `VITE_AUTH_MODE=login`.
 
 1. **Oracle account and VM.** Create the Oracle Cloud account and an Always Free Ampere A1 VM (2 OCPU / 12 GB,
    Ubuntu 24.04 aarch64), following `docs/DEPLOY_ORACLE.md` steps 1–6, including "Instance metadata service:

@@ -69,7 +69,11 @@ def scope_for_user(user: Mapping[str, Any] | None, environ: Mapping[str, str] | 
 
 
 def scope_from_authorization(authorization: str | None, environ: Mapping[str, str] | None = None) -> str:
-    """Scope from a Bearer header; missing/invalid/expired tokens are shared (never an error here)."""
+    """Scope from a Bearer header; missing/invalid/expired tokens are shared (never an error here).
+    AUTH_MODE=open: always shared; the owner scope is unreachable."""
+    from backend.identity import is_open
+    if is_open(environ):
+        return SHARED
     if not isinstance(authorization, str) or not authorization.lower().startswith("bearer "):
         return SHARED
     try:

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 class Plan(unittest.TestCase):
     def test_order_covers_every_schema_migration_and_no_data_action(self):
         self.assertEqual(m.versions(), ["001", "002", "003", "003b", "004", "005", "006", "007", "008", "009",
-                                        "010", "011", "012", "013", "014"])
+                                        "010", "011", "012", "013", "014", "015"])
         for _, path, _ in m.MIGRATIONS:
             self.assertTrue(path.exists(), path)
             self.assertIsNone(re.match(r"\d+b?_data_", path.name))
@@ -27,7 +27,7 @@ class Plan(unittest.TestCase):
     def test_plan(self):
         self.assertEqual(m.plan(set()), m.versions())
         self.assertEqual(m.plan(set(m.versions())), [])
-        self.assertEqual(m.plan(set(m.versions()[:13])), ["013", "014"])
+        self.assertEqual(m.plan(set(m.versions()[:13])), ["013", "014", "015"])
         self.assertEqual(m.plan(set(), target="002"), ["001", "002"])
         with self.assertRaises(m.MigrationError):
             m.plan(set(), target="099")
@@ -73,10 +73,10 @@ class Up(unittest.TestCase):
         self.assertEqual(c.ran, m.versions())
         self.assertEqual(up(c), [])                                   # idempotent
 
-    def test_restored_seed_at_012_gets_baseline_013_and_014_only(self):
+    def test_restored_seed_at_012_gets_baseline_013_014_015_only(self):
         c = FakeConn(applied=m.versions()[2:13])                      # 003 .. 012, as live
-        self.assertEqual(up(c), ["013", "014"])
-        self.assertEqual(c.ran, ["013", "014"])                              # schema.sql is never re-run (it would
+        self.assertEqual(up(c), ["013", "014", "015"])
+        self.assertEqual(c.ran, ["013", "014", "015"])                              # schema.sql is never re-run (it would
         self.assertIn("001", c.applied)                               # recreate the index 012 dropped)
 
     def test_tables_without_ledger_are_refused(self):

@@ -5,7 +5,7 @@
     python -m deploy.migrate up --target 012   stop after 012
 
 Works on three kinds of database:
-  * empty          applies 001 (db/schema.sql), 002, 003 ... 014 in order;
+  * empty          applies 001 (db/schema.sql), 002, 003 ... 015 in order;
   * restored seed  (schema_migrations already lists 003 ... 012): records 001/002 as the pre-ledger baseline and
                    applies only what is missing (013 and 014 on the new VM);
   * up to date     does nothing (idempotent).
@@ -45,6 +45,7 @@ MIGRATIONS: list[tuple[str, Path, str]] = [
     ("012", MIG / "012_storage_trims.sql", ""),
     ("013", MIG / "013_monitor_runs.sql", ""),
     ("014", MIG / "014_user_accounts.sql", ""),
+    ("015", MIG / "015_visitor_alert_marks.sql", ""),
 ]
 SELF_RECORDING_FROM = "003"          # 003 and later insert their own schema_migrations row
 LEDGER_SQL = """

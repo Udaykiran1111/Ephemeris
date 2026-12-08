@@ -68,6 +68,9 @@ def _too_many(seconds: int, what: str) -> HTTPException:
 
 @router.post("/login", response_model=LoginResponse)
 async def login(body: LoginRequest, request: Request):
+    from backend.identity import is_open
+    if is_open():                                           # no accounts on the open public site
+        raise HTTPException(404, "Sign-in is not used on this site.")
     ip = request.client.host if request.client else "unknown"
     wait = ratelimit.login_ip_blocked(ip)
     if wait:

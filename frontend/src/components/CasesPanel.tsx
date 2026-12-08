@@ -1,3 +1,4 @@
+import { OPEN_ACCESS } from "../lib/authMode";
 import { useEffect, useState } from "react";
 import { fetchCases, updateCase, deleteCase, fetchCaseAlerts, Case, Alert } from "../api";
 import { API_BASE } from "../lib/apiBase";
@@ -190,7 +191,7 @@ export default function CasesPanel({ onEntitySelect }: CasesPanelProps) {
                   >
                     PDF REPORT
                   </button>
-                  {userRole === "supervisor" && (
+                  {(OPEN_ACCESS || userRole === "supervisor") && (
                     <button 
                       onClick={() => handleDelete(selectedCase.id)}
                       className="border border-red-500/30 text-red-400 hover:bg-red-500 hover:text-white px-2 py-0.5 text-[9px]"

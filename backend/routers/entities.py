@@ -132,6 +132,9 @@ async def entity_stats_summary(
 @router.get("/stats/system_logs")
 async def entity_stats_system_logs(user: dict = Depends(get_current_user)):
     """Recent audit, alert and case events. Logged-in users only: it names users, actions and case titles."""
+    from backend.identity import is_open
+    if is_open():                       # open mode: it would show other visitors' case titles
+        raise HTTPException(404, "Not available on this site.")
     pool = get_pool()
     async with pool.acquire() as conn:
         audits = await conn.fetch(

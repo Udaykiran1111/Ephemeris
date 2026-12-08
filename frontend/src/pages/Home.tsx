@@ -1,3 +1,4 @@
+import { OPEN_ACCESS } from "../lib/authMode";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -250,14 +251,21 @@ export default function Home() {
       <section id="access" className="lp-section lp-access" aria-label="Request access">
         <div className="lp-wrap">
           <p className="lp-eyebrow">Analyst workspace</p>
-          <h2>Request access</h2>
+          <h2>{OPEN_ACCESS ? "Open the workspace" : "Request access"}</h2>
           <p className="lp-lede">
-            The workspace adds alerts, cases, the assistant and trajectory screening. Access is by invitation while
-            Ephemeris is in development.
+            {OPEN_ACCESS
+              ? "The workspace adds alerts, cases, the assistant and trajectory screening. No account is needed: what you save is kept for this browser only."
+              : "The workspace adds alerts, cases, the assistant and trajectory screening. Access is by invitation while Ephemeris is in development."}
           </p>
           <div className="lp-actions">
-            <Link to="/login" className="lp-btn">Request access</Link>
-            <Link to="/explore" className="lp-btn lp-btn--ghost">Explore without an account</Link>
+            {OPEN_ACCESS ? (
+              <Link to="/app" className="lp-btn">Open the workspace</Link>
+            ) : (
+              <>
+                <Link to="/login" className="lp-btn">Request access</Link>
+                <Link to="/explore" className="lp-btn lp-btn--ghost">Explore without an account</Link>
+              </>
+            )}
           </div>
         </div>
         <footer className="lp-footer">

@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Navigate, Routes, Route } from "react-router-dom";
 import Home from "./pages/Home";
+import { OPEN_ACCESS } from "./lib/authMode";
 
 // Step 12 performance budget: the landing page loads only its own code (plus three.js for the hero
 // globe). Every other route is a separate chunk fetched on navigation.
@@ -17,6 +18,7 @@ const Dashboard = lazy(() => import("./pages/Dashboard"));
 const SweepPreview = import.meta.env.DEV ? lazy(() => import("./dev/SweepPreview")) : null;
 
 function AppShell() {
+  if (OPEN_ACCESS) return <Dashboard isGuest={false} />;   // open access: no sign-in, every tab usable
   const token = localStorage.getItem("ephemeris_token");
   if (!token) {
     window.location.href = "/login";
@@ -35,8 +37,8 @@ export default function App() {
       <Suspense fallback={<Loading />}>
         <Routes>
           <Route path="/" element={<Home />} />
-          <Route path="/explore" element={<Dashboard isGuest={true} />} />
-          <Route path="/login" element={<Login />} />
+          <Route path="/explore" element={<Dashboard isGuest={!OPEN_ACCESS} />} />
+          <Route path="/login" element={OPEN_ACCESS ? <Navigate to="/app" replace /> : <Login />} />
           <Route path="/about" element={<About />} />
           <Route path="/docs" element={<Docs />} />
           <Route path="/status" element={<Status />} />

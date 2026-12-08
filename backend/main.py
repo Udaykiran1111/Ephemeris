@@ -208,12 +208,18 @@ app.add_middleware(
 async def _rate_limit(request, call_next):
     """Per-IP and per-user request limits (production, or RATE_LIMITS_ENABLED=true). See backend/ratelimit.py."""
     ip = request.client.host if request.client else "unknown"
-    wait = _ratelimit.check_request(request.url.path, ip, request.headers.get("authorization"))
+    from backend import identity as _identity
+    wait = _ratelimit.check_request(request.url.path, ip, request.headers.get("authorization"),
+                                    browser=_identity.current_owner())
     if wait:
         from fastapi.responses import JSONResponse
         return JSONResponse({"detail": f"Too many requests; try again in {wait} s."}, status_code=429,
                             headers={"Retry-After": str(wait)})
     return await call_next(request)
+
+# AUTH_MODE=open: assign/read the anonymous browser id (backend/identity.py) before the rate limiter runs.
+from backend.identity import VisitorMiddleware  # noqa: E402
+app.add_middleware(VisitorMiddleware)
 
 # Outermost: refuse oversized request bodies before anything reads them (backend/bodylimit.py, audit S-01).
 from backend.bodylimit import BodyLimitMiddleware  # noqa: E402

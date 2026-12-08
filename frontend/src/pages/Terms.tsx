@@ -1,3 +1,4 @@
+import { OPEN_ACCESS } from "../lib/authMode";
 import { Link } from "react-router-dom";
 import StubPage from "./StubPage";
 
@@ -30,18 +31,29 @@ export default function Terms() {
         </li>
       </ul>
 
-      <h2 className="text-white font-semibold text-base pt-2">Accounts and acceptable use</h2>
+      <h2 className="text-white font-semibold text-base pt-2">{OPEN_ACCESS ? "Acceptable use" : "Accounts and acceptable use"}</h2>
       <ul className="list-disc pl-5 space-y-2">
-        <li>
-          There is no public sign-up. The operator issues analyst accounts. Each account is personal: do not share
-          it, and keep the password private.
-        </li>
+        {OPEN_ACCESS ? (
+          <li>
+            No account is needed. What you save is kept for your browser only (see Privacy). There is no way to
+            recover it from another browser or after clearing cookies, so export anything you need to keep.
+          </li>
+        ) : (
+          <li>
+            There is no public sign-up. The operator issues analyst accounts. Each account is personal: do not share
+            it, and keep the password private.
+          </li>
+        )}
         <li>
           Do not try to get around the rate limits, the login lockout or any access control. Do not overload the
           service, and do not scrape it automatically.
         </li>
         <li>Upload only trajectories you have the right to use. Do not upload secrets or personal data.</li>
-        <li>The operator may suspend an account or limit use at any time, for example to protect the service.</li>
+        <li>The operator may suspend an account, block an address or limit use at any time, for example to protect the service.</li>
+        <li>
+          Heavy features are shared by everyone: at most one sweep runs and one waits at a time, so you may be asked
+          to try again in a minute.
+        </li>
       </ul>
 
       <h2 className="text-white font-semibold text-base pt-2">Data and availability</h2>

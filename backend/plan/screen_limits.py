@@ -52,6 +52,34 @@ def user_screen_slot(user: str | None):
             _running.discard(key)
 
 
+# Global admission (open-access audit, 2026-12-08): a V1 request used to load the catalogue and then WAIT for one of
+# the V1_CONCURRENCY worker slots, with no bound on how many waited. Now at most V1_CONCURRENCY screens run and
+# V1_WAITING wait; any further request is refused at once (409), before the catalogue is loaded.
+V1_WAITING = 1
+ENGINE_BUSY_MESSAGE = "The screening engine is busy (screens running and one waiting). Try again in a minute."
+_admitted = {"n": 0}
+
+
+def admission_limit() -> int:
+    from backend.plan.workers import V1_CONCURRENCY
+    return V1_CONCURRENCY + V1_WAITING
+
+
+@contextmanager
+def v1_admission(user: str | None):
+    """The user's single screen slot plus one global admission place, for the whole request."""
+    with user_screen_slot(user):
+        with _lock:
+            if _admitted["n"] >= admission_limit():
+                raise ScreenBusy(ENGINE_BUSY_MESSAGE)
+            _admitted["n"] += 1
+        try:
+            yield
+        finally:
+            with _lock:
+                _admitted["n"] -= 1
+
+
 def running_users() -> int:
     with _lock:
         return len(_running)

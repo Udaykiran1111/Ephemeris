@@ -40,6 +40,30 @@ before or soon after launch. **Low / Info** = hardening or by design.
 | S-09 | fixed | react-router-dom 6 → 7.18.7 (no 6.x release fixes the advisories) and Vite 5 → 8.4.1 with @vitejs/plugin-react; `npm audit`: 0 vulnerabilities; build passes. |
 | S-12 | documented | DEPLOY_ORACLE step 3: set the instance metadata service to "Version 2 only", with a `curl` check; LAUNCH_CHECKLIST line. |
 
+## Open access re-run (2026-12-08, AUTH_MODE=open, no accounts)
+
+Relevant parts of this audit re-run against the anonymous surface (backend/identity.py, tests/test_open_access.py,
+smoke `--open-access --allow-writes` 26/26 against a production-mode API on the scratch database).
+
+| Area | Finding | Severity | Status |
+|---|---|---|---|
+| Identity | Browser id: 128 random bits, HttpOnly, Secure, SameSite=Lax, 180 days; only a SHA-256 prefix is stored; malformed ids replaced | — | as designed, tested |
+| Owner scope | A forged or real owner token could select Space-Track data | Critical if open | closed: tokens ignored in open mode, scope always shared; deploy check still refuses Space-Track rows |
+| Shared state | Acknowledge/close changed the shared alert for everyone | High | fixed: personal marks in `visitor_alert_marks` (migration 015); the `alerts` row is never updated |
+| Cases | All cases were listed/editable by any analyst | High | fixed: every case route, case PDF, alerts and tracking filtered by the browser (404 otherwise) |
+| System log | `/entities/stats/system_logs` would show other visitors' case titles | High | fixed: 404 in open mode |
+| Sign-in | Login endpoint reachable | Medium | 404 in open mode; owner login kept for `AUTH_MODE=login` (local) |
+| V1 screens | Unbounded queue: each request loaded the catalogue, then waited for a worker slot | High (DoS) | fixed: one screen per browser, global admission 2 running + 1 waiting (409 "try again in a minute"), 20 screens/IP/hour |
+| V2 sweeps | Cookie can be dropped to evade per-browser limits | Medium | per-IP 6 sweeps/hour on top of 1 running + 1 queued globally |
+| Uploads | Permanent stored uploads up to 5 MiB under only the general 600/min | Medium | `upload` route budget 20/min; body cap unchanged |
+| Rate limits | Per-user key absent without accounts | Medium | per-browser key replaces the token subject; per-IP still applies |
+| Audit log | Would fill with anonymous rows | Low | visitor actions not logged (privacy page says so) |
+| Assistant | Gemini cost | — | global daily cap (ASSISTANT_DAILY_CAP) and per-browser cap, offline fallback: unchanged |
+| Cookie Secure off | `COOKIE_SECURE=false` in production | Medium | refused by `deploy.check` / startup |
+
+Not changed: CSRF stays low risk (JSON bodies, CORS limited to the site's origin, SameSite=Lax). A visitor who
+clears cookies loses access to their own items; that is stated on the Terms page.
+
 ## Checks that found nothing to fix
 
 | # | Area | Result |

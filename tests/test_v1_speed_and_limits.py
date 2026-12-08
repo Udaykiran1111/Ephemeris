@@ -172,19 +172,62 @@ class Limits(unittest.TestCase):
         self.assertEqual(screen_limits.running_users(), 0)
 
     def test_routes_answer_409_and_422(self):
+        import inspect
+        from unittest import mock
         from backend.routers import plan
         traj = rider()
-        with screen_limits.user_screen_slot("alice"):
-            with self.assertRaises(HTTPException) as ctx:
-                asyncio.run(plan._v1_screen(traj, [], OK, user="alice"))
+        with mock.patch.object(plan, "_actor", return_value="alice"):
+            with screen_limits.user_screen_slot("alice"):
+                with self.assertRaises(HTTPException) as ctx:
+                    with plan._v1_admitted(None):
+                        pass
         self.assertEqual(ctx.exception.status_code, 409)
         self.assertEqual(ctx.exception.detail, screen_limits.BUSY_MESSAGE)
+        self.assertEqual(inspect.getsource(plan).count("with _v1_admitted(authorization):"), 2)   # both V1 routes
         with self.assertRaises(HTTPException) as ctx:
             asyncio.run(plan._v1_screen(rider(n=screen_limits.MAX_SCREEN_POINTS + 1, step=5), [], OK, user="alice"))
         self.assertEqual(ctx.exception.status_code, 422)
-        import inspect
         self.assertIn("_v1_screen_checks(body.trajectory)", inspect.getsource(plan.screen_provided))
         self.assertEqual(inspect.getsource(plan).count("user=_actor(authorization))"), 2)
+
+    def test_global_admission_refuses_at_once_before_any_load(self):
+        from unittest import mock
+        from backend.routers import plan
+        held = []
+        for u in ("u1", "u2", "u3"):                                        # 2 running + 1 waiting
+            cm = screen_limits.v1_admission(u)
+            cm.__enter__()
+            held.append(cm)
+        try:
+            with mock.patch.object(plan, "_actor", return_value="u4"):
+                with self.assertRaises(HTTPException) as ctx:
+                    with plan._v1_admitted(None):
+                        pass
+            self.assertEqual((ctx.exception.status_code, ctx.exception.detail), (409, screen_limits.ENGINE_BUSY_MESSAGE))
+        finally:
+            for cm in held:
+                cm.__exit__(None, None, None)
+        with screen_limits.v1_admission("u4"):                             # free again
+            pass
+        self.assertEqual(screen_limits._admitted["n"], 0)
+
+    def test_open_mode_caps_screens_per_ip(self):
+        import os
+        from unittest import mock
+        from backend import identity, ratelimit
+        from backend.routers import plan
+        ratelimit.requests_window.clear()
+        tok = identity._current.set({"owner": "b:" + "c" * 32, "ip": "10.7.7.7", "browser_id": "x"})
+        try:
+            with mock.patch.dict(os.environ, {"AUTH_MODE": "open", "SCREENS_PER_IP_PER_HOUR": "1"}):
+                with plan._v1_admitted(None):
+                    pass
+                with self.assertRaises(HTTPException) as ctx:
+                    with plan._v1_admitted(None):
+                        pass
+        finally:
+            identity._current.reset(tok)
+        self.assertEqual(ctx.exception.status_code, 429)
 
     def test_frontend_mirrors_the_limit(self):
         s = (ROOT / "frontend/src/components/plan/providedValidation.ts").read_text(encoding="utf-8")

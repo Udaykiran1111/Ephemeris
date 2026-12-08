@@ -71,7 +71,7 @@ class RemoteMode(unittest.TestCase):
     def test_eight_hour_check_widens_the_declared_window(self):
         src = (st.ROOT / "deploy/smoke_test.py").read_text(encoding="utf-8")
         self.assertEqual(src.count('"valid_liftoff_window_utc": {**w, "end"'), 2)  # both modes
-        self.assertEqual(src.count('.get("status") or "").lower()'), 2)
+        self.assertGreaterEqual(src.count('.get("status") or "").lower()'), 3)
 
 
 class EarlyBusyRefusal(unittest.TestCase):

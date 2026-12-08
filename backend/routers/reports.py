@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import HTTPException, APIRouter, Depends, Query
 from fastapi.responses import Response
 from backend.db import get_pool
 from backend.auth import get_current_user
@@ -55,7 +55,10 @@ async def case_report(
     """Downloadable PDF for a specific case: details, investigation notes, linked alerts, entity orbital summary."""
     from backend.case_report import build_case_report
     pool = get_pool()
+    from backend.routers.cases import owns_case
     async with pool.acquire() as conn:
+        if not await owns_case(conn, case_id, user):        # open mode: only the browser that created it
+            raise HTTPException(404, "Case not found")
         pdf_bytes = await build_case_report(conn, case_id)
 
     await log_action(user["username"], "generate_report", "case_report", case_id, {})

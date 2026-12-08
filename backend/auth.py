@@ -45,6 +45,14 @@ def decode_token(token: str) -> dict:
 
 
 async def get_current_user(authorization: str | None = Header(None)) -> dict:
+    from backend import identity
+    if identity.is_open():
+        # AUTH_MODE=open: no accounts. Tokens are ignored; the anonymous browser is the user (analyst rank only:
+        # never supervisor or admin, never the Space-Track owner scope).
+        owner = identity.current_owner()
+        if owner is None:
+            raise HTTPException(401, "No browser id on this request", headers=_CHALLENGE)
+        return {"username": owner, "role": "analyst", "visitor": True}
     # Header(None) + an explicit check: a missing header is an authentication failure (401),
     # not a request-validation error (422).
     if not authorization:

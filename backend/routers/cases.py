@@ -1,11 +1,22 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from backend.db import get_pool
 from backend.schemas import CaseOut, CaseCreate, CaseUpdate, AlertOut
-from backend.auth import require_role, get_current_user
+from backend.auth import ROLE_RANK, require_role, get_current_user
 from backend.audit import log_action
 from backend.data_scope import SHARED, scoped
 
 router = APIRouter(prefix="/cases", tags=["cases"])
+
+
+# AUTH_MODE=open: cases are personal to the anonymous browser that created them (404 for everyone else).
+# AUTH_MODE=login: cases stay team-shared, as before.
+def _owner(user: dict) -> str | None:
+    return user["username"] if user.get("visitor") else None
+
+
+async def owns_case(conn, case_id: int, user: dict) -> bool:
+    return bool(await conn.fetchval(
+        "SELECT 1 FROM cases WHERE id = $1 AND ($2::text IS NULL OR created_by = $2)", case_id, _owner(user)))
 
 
 @router.get("", response_model=list[CaseOut])
@@ -20,9 +31,10 @@ async def list_cases(
             SELECT id, title, status, created_by, created_at, updated_at, notes
             FROM cases
             WHERE ($1::text IS NULL OR status = $1)
+              AND ($2::text IS NULL OR created_by = $2)
             ORDER BY updated_at DESC
             """,
-            status,
+            status, _owner(user),
         )
     return [dict(r) for r in rows]
 
@@ -66,10 +78,10 @@ async def update_case(
             SET status = COALESCE($2, status),
                 notes = COALESCE($3, notes),
                 updated_at = now()
-            WHERE id = $1
+            WHERE id = $1 AND ($4::text IS NULL OR created_by = $4)
             RETURNING id, title, status, created_by, created_at, updated_at, notes
             """,
-            case_id, body.status, body.notes,
+            case_id, body.status, body.notes, _owner(user),
         )
     if not row:
         raise HTTPException(404, "Case not found")
@@ -80,11 +92,15 @@ async def update_case(
 @router.delete("/{case_id}")
 async def delete_case(
     case_id: int,
-    user: dict = Depends(require_role("supervisor")),
+    user: dict = Depends(get_current_user),
 ):
+    # login mode: supervisors and up; open mode: a visitor may delete only their own cases
+    if not user.get("visitor") and ROLE_RANK[user["role"]] < ROLE_RANK["supervisor"]:
+        raise HTTPException(403, "Requires role 'supervisor' or higher")
     pool = get_pool()
     async with pool.acquire() as conn:
-        result = await conn.execute("DELETE FROM cases WHERE id = $1", case_id)
+        result = await conn.execute("DELETE FROM cases WHERE id = $1 AND ($2::text IS NULL OR created_by = $2)",
+                                    case_id, _owner(user))
     if result == "DELETE 0":
         raise HTTPException(404, "Case not found")
     await log_action(user["username"], "delete_case", "case", case_id, {})
@@ -95,6 +111,8 @@ async def delete_case(
 async def get_case_alerts(case_id: int, user: dict = Depends(get_current_user)):
     pool = get_pool()
     async with pool.acquire() as conn:
+        if not await owns_case(conn, case_id, user):
+            raise HTTPException(404, "Case not found")
         rows = await conn.fetch(
             """
             SELECT a.id, a.entity_id, a.related_entity_id, a.rule, a.trigger_value,
@@ -124,7 +142,7 @@ async def get_case_tracking(case_id: int, user: dict = Depends(get_current_user)
     pool = get_pool()
     async with pool.acquire() as conn:
         # Verify case exists
-        case_exists = await conn.fetchval("SELECT 1 FROM cases WHERE id = $1", case_id)
+        case_exists = await owns_case(conn, case_id, user)
         if not case_exists:
             raise HTTPException(404, f"Case {case_id} not found")
 

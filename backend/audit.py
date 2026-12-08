@@ -10,6 +10,11 @@ from backend.db import get_pool
 
 
 async def log_action(actor: str, action: str, target_type: str | None, target_id: int | None, detail: dict) -> None:
+    # AUTH_MODE=open: anonymous browsers' actions are not logged (the privacy page promises that only their saved
+    # items and IP-based rate limiting are kept). Visitor keys start with "b:" (backend/identity.py).
+    from backend.identity import is_open, is_visitor_key
+    if is_visitor_key(actor) or (is_open() and actor in ("anonymous", None)):
+        return
     pool = get_pool()
     async with pool.acquire() as conn:
         await conn.execute(

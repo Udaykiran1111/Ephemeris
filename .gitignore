@@ -49,3 +49,5 @@ deploy/backups/
 deploy/seed/
 deploy/rclone/
 deploy/.rehearsal/
+# real OEM files (not ours to publish); derived variants too
+testpack/real_local/

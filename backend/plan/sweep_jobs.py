@@ -122,7 +122,7 @@ class SweepTracker:
                 raise SweepRateLimited(f"You have started {limit} sweeps in the last hour (the limit); "
                                        f"try again in {max(1, wait // 60)} min.", wait)
             if self._running and self._queued:
-                raise SweepBusy("A sweep is running and another is queued; try again when one finishes.")
+                raise SweepBusy("The sweep engine is busy (one sweep running, one queued). Try again in a minute.")
             recent.append(now)
             job = SweepJob(job_id=uuid.uuid4().hex, owner_sub=owner_sub, scope=scope, kind=kind)
             self._jobs[job.job_id] = job

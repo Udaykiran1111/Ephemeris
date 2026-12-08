@@ -1,10 +1,37 @@
 import { Link } from "react-router-dom";
 import StubPage from "./StubPage";
+import { OPEN_ACCESS } from "../lib/authMode";
 
 /** What is recorded, where and for how long. Static; keep in step with backend audit calls and deploy/. */
 export default function Privacy() {
   return (
     <StubPage title="Privacy">
+      {OPEN_ACCESS ? (
+        <>
+      <p>
+        Ephemeris has no accounts, no sign-in, no advertising, no analytics and no tracking cookies.
+      </p>
+
+      <h2 className="text-white font-semibold text-base pt-2">What is stored about you</h2>
+      <p>
+        Your browser gets one random identifier (128 random bits) in a cookie that scripts cannot read
+        (HttpOnly, Secure, SameSite=Lax), kept for up to 180 days. It holds no personal data. The server stores only
+        a one-way hash of it, next to the things you choose to save:
+      </p>
+      <ul className="list-disc pl-5 space-y-1">
+        <li>saved Plan items: uploaded trajectories, screens and sweeps;</li>
+        <li>cases you create, with their notes;</li>
+        <li>your own acknowledge and close marks on alerts (other visitors never see them).</li>
+      </ul>
+      <p>
+        Nothing else is stored about you: no name, no e-mail, no log of what you do. Only your browser can list, open
+        or change these items. If you clear your cookies, they can no longer be reached from your browser. Stored
+        trajectories cannot be changed afterwards: each is identified by a fingerprint (SHA-256) of the file.
+      </p>
+
+        </>
+      ) : (
+        <>
       <p>
         Ephemeris has no advertising, analytics or tracking cookies. After you log in, your session token is kept in
         your browser's local storage until you log out or it expires.
@@ -47,6 +74,9 @@ export default function Privacy() {
         afterwards: each is identified by a fingerprint (SHA-256) of the file.
       </p>
 
+        </>
+      )}
+
       <h2 className="text-white font-semibold text-base pt-2">Server logs and limits</h2>
       <ul className="list-disc pl-5 space-y-2">
         <li>
@@ -54,8 +84,8 @@ export default function Privacy() {
           logs rotate by size (at most 50 MB per service) and usually cover a few days.
         </li>
         <li>
-          Rate-limit and login-throttle counters hold IP addresses and usernames in memory for at most 15 minutes.
-          They are lost on every restart.
+          Rate-limit counters hold IP addresses (and, without accounts, the hashed browser identifier) in memory, for
+          at most one hour. They are lost on every restart.
         </li>
       </ul>
 
@@ -63,7 +93,7 @@ export default function Privacy() {
       <ul className="list-disc pl-5 space-y-2">
         <li>
           <strong className="text-white">Assistant:</strong> when it uses the language model, your question and the
-          Ephemeris records it looks up are sent to Google's Gemini API, under Google's terms. A daily per-user count
+          Ephemeris records it looks up are sent to Google's Gemini API, under Google's terms. A daily per-user (or per-browser) count
           of model requests is kept, to apply the usage caps. When it answers from the offline records, nothing
           leaves the server.
         </li>

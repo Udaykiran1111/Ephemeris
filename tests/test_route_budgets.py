@@ -19,7 +19,8 @@ class Budgets(unittest.TestCase):
                  "/entities/12/orbit_details": ("orbit", 12), "/entities/norad/25544/orbit_details": ("orbit", 12),
                  "/lookangle/overhead": ("lookangle", 30), "/reports/situation": ("pdf", 10),
                  "/plan/pdf/plan": ("pdf", 10), "/public/apod": ("upstream", 30), "/public/space-news": ("upstream", 30),
-                 "/mission/weather": ("upstream", 30), "/launches/upcoming": ("upstream", 30)}
+                 "/mission/weather": ("upstream", 30), "/launches/upcoming": ("upstream", 30), "/plan/trajectories": ("upload", 20),
+                 "/plan/v2/sweeps": ("upload", 20), "/plan/oem/validate": ("upload", 20)}
         for path, want in cases.items():
             self.assertEqual(ratelimit.route_budget(path, {}), want, path)
         for path in ("/entities/12", "/entities/12/history", "/alerts", "/catalog/counts", "/health"):

@@ -29,8 +29,8 @@ Do these in this order. The site is not announced until step G6.
 |---|---|---|
 | G1 | Rebuild and verify the seed **on deploy day** | step 7, "Rebuild the seed" |
 | G2 | Deploy: steps 1–9 (VM, network, DNS or a free host name, Docker, files, secrets, seed, first start) and step 11 (timers) | below |
-| G3 | **Smoke test from the laptop** with `--base-url`, scheduler still off: read-only, then safe writes with a temporary `smoke` account, which you disable afterwards | step 10a |
-| G4 | Create the first analyst and sign in once | step 10 |
+| G3 | **Smoke test from the laptop** with `--base-url --open-access`, scheduler still off: read-only, then safe writes as three anonymous browsers (isolation) | step 10a |
+| G4 | Open access (default, `AUTH_MODE=open`): skip. Only with `AUTH_MODE=login`: create the first analyst and sign in once | step 10 |
 | G5 | Turn on the VM scheduler. After its first successful `active` fetch, **disable the laptop's task `Ephemeris\IngestionTick`**, so only one machine fetches | step 12; RUNBOOK 10 and 11 |
 | G6 | Uptime monitors (step 13), then announce the address | step 13 |
 
@@ -360,22 +360,27 @@ the VM, or port 80/443 closed (steps 1 and 4).
 
 ## 10a. Smoke test before anyone signs in (laptop)
 
-The scheduler is still off. First a temporary test account (VM), then the test from the laptop:
-
-```bash
-# VM
-dc exec api python -m backend.accounts create smoke --role analyst          # a throwaway password
-```
+The scheduler is still off. The public site runs **open access** (`AUTH_MODE=open`, the default with
+`ENV=production`; the frontend build defaults to match): no accounts, each browser identified by a random
+HttpOnly Secure cookie that owns its saved screens, sweeps, cases and alert marks. Test from the laptop:
 
 ```bash
 # laptop, in the repository
-deploy/smoke_test.sh --base-url https://ephemeris.example.org --expect-scheduler off
-deploy/smoke_test.sh --base-url https://ephemeris.example.org --allow-writes --user smoke   # asks for the password
+deploy/smoke_test.sh --base-url https://ephemeris.example.org --expect-scheduler off --open-access
+deploy/smoke_test.sh --base-url https://ephemeris.example.org --expect-scheduler off --open-access --allow-writes
 ```
+
+The second run acts as three separate browsers: it checks the cookie (HttpOnly, Secure, SameSite=Lax), that
+sign-in answers 404 and tokens are ignored, that browser B cannot list, read, change, export or delete A's case
+or saved sweep (404), that A's alert acknowledgement is personal (B and a fresh browser still see the alert open,
+no names shown), and that the shared sweep engine accepts one more and tells the third to "try again in a
+minute". It leaves one personal alert mark and one saved sweep owned by a throwaway browser id; no shared row
+changes. (With `AUTH_MODE=login` instead: create a `smoke` analyst and use `--allow-writes --user smoke`, as
+before.) Migration 015 (`visitor_alert_marks`) must be applied: `deploy.check` refuses open mode without it.
 
 Every line must say PASS. Each run's rate-limit checks block your laptop's IP for about a minute, so wait a
 minute between runs. Then, on the VM: `dc exec api python -m deploy.check` (PASS ×4) and
-`dc exec api python -m backend.accounts disable smoke`. If anything fails: RUNBOOK 12.
+(login mode only) `dc exec api python -m backend.accounts disable smoke`. If anything fails: RUNBOOK 12.
 
 ## 10. Create the first analyst (VM)
 
