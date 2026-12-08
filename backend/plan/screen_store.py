@@ -34,10 +34,11 @@ def _pyd_errors(exc: ValidationError) -> list[str]:
     return out
 
 
-def validate_raw(raw: bytes, fmt: str) -> dict:
-    """{'ok', 'errors', 'notes', 'sha256', 'summary', 'metadata', 'trajectory'} for OEM or V1 JSON bytes."""
+def validate_raw(raw: bytes, fmt: str, window_start=None, window_end=None) -> dict:
+    """{'ok', 'errors', 'notes', 'sha256', 'summary', 'metadata', 'trajectory'} for OEM or V1 JSON bytes.
+    OEM: the screening window (default the first 2 hours) decides the slice in 'trajectory' (backend.plan.oem)."""
     if fmt == "oem":
-        return parse_oem(raw).as_dict()
+        return parse_oem(raw, window_start, window_end).as_dict()
     out = {"ok": False, "errors": [], "notes": [], "sha256": sha256_hex(raw), "summary": None,
            "metadata": {}, "trajectory": None}
     if len(raw) > MAX_FILE_BYTES:
@@ -87,6 +88,11 @@ async def store_trajectory(conn: Any, raw: bytes, fmt: str, validated: dict, cre
         json.dumps(traj), json.dumps(validated.get("metadata") or {}), created_by,
     )
     return {"sha256": sha, "created": inserted is not None}
+
+
+async def load_raw(conn: Any, sha: str) -> bytes | None:
+    """The stored file exactly as uploaded (an OEM is re-sliced for each screen window)."""
+    return await conn.fetchval("SELECT raw_content FROM plan_trajectories WHERE sha256 = $1", sha)
 
 
 async def load_trajectory(conn: Any, sha: str) -> dict | None:

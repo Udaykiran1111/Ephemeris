@@ -153,9 +153,11 @@ class Limits(unittest.TestCase):
         header = [("STOP_TIME            = " + (t0 + timedelta(seconds=2.5 * (N - 1))).strftime("%Y-%m-%dT%H:%M:%S.000"))
                   if ln.startswith("STOP_TIME") else ln for ln in header]
         big = "\n".join(header + rows) + "\n"
-        res = parse_oem(big.encode())
-        self.assertFalse(res.ok)
-        self.assertIn("at most 2000", " ".join(res.errors))
+        res = parse_oem(big.encode())                # OEM: the window rule applies (stated grid, never > 2000)
+        self.assertTrue(res.ok, res.errors)
+        self.assertLessEqual(len(res.trajectory.points), screen_limits.MAX_SCREEN_POINTS)
+        self.assertEqual(res.summary["slice"]["file_states_in_window"], N)
+        self.assertIn(f"{N:,} file states in the window", res.notes[0])
 
     def test_one_running_screen_per_user(self):
         with screen_limits.user_screen_slot("alice"):

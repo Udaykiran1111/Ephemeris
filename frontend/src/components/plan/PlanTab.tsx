@@ -85,6 +85,21 @@ export default function PlanTab() {
   const [oemFile, setOemFile] = useState<{ name: string; size: number; raw: string } | null>(null);
   const [oemCheck, setOemCheck] = useState<TrajectoryCheck | null>(null);
   const [oemChecking, setOemChecking] = useState(false);
+  // OEM screening window (UTC, "YYYY-MM-DDTHH:MM"); empty = server default (first 2 hours of the usable span)
+  const [winStart, setWinStart] = useState("");
+  const [winEnd, setWinEnd] = useState("");
+  const oemWindow = { start: winStart ? `${winStart}:00Z` : undefined, end: winEnd ? `${winEnd}:00Z` : undefined };
+  const recheckWindow = async () => {
+    if (!oemFile?.raw) return;
+    setOemChecking(true);
+    try {
+      setOemCheck(await validateOemFile(oemFile.raw, oemWindow));
+    } catch (e: any) {
+      setOemCheck({ ok: false, errors: [e.message || "Validation failed"], notes: [], sha256: null, metadata: {}, summary: null });
+    } finally {
+      setOemChecking(false);
+    }
+  };
   const [saved, setSaved] = useState<SavedScreen | null>(null);
   const [history, setHistory] = useState<SavedScreenSummary[]>([]);
 
@@ -106,6 +121,8 @@ export default function PlanTab() {
     }
     const raw = await file.text();
     setOemFile({ name: file.name, size: file.size, raw });
+    setWinStart("");
+    setWinEnd("");
     setOemChecking(true);
     try {
       setOemCheck(await validateOemFile(raw));
@@ -134,8 +151,8 @@ export default function PlanTab() {
     try {
       setShowUnresolved(false);
       // Store the exact bytes (immutable, SHA-256), then screen the stored trajectory; the result is persisted.
-      const stored = source === "oem" ? await uploadTrajectory(oemFile!.raw, "oem") : await uploadTrajectory(text, "json");
-      const screen = await createScreen(stored.sha256);
+      const stored = source === "oem" ? await uploadTrajectory(oemFile!.raw, "oem", oemWindow) : await uploadTrajectory(text, "json");
+      const screen = await createScreen(stored.sha256, source === "oem" ? oemWindow : undefined);
       setSaved(screen);
       setResult(screen.result);
       refreshHistory();
@@ -242,6 +259,32 @@ export default function PlanTab() {
                   {oemCheck.summary.duration_s} s · max gap {oemCheck.summary.max_gap_s} s{oemCheck.summary.synthetic ? " · SYNTHETIC" : ""}
                   {oemCheck.sha256 && <span className="text-gray-500 font-mono"> · sha256 {oemCheck.sha256.slice(0, 12)}…</span>}
                 </div>
+              )}
+              {oemFile?.raw && (
+                <fieldset className="text-[11px] text-gray-300 border border-white/10 rounded px-2 py-2 space-y-1">
+                  <legend className="px-1 text-gray-400">Screening window (UTC)</legend>
+                  <p className="text-gray-500">
+                    One screen covers one slice of the file: by default the first 2 hours of its usable span, at most
+                    5 h 33 min. The slice screened is stated in the result.
+                    {oemCheck?.summary?.file && ` File: ${oemCheck.summary.file.usable_start_utc} – ${oemCheck.summary.file.usable_stop_utc}.`}
+                  </p>
+                  <div className="flex flex-wrap items-end gap-2">
+                    <label className="flex flex-col">Start
+                      <input type="datetime-local" value={winStart} onChange={(e) => setWinStart(e.target.value)}
+                             className="bg-black border border-white/20 px-1 py-0.5 tabular-nums" aria-label="Screening window start, UTC" />
+                    </label>
+                    <label className="flex flex-col">End
+                      <input type="datetime-local" value={winEnd} onChange={(e) => setWinEnd(e.target.value)}
+                             className="bg-black border border-white/20 px-1 py-0.5 tabular-nums" aria-label="Screening window end, UTC" />
+                    </label>
+                    <button type="button" onClick={recheckWindow} disabled={oemChecking}
+                            className="border border-white/30 px-2 py-0.5 hover:bg-white/10">Check window</button>
+                    {(winStart || winEnd) && (
+                      <button type="button" onClick={() => { setWinStart(""); setWinEnd(""); }}
+                              className="text-gray-400 underline">Use default</button>
+                    )}
+                  </div>
+                </fieldset>
               )}
               {!oemChecking && oemCheck && !oemCheck.ok && (
                 <ul className="text-[11px] text-amber-200 space-y-0.5 list-disc pl-4">

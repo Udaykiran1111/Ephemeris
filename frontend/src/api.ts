@@ -1065,11 +1065,24 @@ export type TrajectoryCheck = {
   notes: string[];
   sha256: string | null;
   metadata: Record<string, string>;
-  summary: { states: number; duration_s: number; max_gap_s: number; reference_epoch_utc: string; object_name?: string | null; object_id?: string | null; max_altitude_km?: number; synthetic?: boolean } | null;
+  summary: { states: number; duration_s: number; max_gap_s: number; reference_epoch_utc: string; object_name?: string | null; object_id?: string | null; max_altitude_km?: number; synthetic?: boolean;
+    file?: { states: number; usable_start_utc: string; usable_stop_utc: string; reference_frame: string; time_system: string };
+    slice?: { start_utc: string; end_utc: string; duration_s: number; default: boolean; states: number; max_window_s: number; statement: string } } | null;
 };
 
-export async function validateOemFile(raw: string): Promise<TrajectoryCheck> {
-  const res = await fetch(`${API_BASE}/plan/oem/validate`, { method: "POST", headers: authHeaders({ "Content-Type": "text/plain" }), body: raw });
+/** OEM screening window (UTC ISO strings); empty = the server default (the first 2 hours of the usable span). */
+export type OemWindow = { start?: string; end?: string };
+
+function windowQuery(w?: OemWindow): string {
+  const q = new URLSearchParams();
+  if (w?.start) q.set("window_start", w.start);
+  if (w?.end) q.set("window_end", w.end);
+  const s = q.toString();
+  return s ? `&${s}` : "";
+}
+
+export async function validateOemFile(raw: string, window?: OemWindow): Promise<TrajectoryCheck> {
+  const res = await fetch(`${API_BASE}/plan/oem/validate?x=1${windowQuery(window)}`, { method: "POST", headers: authHeaders({ "Content-Type": "text/plain" }), body: raw });
   if (res.status === 413) return { ok: false, errors: [await errorText(res, "File too large")], notes: [], sha256: null, metadata: {}, summary: null };
   if (!res.ok) throw new Error(await errorText(res, "OEM validation failed"));
   return res.json();
@@ -1077,8 +1090,8 @@ export async function validateOemFile(raw: string): Promise<TrajectoryCheck> {
 
 export type StoredTrajectory = { sha256: string; created: boolean; format: "oem" | "json"; summary: TrajectoryCheck["summary"]; notes: string[] };
 
-export async function uploadTrajectory(raw: string, format: "oem" | "json"): Promise<StoredTrajectory> {
-  const res = await fetch(`${API_BASE}/plan/trajectories?format=${format}`, {
+export async function uploadTrajectory(raw: string, format: "oem" | "json", window?: OemWindow): Promise<StoredTrajectory> {
+  const res = await fetch(`${API_BASE}/plan/trajectories?format=${format}${format === "oem" ? windowQuery(window) : ""}`, {
     method: "POST",
     headers: authHeaders({ "Content-Type": format === "json" ? "application/json" : "text/plain" }),
     body: raw,
@@ -1109,12 +1122,17 @@ export type SavedScreen = {
   object_name?: string | null;
 };
 
-export async function createScreen(trajectory_sha256: string): Promise<SavedScreen> {
+export async function createScreen(trajectory_sha256: string, window?: OemWindow): Promise<SavedScreen> {
   const res = await fetch(`${API_BASE}/plan/screens`, {
     method: "POST",
     headers: authHeaders({ "Content-Type": "application/json" }),
-    body: JSON.stringify({ trajectory_sha256 }),
+    body: JSON.stringify({ trajectory_sha256, window_start_utc: window?.start || null, window_end_utc: window?.end || null }),
   });
+  if (res.status === 422) {
+    const body = await res.json().catch(() => ({}));
+    const errs = body?.detail?.errors ?? (typeof body?.detail === "string" ? [body.detail] : null);
+    if (errs) throw new ProvidedTrajectoryRejected(errs);
+  }
   if (!res.ok) throw new Error(await errorText(res, "Screening failed"));
   return res.json();
 }

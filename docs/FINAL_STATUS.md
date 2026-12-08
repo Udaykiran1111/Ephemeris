@@ -10,7 +10,18 @@ Written for the owner, in plain language. Details are in the linked documents.
   for other visitors. Owner login only with `AUTH_MODE=login` (local). Anonymous abuse limits per IP, per
   browser and globally. Needs migration 015 on the VM (`deploy.migrate up`); not applied to the live laptop DB.
   Smoke test: `--open-access` (26/26 on scratch). Details: docs/security_audit.md "Open access re-run".
-- Not started yet: developer page, real OEM support, Plan visuals, logo (S5 phases 2–5).
+- Not started yet: developer page, Plan visuals, logo (S5 phases 2, 4, 5).
+
+**2026-12-08, session S5 phase 3 (real OEM support):**
+- OEM files in EME2000 (J2000) are accepted and converted to TEME (checked to 1–2 m in LEO against the astropy
+  ISS tool and a published example). Real files span days, so a screen covers one stated slice: by default the
+  first 2 hours, at most 5 h 33 min, on a 10 s grid interpolated between file states with a stated error bound.
+- The screened object excludes itself (and, for the ISS, its registry modules), with an "Excluded: …" line.
+- Real NASA files: the ISS file validates (721 states, bound 0.29 km); on the scratch copy (catalogue
+  2026-12-06) the ISS screens CLOSE_APPROACH with debris at 78–105 km; past-dated Artemis files fail freshness
+  honestly (CANNOT_SCREEN). One "OEM" file is an HTML page and is now rejected as such. 28/28 derived variants
+  behave as stated. Details: docs/real_oem_report.md.
+- Open question for the owner: docked visiting vehicles still appear as low-confidence approaches at 0.1 km.
 
 **2026-12-08, later (session S4):**
 - The ISS errors were compared with the radius radius-v3 gives a 400–800 km payload of the same age. All age

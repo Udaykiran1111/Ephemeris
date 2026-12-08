@@ -128,6 +128,47 @@ def sampling_summary(trajectory: ProvidedTrajectory) -> dict:
     }
 
 
+def self_exclusion(catalog: list[dict], object_id: str | None, comment_norad: int | None = None) -> tuple[list[dict], dict | None]:
+    """Remove the screened object itself from the catalogue (it would 'conjunct' with its own track).
+
+    Matched by the OEM OBJECT_ID against each object's international designator (OMM OBJECT_ID or TLE line 1),
+    or by a NORAD id named in an OEM COMMENT. For a crewed station, the catalogued modules of the same assembly
+    (backend.alerting.assemblies registry) are excluded too. Every exclusion is listed; nothing else is removed.
+    Docked visiting vehicles are NOT excluded by this rule (they are separate catalogue objects)."""
+    from backend.alerting.assemblies import STATION_ASSEMBLIES
+    from backend.elements import international_designator
+    from backend.plan.oem import normalize_designator
+    want = normalize_designator(object_id)
+    matched = []
+    for rec in catalog:
+        hit_id = want is not None and normalize_designator(international_designator(rec)) == want
+        hit_norad = comment_norad is not None and rec.get("norad_id") == comment_norad
+        if hit_id or hit_norad:
+            matched.append(rec)
+    if not matched:
+        return catalog, None
+    ids = {r["norad_id"] for r in matched}
+    assembly, members = None, set()
+    for name, group in STATION_ASSEMBLIES.items():
+        if ids & group:
+            assembly, members = name, set(group) - ids
+    by_norad = {r["norad_id"]: r for r in catalog}
+    module_rows = [by_norad[n] for n in sorted(members) if n in by_norad]
+    excluded = ids | {r["norad_id"] for r in module_rows}
+    keep = [r for r in catalog if r["norad_id"] not in excluded]
+    how = f"OEM OBJECT_ID {object_id}" if want else f"NORAD {comment_norad} named in an OEM COMMENT"
+    first = matched[0]
+    statement = (f"Excluded: {first.get('name') or 'NORAD ' + str(first['norad_id'])} (NORAD {first['norad_id']}) is "
+                 f"the screened object (matched by {how}).")
+    if module_rows:
+        statement += (f" Also excluded, same {assembly} assembly (registry): "
+                      + ", ".join(f"{r.get('name') or '?'} ({r['norad_id']})" for r in module_rows) + ".")
+    return keep, {"statement": statement, "norad_ids": sorted(excluded), "matched_by": how,
+                  "objects": [{"norad_id": r["norad_id"], "name": r.get("name"),
+                               "reason": "screened object" if r["norad_id"] in ids else f"same {assembly} assembly"}
+                              for r in matched + module_rows]}
+
+
 def exclude_decayed(catalog: list[dict], at: datetime) -> tuple[list[dict], int]:
     """Objects whose SATCAT decay date is before the screening date are not in orbit then."""
     kept, dropped = [], 0

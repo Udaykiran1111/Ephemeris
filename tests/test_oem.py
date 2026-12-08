@@ -58,8 +58,8 @@ class Valid(unittest.TestCase):
         self.assertTrue(res.ok, res.errors)
         notes = " ".join(res.notes)
         self.assertIn("1 COMMENT line(s) ignored", notes)
-        self.assertIn("Covariance block ignored", notes)
-        self.assertIn("Accelerations on 5 state line(s) ignored", notes)
+        self.assertIn("Covariance block accepted and ignored", notes)
+        self.assertIn("Acceleration columns accepted and ignored on 5 state line(s)", notes)
 
     def test_day_of_year_times(self):
         data = [s.replace("2026-11-24", "2026-328") for s in states()]
@@ -69,13 +69,15 @@ class Valid(unittest.TestCase):
 
 class Rejections(unittest.TestCase):
     def test_other_frames_rejected_without_conversion(self):
-        for frame in ("EME2000", "ICRF", "GCRF", "ITRF2014"):
-            self.assertIn(f"REF_FRAME = {frame}; V1 accepts only TEME", errors(oem_text(meta={"REF_FRAME": frame})))
+        for frame in ("ICRF", "GCRF", "ITRF2014", "ITRF", "TOD", "J2000"):
+            self.assertIn(f"REF_FRAME = {frame}; Ephemeris accepts only TEME (the SGP4 catalogue frame) or EME2000 "
+                          "(J2000, converted to TEME). ICRF, GCRF, ITRF and other frames are rejected.",
+                          errors(oem_text(meta={"REF_FRAME": frame})))
 
     def test_other_center_and_time_system(self):
-        self.assertIn("CENTER_NAME = MOON; V1 accepts only EARTH", errors(oem_text(meta={"CENTER_NAME": "MOON"})))
+        self.assertIn("CENTER_NAME = MOON; Ephemeris accepts only EARTH", errors(oem_text(meta={"CENTER_NAME": "MOON"})))
         for ts in ("TAI", "GPS", "TDB", "UT1"):
-            self.assertIn(f"TIME_SYSTEM = {ts}; V1 accepts only UTC", errors(oem_text(meta={"TIME_SYSTEM": ts})))
+            self.assertIn(f"TIME_SYSTEM = {ts}; Ephemeris accepts only UTC", errors(oem_text(meta={"TIME_SYSTEM": ts})))
 
     def test_multiple_segments(self):
         self.assertIn("2 segments found", errors(oem_text(extra_segments=1)))
@@ -85,9 +87,12 @@ class Rejections(unittest.TestCase):
         self.assertIn("Missing CCSDS_OEM_VERS", errors(oem_text(header=["ORIGINATOR = X"])))
         self.assertIn("CCSDS_OEM_VERS = 9.9 is not supported", errors(oem_text(header=["CCSDS_OEM_VERS = 9.9"])))
 
-    def test_gap_over_15_s(self):
-        self.assertIn("20 s after the previous state; V1 needs ≤ 15 s", errors(oem_text(data=states(step=20.0),
-                                                                    meta={"STOP_TIME": "2026-11-24T12:01:20"})))
+    def test_gap_over_15_s_is_interpolated_and_stated(self):
+        res = oem.parse_oem(oem_text(data=states(step=20.0), meta={"STOP_TIME": "2026-11-24T12:01:20"}))
+        self.assertTrue(res.ok, res.errors)
+        sl = res.summary["slice"]
+        self.assertEqual((sl["states"], sl["interpolated_states"], sl["max_file_gap_s"]), (9, 4, 20.0))
+        self.assertIn("interpolated (cubic Hermite)", res.notes[0])
 
     def test_non_monotonic_and_duplicate_epochs(self):
         s = states()
@@ -112,9 +117,8 @@ class Rejections(unittest.TestCase):
         self.assertIn("after STOP_TIME", errors(oem_text(meta={"STOP_TIME": "2026-11-24T12:00:20"})))
 
     def test_all_problems_reported_together(self):
-        msg = errors(oem_text(meta={"REF_FRAME": "EME2000", "TIME_SYSTEM": "TAI", "STOP_TIME": "2026-11-24T12:01:20"},
-                              data=states(step=20.0)))
-        for part in ("REF_FRAME = EME2000", "TIME_SYSTEM = TAI", "20 s after the previous state"):
+        msg = errors(oem_text(meta={"REF_FRAME": "ITRF", "TIME_SYSTEM": "TAI", "STOP_TIME": "2026-11-24T12:00:20"}))
+        for part in ("REF_FRAME = ITRF", "TIME_SYSTEM = TAI", "epoch is after STOP_TIME"):
             self.assertIn(part, msg)
 
     def test_size_and_state_count_limits(self):

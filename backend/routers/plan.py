@@ -459,10 +459,12 @@ def _actor(authorization: str | None) -> str | None:
 
 
 @router.post("/oem/validate")
-async def validate_oem(request: Request) -> dict:
-    """Validate a CCSDS OEM (KVN) file sent as the raw request body. Stores nothing."""
+async def validate_oem(request: Request, window_start: str | None = Query(None, max_length=40),
+                       window_end: str | None = Query(None, max_length=40)) -> dict:
+    """Validate a CCSDS OEM (KVN) file sent as the raw request body. Stores nothing.
+    window_start / window_end (UTC): the slice a screen would cover (default the first 2 hours)."""
     raw = await _read_capped(request)
-    out = screen_store.validate_raw(raw, "oem")
+    out = await asyncio.to_thread(screen_store.validate_raw, raw, "oem", window_start, window_end)
     out.pop("trajectory", None)              # validation answer only; the upload endpoint stores it
     return out
 
@@ -720,6 +722,8 @@ async def sweep_detail_v2(job_id: str, response: Response, liftoff_utc: datetime
 
 @router.post("/trajectories")
 async def upload_trajectory(request: Request, format: str = Query(..., pattern="^(oem|json)$"),
+                            window_start: str | None = Query(None, max_length=40),
+                            window_end: str | None = Query(None, max_length=40),
                             authorization: str | None = Header(None)) -> dict:
     """Store a provided trajectory (OEM or V1 JSON, raw body) immutably, keyed by SHA-256.
 
@@ -727,7 +731,7 @@ async def upload_trajectory(request: Request, format: str = Query(..., pattern="
     bytes returns the existing record (created=false).
     """
     raw = await _read_capped(request)
-    checked = screen_store.validate_raw(raw, format)
+    checked = await asyncio.to_thread(screen_store.validate_raw, raw, format, window_start, window_end)
     if not checked["ok"]:
         raise HTTPException(422, {"errors": checked["errors"], "notes": checked["notes"], "sha256": checked["sha256"]})
     pool = get_pool()
@@ -741,6 +745,9 @@ async def upload_trajectory(request: Request, format: str = Query(..., pattern="
 
 class ScreenRequest(BaseModel):
     trajectory_sha256: str = _Field(..., pattern="^[0-9a-f]{64}$")
+    # OEM only: the slice to screen (UTC, inside the file's usable span); default the first 2 hours.
+    window_start_utc: str | None = _Field(None, max_length=40)
+    window_end_utc: str | None = _Field(None, max_length=40)
 
 
 @router.post("/screens")
@@ -753,15 +760,37 @@ async def create_screen(body: ScreenRequest, response: Response, authorization: 
             stored = await screen_store.load_trajectory(conn, body.trajectory_sha256)
             if stored is None:
                 raise HTTPException(404, "No stored trajectory with that SHA-256; upload it first.")
+            sliced = None
+            if stored["source_format"] == "OEM":
+                raw = await screen_store.load_raw(conn, body.trajectory_sha256)
+                sliced = await asyncio.to_thread(screen_store.validate_raw, bytes(raw), "oem",
+                                                 body.window_start_utc, body.window_end_utc)
+                if not sliced["ok"]:
+                    raise HTTPException(422, {"errors": sliced["errors"], "notes": sliced["notes"]})
+                trajectory = ProvidedTrajectory.model_validate(sliced["trajectory"])
+            elif body.window_start_utc or body.window_end_utc:
+                raise HTTPException(422, "A screening window applies to OEM files only.")
+            else:
+                trajectory = ProvidedTrajectory.model_validate(stored["normalized"])
             ingestion = await get_ingestion_status(conn)
             catalog = await fetch_screening_catalog(conn, scope)
             feeds = await fetch_feed_context(conn)
             snapshot = await screen_store.catalogue_snapshot(conn, ingestion)
-            trajectory = ProvidedTrajectory.model_validate(stored["normalized"])
             no_elements = await fetch_no_element_count(conn, trajectory.reference_epoch_utc, scope)
-        name = (stored["source_metadata"] or {}).get("OBJECT_NAME") or "provided-trajectory"
+        meta = stored["source_metadata"] or {}
+        excluded = None
+        if sliced is not None:
+            from backend.plan.provided_screen import self_exclusion
+            catalog, excluded = self_exclusion(catalog, meta.get("OBJECT_ID"), meta.get("COMMENT_NORAD_ID"))
+        name = meta.get("OBJECT_NAME") or "provided-trajectory"
         result = await _v1_screen(trajectory, catalog, ingestion, name=name, feeds=feeds, no_elements=no_elements,
                                   user=_actor(authorization))
+        if sliced is not None:
+            result["screened_slice"] = sliced["summary"]["slice"]
+            result["source_file"] = sliced["summary"]["file"]
+            result["self_exclusion"] = excluded
+            result["warnings"] = ([excluded["statement"]] if excluded else []) + [
+                sliced["summary"]["slice"]["statement"]] + list(result.get("warnings") or [])
     result.update(screen_scope_fields(catalog))
     response.headers.update(response_headers(result["data_scope"]))
     async with pool.acquire() as conn:

@@ -253,6 +253,59 @@ Before calling it a fail, check three things:
 
 ---
 
+## 9b. OEM files: the variant matrix (real NASA file, derived)
+
+The real files live in `testpack/real_local/` (git-ignored; not ours to publish). To rebuild the 16 variant groups
+(28 files) from the ISS file into `testpack/real_local/derived/` (git-ignored; each file's first COMMENT says
+"DERIVED variant, not a real NASA file"):
+
+```bash
+venv/Scripts/python.exe tools/qa/make_oem_variants.py
+```
+
+By hand: Plan tab, OEM source, pick a file from `derived/`, read the validation message, optionally set the
+screening window (UTC) and press **Check window**, then **Screen**. The result states the slice screened and, for
+the ISS, "Excluded: ISS (ZARYA) ... is the screened object". All of them at once, against a LOCAL API on a scratch
+database only (it stores uploads and screens):
+
+```bash
+venv/Scripts/python.exe tools/qa/run_oem_matrix.py --base-url http://127.0.0.1:8020 [--only 16_past.oem]     [--window-start 2026-12-08T12:00:00Z --window-end 2026-12-08T14:00:00Z]
+```
+
+| File | Expected |
+|---|---|
+| `01_original.oem` | accept; screen (EME2000 converted) |
+| `02_teme.oem` | accept; screen (no conversion) |
+| `03_itrf.oem` | reject: REF_FRAME = ITRF; Ephemeris accepts only TEME ... or EME2000 |
+| `04_tai.oem` | reject: TIME_SYSTEM = TAI; Ephemeris accepts only UTC |
+| `04_tdb.oem` | reject: TIME_SYSTEM = TDB; Ephemeris accepts only UTC |
+| `04_ut1.oem` | reject: TIME_SYSTEM = UT1; Ephemeris accepts only UTC |
+| `05_moon.oem` | reject: CENTER_NAME = MOON; Ephemeris accepts only EARTH |
+| `06_two_segments_gap.oem` | reject: 2 segments found ... accepts exactly one segment |
+| `06_two_segments_overlap.oem` | reject: 2 segments found ... accepts exactly one segment |
+| `07_covariance.oem` | accept; note: Covariance block accepted and ignored |
+| `08_vers_1_0.oem` | accept |
+| `08_vers_3_0.oem` | accept |
+| `09_acceleration.oem` | accept; note: Acceleration columns accepted and ignored |
+| `10_crlf.oem` | accept |
+| `10_bom.oem` | accept |
+| `10_lowercase_keywords.oem` | accept; note: keyword(s) in lower case were read as upper case |
+| `10_comments_between_data.oem` | accept; note: COMMENT line(s) ignored |
+| `10_trailing_blanks.oem` | accept |
+| `11_missing_keys.oem` | reject: Metadata is missing OBJECT_ID / TIME_SYSTEM |
+| `11_duplicate_times.oem` | reject: duplicate epoch |
+| `11_decreasing_times.oem` | reject: earlier than the previous state |
+| `12_useable_narrower.oem` | accept; slice starts at USEABLE_START_TIME; states outside not used |
+| `13_15day_4min.oem` | accept; default slice = first 2 h |
+| `13_over_5mb.oem` | reject: the limit is 5,242,880 bytes |
+| `14_xml.xml` | reject: KVN only |
+| `15_metres.oem` | reject: the values look like metres |
+| `16_past.oem` | accept; screen CANNOT_SCREEN (element sets after the screen time) |
+| `16_far_future.oem` | accept; screen CANNOT_SCREEN (element sets older than 14 days) |
+
+"Accept" means the file validates and a screen runs; the verdict then depends on the catalogue (a STALE ingestion
+stops every screen at the freshness gate). Results of the last run: `docs/real_oem_report.md`.
+
 ## 10. After the test
 
 - Click **Disconnect** (1.4).
