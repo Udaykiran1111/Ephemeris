@@ -160,8 +160,7 @@ computes a collision probability. The `/scope` page ("What Ephemeris is — and 
 
 ## What the owner still has to do
 
-00. **Logo and font.** If you want your own lettering, send the font name and its licence (OFL or similar can
-   be self-hosted) or an SVG of the corrected wordmark; `devloper/eplogo2.png` spells "EPEMERIS".
+00. **Deploy day.** Follow docs/DEPLOY_DAY.md; rebuild the seed that morning (the 2026-12-09 seed will be stale).
 
 0. **Open access decision.** The public build now defaults to open access (no accounts). To keep invitation-only
    accounts instead, set `AUTH_MODE=login` in `deploy/.env.production` and build with `VITE_AUTH_MODE=login`.

@@ -45,6 +45,10 @@ async def verify(url: str, manifest: dict) -> list[tuple[str, bool, str]]:
                   "plan_trajectories", "plan_screen_results", "plan_sweep_runs"):
             n = await v(f"SELECT count(*) FROM {t}")
             check(f"{t} empty", n == 0, f"{n} rows")
+        check("no account ids on alerts", await v(
+            "SELECT count(*) FROM alerts WHERE acknowledged_by IS NOT NULL OR closed_by IS NOT NULL") == 0)
+        check("scheduler not marked by an account", await v(
+            "SELECT count(*) FROM ingestion_scheduler WHERE updated_by IS DISTINCT FROM 'seed (make_seed.sh)'") == 0)
         check("no demo account", await v("SELECT count(*) FROM users WHERE username = ANY($1::text[])",
                                          list(production.DEMO_USERNAMES)) == 0)
         for t in ("entities_v2", "launch_plans", "launch_conjunctions"):

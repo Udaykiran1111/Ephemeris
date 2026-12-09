@@ -6,6 +6,24 @@ time (UTC), then carry on.
 
 Inputs come from [`testpack/`](../testpack/README.md). That table has the exact message for every file.
 
+## Preview the public version locally (one command)
+
+The public deployment runs in **open access** (no accounts). A plain `npm run dev` uses **owner login**, so to
+see what visitors see, start both servers in open mode:
+
+```
+cd frontend
+npm run start:open          # API on :8000 (AUTH_MODE=open, background jobs off) + web on http://127.0.0.1:5173
+```
+
+- **Expect:** no sign-in page, no "Disconnect"; top right reads "This browser only"; all five tabs (Global,
+  Alerts, Cases, Data & AI, Plan) work. Ctrl+C stops both.
+- It uses the database in your `.env`. Plan screens, sweeps and cases you make are stored in that database,
+  owned by this browser's random id. Personal alert marks need migration 015; without it, acknowledge/close
+  says it is not available (everything else works).
+- Other ports or a scratch database: `npm run start:open -- --api-port 8020 --web-port 4173 --env-file <file>`.
+- **Owner login (local only):** `npm run start:login` (same servers with `AUTH_MODE=login`), then section 1b.
+
 ---
 
 ## 0. Before you start
@@ -29,14 +47,28 @@ Inputs come from [`testpack/`](../testpack/README.md). That table has the exact 
 
 ---
 
-## 1. Sign in and sign out
+## 1. Open access (no sign-in)
+
+The public site has no accounts. Start with `npm run start:open` (top of this guide).
 
 | # | Do | Expect |
 |---|---|---|
-| 1.1 | Open the app without signing in and go to the workspace. | The globe loads. Top right shows **Analyst sign-in**. Top left reads "Public orbital data only". **No tab bar** (Global / Alerts / Cases / Data & AI / Plan) is shown. The Objects panel says "Sign in to use alerts, cases, the assistant and launch screening." |
-| 1.2 | Click **Analyst sign-in** and enter a wrong password. | "Invalid credentials". You stay on the sign-in page. |
-| 1.3 | Sign in with your analyst account **(writes one audit row)**. | You land in the workspace. Top right now shows **Disconnect**. |
-| 1.4 | At the very end of the test, click **Disconnect**. | You return to the home page. Opening the workspace again shows **Analyst sign-in** and no tab bar. The rail's alerts and assistant say "Sign in to view alerts." and "Sign in to use the assistant." |
+| 1.1 | Open the home page, then **Open the workspace**. | No sign-in page. The globe loads with the tab bar (Global / Alerts / Cases / Data & AI / Plan). Top right reads **This browser only** and a small **Developer** link; there is no "Disconnect". |
+| 1.2 | In DevTools > Application > Cookies, look at `127.0.0.1`. | One cookie, `eph_bid`: a random 22-character id, HttpOnly, 180 days. It identifies this browser only; it is not an account and holds no personal data. |
+| 1.3 | Save a Plan screen or open a case **(writes rows owned by this browser id)**. Reload. | The item is still listed. |
+| 1.4 | Open the same address in a private window (a different browser id). | The item from 1.3 is **not** listed there; shared data (globe, alerts) is the same. |
+| 1.5 | Clear this site's cookies and reload. | A new `eph_bid` is issued. Items saved under the old id are no longer visible from this browser (they stay in the database but cannot be reached from any browser; there is no recovery). Nothing is shared between visitors. |
+| 1.6 | Acknowledge an alert, then check it in the private window. | Your mark shows only in your browser; the other window still sees the alert unmarked. (Needs migration 015; without it the button says personal marks are not available.) |
+
+### 1b. Owner login (local only)
+
+Start with `npm run start:login`.
+
+| # | Do | Expect |
+|---|---|---|
+| 1b.1 | Open the workspace without signing in. | Top right shows **Analyst sign-in**; no tab bar. |
+| 1b.2 | Sign in with a wrong password, then with your analyst account **(writes one audit row)**. | "Invalid credentials", then the workspace with **Disconnect** at top right. |
+| 1b.3 | At the very end, click **Disconnect**. | Back on the home page; the workspace shows **Analyst sign-in** again. |
 
 ---
 

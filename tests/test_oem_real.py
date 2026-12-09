@@ -183,6 +183,52 @@ class SelfExclusion(unittest.TestCase):
         self.assertEqual((len(keep), info), (4, None))
 
 
+def _sat_rec(norad, mo=0.5, n_scale=1.0, name=None):
+    """Like synthetic_sat, with a chosen mean anomaly (rad) and mean-motion scale."""
+    from sgp4.api import WGS72, Satrec
+    from sgp4.exporter import export_tle
+    jd, fr = jday(EPOCH.year, EPOCH.month, EPOCH.day, EPOCH.hour, EPOCH.minute, EPOCH.second)
+    sat = Satrec()
+    sat.sgp4init(WGS72, "i", norad, jd + fr - 2433281.5, 0.0, 0.0, 0.0, 0.0001, 0.0, 0.9006, mo,
+                 15.22 * 2 * math.pi / 1440.0 * n_scale, 0.5)
+    l1, l2 = export_tle(sat)
+    return {"entity_id": norad, "norad_id": norad, "name": name or f"SYNTH-{norad}", "object_type": "payload",
+            "decay_date": None, "line1": l1, "line2": l2, "element_format": "TLE", "omm": None}
+
+
+class CoMovingExclusion(unittest.TestCase):
+    """B1: docked vehicles (within 1 km and 1 m/s of the matched object for the whole slice) are excluded."""
+
+    def slice_(self, seconds=3600, step=10):
+        from tests.test_provided_screen import trajectory_near
+        sat, _ = synthetic_sat()
+        return trajectory_near(sat, offset_km=0.0, seconds=seconds, step=step)
+
+    def test_docked_excluded_and_named_others_kept(self):
+        station = _sat_rec(99100, name="STATION")
+        docked = _sat_rec(99101, mo=0.5 + 0.4 / 6878.0, name="PROGRESS-TEST")     # ~0.4 km ahead, same orbit
+        same = _sat_rec(99102, name="DRAGON-TEST")                                  # identical elements
+        drifting = _sat_rec(99103, n_scale=1.0005, name="DEPLOYED-CUBESAT")         # starts together, separates
+        far = _sat_rec(99104, mo=1.5, name="FAR")
+        cat = [station, docked, same, drifting, far]
+        keep, info = self_exclusion(cat, None, 99100, trajectory=self.slice_())
+        self.assertEqual(sorted(r["norad_id"] for r in keep), [99103, 99104])
+        self.assertIn("Excluded, co-moving with STATION: ", info["statement"])
+        self.assertIn("PROGRESS-TEST (99101)", info["statement"])
+        self.assertIn("DRAGON-TEST (99102)", info["statement"])
+        self.assertNotIn("CUBESAT", info["statement"])
+        self.assertEqual({o["reason"] for o in info["objects"] if o["norad_id"] in (99101, 99102)},
+                         {"co-moving with STATION"})
+
+    def test_without_trajectory_or_match_nothing_extra(self):
+        cat = [_sat_rec(99100, name="STATION"), _sat_rec(99102, name="DRAGON-TEST")]
+        keep, info = self_exclusion(cat, None, 99100)
+        self.assertEqual([r["norad_id"] for r in keep], [99102])
+        self.assertNotIn("co-moving", info["statement"])
+        keep, info = self_exclusion(cat, None, 12345, trajectory=self.slice_())
+        self.assertEqual((len(keep), info), (2, None))
+
+
 class PastDated(unittest.TestCase):
     def test_past_dated_oem_fails_freshness_honestly(self):
         sat, rec = synthetic_sat()

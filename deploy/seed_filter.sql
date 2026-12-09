@@ -28,6 +28,9 @@ ALTER TABLE plan_trajectories ENABLE TRIGGER USER;
 
 -- 4. Synthetic / test alerts (migration 005 marked them).
 DELETE FROM alerts WHERE suppressed_reason = 'synthetic_test_data';
+-- No account names leave the laptop: alert marks by the owner's accounts are cleared (S5 B3).
+UPDATE alerts SET acknowledged_by = NULL WHERE acknowledged_by IS NOT NULL;
+UPDATE alerts SET closed_by = NULL WHERE closed_by IS NOT NULL;
 
 -- 5. Legacy tables no code reads (not created by any migration).
 DROP TABLE IF EXISTS launch_conjunctions, launch_plans, entities_v2;

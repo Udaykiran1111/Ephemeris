@@ -221,7 +221,7 @@ deploy/make_seed.sh --from-db ephemeris
 #   reads the live DB with pg_dump only; builds and drops a temporary database; prints the new file name
 ls -t deploy/seed/*.dump | head -1                     # e.g. deploy/seed/ephemeris_seed_20261215T0800Z.dump
 deploy/verify_seed.sh deploy/seed/ephemeris_seed_20261215T0800Z.dump
-#   must end with "30/30 checks passed": no Space-Track rows, no users (no alice), no cases or audit rows,
+#   must end with "32/32 checks passed": no Space-Track rows, no users (no alice), no cases or audit rows,
 #   counts equal to the manifest. Stop if anything else is printed.
 ```
 
@@ -336,7 +336,7 @@ SEED=deploy/seed/ephemeris_seed_20261206T1015Z.dump
 dc exec -T db pg_restore -U ephemeris -d ephemeris --no-owner --exit-on-error < $SEED
 dc run --rm -v /opt/ephemeris/deploy/seed:/seed:ro migrate sh -c \
   "python -m deploy.verify_seed --database-url \"\$DATABASE_URL\" --manifest /seed/$(basename $SEED).manifest.json"
-#   must end with "[verify_seed] 30/30 checks passed" (it also brings the schema to the newest migration)
+#   must end with "[verify_seed] 32/32 checks passed" (it also brings the schema to the newest migration)
 dc up -d                                   # migrate (nothing left to do), api, scheduler, web
 dc ps                                      # api "healthy", web "running"; migrate "exited (0)"
 curl -fsS https://ephemeris.example.org/api/health

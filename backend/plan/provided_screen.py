@@ -128,13 +128,57 @@ def sampling_summary(trajectory: ProvidedTrajectory) -> dict:
     }
 
 
-def self_exclusion(catalog: list[dict], object_id: str | None, comment_norad: int | None = None) -> tuple[list[dict], dict | None]:
+def co_moving_with(primary: dict, candidates: list[dict], epoch: datetime, t_sec: list[float]) -> list[dict]:
+    """Catalogue objects that stay within 1 km and 1 m/s of `primary` for the WHOLE slice (the existing rule,
+    backend.alerting.assemblies.is_co_moving). Both sides are propagated with SGP4 from their element sets, so the
+    comparison is like for like (the OEM-versus-SGP4 difference does not enter). Objects that do not propagate are
+    never excluded."""
+    import numpy as np
+    from sgp4.api import SatrecArray, jday
+    from backend.alerting.assemblies import CO_MOVING_MAX_SEPARATION_KM, is_co_moving
+    from backend.elements import satrec_from_record
+    if not t_sec:
+        return []
+    jd0, fr0 = jday(epoch.year, epoch.month, epoch.day, epoch.hour, epoch.minute, epoch.second + epoch.microsecond / 1e6)
+    fr = fr0 + np.asarray(t_sec, dtype=float) / 86400.0
+    jd = np.full_like(fr, jd0)
+    try:
+        sat0 = satrec_from_record(primary)
+    except Exception:
+        return []
+    e0, r0, v0 = SatrecArray([sat0]).sgp4(jd, fr)
+    if e0.any():
+        return []
+    recs, sats = [], []
+    for rec in candidates:
+        try:
+            sats.append(satrec_from_record(rec)); recs.append(rec)
+        except Exception:
+            continue
+    if not sats:
+        return []
+    e1, r1, _ = SatrecArray(sats).sgp4(jd[:1], fr[:1])                      # quick test at the first time
+    near = [i for i in range(len(sats)) if e1[i, 0] == 0
+            and np.linalg.norm(r1[i, 0] - r0[0, 0]) <= CO_MOVING_MAX_SEPARATION_KM]
+    out = []
+    for i in near:
+        e, r, v = SatrecArray([sats[i]]).sgp4(jd, fr)
+        if e.any():
+            continue
+        if is_co_moving(np.linalg.norm(r[0] - r0[0], axis=1), np.linalg.norm(v[0] - v0[0], axis=1)):
+            out.append(recs[i])
+    return out
+
+
+def self_exclusion(catalog: list[dict], object_id: str | None, comment_norad: int | None = None,
+                   trajectory: ProvidedTrajectory | None = None) -> tuple[list[dict], dict | None]:
     """Remove the screened object itself from the catalogue (it would 'conjunct' with its own track).
 
     Matched by the OEM OBJECT_ID against each object's international designator (OMM OBJECT_ID or TLE line 1),
     or by a NORAD id named in an OEM COMMENT. For a crewed station, the catalogued modules of the same assembly
     (backend.alerting.assemblies registry) are excluded too. Every exclusion is listed; nothing else is removed.
-    Docked visiting vehicles are NOT excluded by this rule (they are separate catalogue objects)."""
+    With `trajectory`, objects co-moving with the matched object for the whole slice (docked visiting vehicles:
+    within 1 km and 1 m/s throughout) are excluded too and named; nothing else is excluded."""
     from backend.alerting.assemblies import STATION_ASSEMBLIES
     from backend.elements import international_designator
     from backend.plan.oem import normalize_designator
@@ -155,6 +199,12 @@ def self_exclusion(catalog: list[dict], object_id: str | None, comment_norad: in
     by_norad = {r["norad_id"]: r for r in catalog}
     module_rows = [by_norad[n] for n in sorted(members) if n in by_norad]
     excluded = ids | {r["norad_id"] for r in module_rows}
+    comoving_rows: list[dict] = []
+    if trajectory is not None:
+        epoch = trajectory.reference_epoch_utc.astimezone(timezone.utc)
+        comoving_rows = co_moving_with(matched[0], [r for r in catalog if r["norad_id"] not in excluded],
+                                       epoch, [p.t_sec for p in trajectory.points])
+        excluded |= {r["norad_id"] for r in comoving_rows}
     keep = [r for r in catalog if r["norad_id"] not in excluded]
     how = f"OEM OBJECT_ID {object_id}" if want else f"NORAD {comment_norad} named in an OEM COMMENT"
     first = matched[0]
@@ -163,10 +213,17 @@ def self_exclusion(catalog: list[dict], object_id: str | None, comment_norad: in
     if module_rows:
         statement += (f" Also excluded, same {assembly} assembly (registry): "
                       + ", ".join(f"{r.get('name') or '?'} ({r['norad_id']})" for r in module_rows) + ".")
+    first_name = first.get("name") or f"NORAD {first['norad_id']}"
+    if comoving_rows:
+        statement += (f" Excluded, co-moving with {first_name}: "
+                      + ", ".join(f"{r.get('name') or '?'} ({r['norad_id']})" for r in comoving_rows)
+                      + " (within 1 km and 1 m/s for the whole screened slice).")
     return keep, {"statement": statement, "norad_ids": sorted(excluded), "matched_by": how,
                   "objects": [{"norad_id": r["norad_id"], "name": r.get("name"),
                                "reason": "screened object" if r["norad_id"] in ids else f"same {assembly} assembly"}
-                              for r in matched + module_rows]}
+                              for r in matched + module_rows]
+                             + [{"norad_id": r["norad_id"], "name": r.get("name"), "reason": f"co-moving with {first_name}"}
+                                for r in comoving_rows]}
 
 
 def exclude_decayed(catalog: list[dict], at: datetime) -> tuple[list[dict], int]:

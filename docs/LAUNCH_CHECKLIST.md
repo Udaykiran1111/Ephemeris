@@ -7,7 +7,7 @@ Tick every line before sharing the address. "VM" lines run on the VM in `/opt/ep
 
 - [ ] Full test suite passes and `npm run build` passes on the release commit; the release is tagged.
 - [ ] `deploy/smoke_test.sh` passed on the laptop rehearsal (`deploy/rehearsal.md`).
-- [ ] Seed built with `deploy/make_seed.sh` and `deploy/verify_seed.sh` → 30/30.
+- [ ] Seed built with `deploy/make_seed.sh` and `deploy/verify_seed.sh` → 32/32.
 - [ ] Age key pair made; private key in the password manager **and** one other safe place.
 
 ## Infrastructure

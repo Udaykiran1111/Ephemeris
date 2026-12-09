@@ -781,7 +781,8 @@ async def create_screen(body: ScreenRequest, response: Response, authorization: 
         excluded = None
         if sliced is not None:
             from backend.plan.provided_screen import self_exclusion
-            catalog, excluded = self_exclusion(catalog, meta.get("OBJECT_ID"), meta.get("COMMENT_NORAD_ID"))
+            catalog, excluded = self_exclusion(catalog, meta.get("OBJECT_ID"), meta.get("COMMENT_NORAD_ID"),
+                                               trajectory=trajectory)
         name = meta.get("OBJECT_NAME") or "provided-trajectory"
         result = await _v1_screen(trajectory, catalog, ingestion, name=name, feeds=feeds, no_elements=no_elements,
                                   user=_actor(authorization))
