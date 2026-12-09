@@ -57,7 +57,7 @@ export default function Developer() {
     <div className="min-h-screen bg-black text-white antialiased" style={{ fontFamily: "var(--font-ui)" }}>
       <header className="mx-auto flex max-w-3xl items-center justify-between px-6 pt-8 sm:px-8">
         <Link to="/" aria-label="Ephemeris home" className="rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white">
-          <BrandMark size={22} withWordmark />
+          <BrandMark height={15} />
         </Link>
         <Link to="/" className="text-[13px] text-white/50 hover:text-white focus-visible:text-white">&larr; Back home</Link>
       </header>

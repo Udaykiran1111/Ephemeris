@@ -132,7 +132,8 @@ export default function StatusFooter({ variant = "bar" }: { variant?: "bar" | "o
         Public catalogue data (CelesTrak TLE/OMM) · screening, not operational ·{" "}
         <Link to="/scope" className="hover:text-white underline-offset-2 hover:underline">What this is and isn't</Link> ·{" "}
         <Link to="/terms" className="hover:text-white underline-offset-2 hover:underline">Terms</Link> ·{" "}
-        <Link to="/privacy" className="hover:text-white underline-offset-2 hover:underline">Privacy</Link>
+        <Link to="/privacy" className="hover:text-white underline-offset-2 hover:underline">Privacy</Link> ·{" "}
+        <Link to="/developer" className="hover:text-white underline-offset-2 hover:underline">Developer</Link>
       </div>
     </footer>
   );

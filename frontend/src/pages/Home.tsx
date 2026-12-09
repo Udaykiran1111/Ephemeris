@@ -89,12 +89,13 @@ export default function Home() {
     <div className={`lp-root${prefersReducedMotion() ? " lp-root--still" : ""}`}>
       <nav className="lp-bar" aria-label="Main">
         <Link to="/" className="lp-brand" aria-label="Ephemeris home">
-          <BrandMark size={24} withWordmark />
+          <BrandMark height={17} />
         </Link>
         <div className="lp-bar__links">
           {showNews && <a href="#news">News</a>}
           {launches.length > 0 && <a href="#launches">Launches</a>}
-          <a href="#access">Request access</a>
+          <Link to="/developer">Developer</Link>
+          {OPEN_ACCESS ? <Link to="/app">Open the workspace</Link> : <a href="#access">Request access</a>}
         </div>
       </nav>
 
@@ -111,7 +112,9 @@ export default function Home() {
           </p>
           <div className="lp-actions">
             <Link to="/explore" className="lp-btn">Open the live globe</Link>
-            <a href="#access" className="lp-btn lp-btn--ghost">Request access</a>
+            {OPEN_ACCESS
+              ? <Link to="/app" className="lp-btn lp-btn--ghost">Open the workspace</Link>
+              : <a href="#access" className="lp-btn lp-btn--ghost">Request access</a>}
           </div>
           <p className="lp-note">
             A planning pre-check on public TLE data: not operational, no collision probability, not for

@@ -8,7 +8,7 @@ export default defineConfig({
     proxy: {
       // All /api/* requests → backend (removes hardcoded port from frontend code)
       "/api": {
-        target: "http://127.0.0.1:8000",
+        target: `http://127.0.0.1:${process.env.EPHEMERIS_API_PORT || "8000"}`, // start-local.cjs sets it
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/api/, ""),
       },

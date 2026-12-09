@@ -89,7 +89,9 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
   const [ingestionError, setIngestionError] = useState(false);
 
   const [minSeverity, setMinSeverity] = useState<AlertSeverity>("high");
-  const [range, setRange] = useState<AlertRange>("14d");
+  const [range, setRangeState] = useState<AlertRange>("14d");
+  const [rangeTouched, setRangeTouched] = useState(false);
+  const setRange = (r: AlertRange) => { setRangeTouched(true); setRangeState(r); };
   const [monitor, setMonitor] = useState<AlertMonitorStatus | null>(null);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("active");
   const [includeSuppressed, setIncludeSuppressed] = useState(false);
@@ -130,6 +132,15 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
   useEffect(() => {
     loadMonitor();
   }, [loadMonitor]);
+
+  // Monitors off: the last-14-days list would be empty, so open on the newest period that has alerts
+  // (90 days, else all time). The banner and the "historical" line say these are not current.
+  const newestAt = monitor?.newest_alert_at ? Date.parse(monitor.newest_alert_at) : null;
+  useEffect(() => {
+    if (rangeTouched || !monitor?.inactive || newestAt == null) return;
+    const ageH = (Date.now() - newestAt) / 3.6e6;
+    if (ageH > ALERT_RANGE_HOURS["14d"]) setRangeState(ageH > ALERT_RANGE_HOURS["90d"] ? "all" : "90d");
+  }, [monitor, newestAt, rangeTouched]);
 
   const loadIngestion = useCallback(async () => {
     try {
@@ -270,6 +281,11 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
         <div className="mb-3 p-2 border border-amber-400/40 bg-amber-400/[0.08] text-amber-100 rounded-sm" role="alert">
           <div className="font-bold uppercase tracking-wider text-[10px] text-amber-200">▲ Alert monitors inactive</div>
           <div className="mt-0.5 text-[11px]">{monitor.message}</div>
+          {monitor.newest_alert_at && (
+            <div className="mt-0.5 text-[11px] font-semibold">
+              Showing historical alerts (newest {monitor.newest_alert_at.slice(0, 10)}, {ago(monitor.newest_alert_at)}); they are not current.
+            </div>
+          )}
           <div className="mt-0.5 text-[10px] text-amber-200/70">
             Newest alert in the database: {monitor.newest_alert_at ? monitor.newest_alert_at.slice(0, 16).replace("T", " ") + " UTC" : "none"} ·
             monitors {monitor.monitors_running ? "running" : "not running"} in this API process
@@ -493,7 +509,7 @@ export default function AlertsPanel({ onAlertClick }: AlertsPanelProps) {
                         </>
                       )}
                       <span className="text-gray-400"> · {metricText(a)}</span>
-                      <span className="text-gray-500"> · {new Date(a.created_at).toLocaleString()}</span>
+                      <span className="text-gray-500 tabular-nums"> · {a.created_at.slice(0, 16).replace("T", " ")} UTC ({ago(a.created_at)})</span>
                     </div>
 
                     {a.severity_reason && <div className="mt-0.5 text-[10px] text-gray-400">{a.severity_reason}</div>}

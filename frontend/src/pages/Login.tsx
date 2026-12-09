@@ -33,7 +33,7 @@ export default function Login() {
 
   return <main className="login-page">
     <div className="login-page__veil" />
-    <Link to="/" aria-label="Return to Ephemeris home" className="login-brand"><BrandMark size={30} withWordmark /></Link>
+    <Link to="/" aria-label="Return to Ephemeris home" className="login-brand"><BrandMark height={22} /></Link>
     <section className="login-card">
       <p className="home-eyebrow">Secure workspace</p>
       <h1>REQUEST ACCESS</h1>

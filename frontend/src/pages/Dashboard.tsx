@@ -454,7 +454,7 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
         {/* Top-left: own mark and data-scope label */}
         <div className="absolute left-6 top-5 z-30 flex items-center gap-3 select-none">
           <Link to="/" className="flex items-center gap-2 hover:opacity-85" aria-label="Ephemeris home">
-            <BrandMark size={18} withWordmark />
+            <BrandMark height={13} />
           </Link>
           <span className="text-[9.5px] uppercase tracking-[0.18em] text-emerald-400/80">Public orbital data only</span>
         </div>
@@ -487,7 +487,8 @@ export default function Dashboard({ isGuest: propIsGuest }: { isGuest?: boolean 
         )}
 
         {/* Top-right: session */}
-        <div className="absolute right-6 top-5 z-30">
+        <div className="absolute right-6 top-5 z-30 flex items-center gap-4">
+          <Link to="/developer" className="text-[11px] uppercase tracking-widest text-gray-500 hover:text-white">Developer</Link>
           {OPEN_ACCESS ? (
             <Link to="/privacy" className="text-[11px] uppercase tracking-widest text-gray-400 hover:text-white"
                   title="No account: your saved items are kept for this browser only">

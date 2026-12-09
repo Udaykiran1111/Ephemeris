@@ -9,7 +9,7 @@ export default function StubPage({ title, children }: { title: string; children:
         <Link to="/" className="mb-10 flex items-center gap-2 w-fit" aria-label="Ephemeris home">
           
 
-          <BrandMark size={22} withWordmark />
+          <BrandMark height={15} />
         </Link>
         <Link to="/" className="text-muted text-sm hover:text-white">&larr; Back home</Link>
         <h1 className="text-3xl font-bold mt-6 mb-6">{title}</h1>

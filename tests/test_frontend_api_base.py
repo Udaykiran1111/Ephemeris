@@ -24,7 +24,8 @@ class ApiBase(unittest.TestCase):
     def test_dev_proxy_forwards_api_to_the_local_api(self):
         cfg = (ROOT / "frontend" / "vite.config.ts").read_text(encoding="utf-8")
         self.assertIn('"/api"', cfg)
-        self.assertIn('target: "http://127.0.0.1:8000"', cfg)
+        # default 8000; scripts/start-local.cjs may pass another port (S5 A2)
+        self.assertIn('target: `http://127.0.0.1:${process.env.EPHEMERIS_API_PORT || "8000"}`', cfg)
         self.assertIn("path.replace(/^\/api/, \"\")", cfg)
 
     def test_no_committed_env_sets_a_production_api_url(self):
