@@ -1,5 +1,11 @@
 # Ephemeris
 
+## Demo
+
+[![Ephemeris demo: click for the silent video](docs/demo/ephemeris_demo_poster.png)](docs/demo/ephemeris_demo.mp4)
+
+A silent screen recording of a local run, about 45 seconds. How to re-record: [docs/demo/README.md](docs/demo/README.md).
+
 Orbital-awareness research prototype: a FastAPI API (`backend/`), a staged CelesTrak ingestion pipeline
 and scheduler (`pipeline/`), and a React + three.js frontend (`frontend/`). Not for safety-of-life use.
 
