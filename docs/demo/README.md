@@ -1,6 +1,6 @@
 # Demo video
 
-Silent 1280x720 recording of a local open-access run.
+Silent 1280x720 recording of a local open-access run, with explanation cards and two-line captions.
 
 | File | What it is |
 |---|---|
