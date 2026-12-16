@@ -28,7 +28,7 @@ Done 2026-11-27 on branch `remediation/audit-2026-11`. Scope: PLAN_AND_STATE § 
   - tabular numbers; pure-black backgrounds; the glass surface;
   - and, when `dist` exists, the built bundle carries `inter-latin-wght-normal*.woff2` and no Google Fonts URL.
 - Full suite **541/541** (`ENABLE_BACKGROUND_JOBS=false SEED_DEMO_DATA=false`); frontend build OK (type check + checks).
-- **`docs/perf_budget.md` still passes** (`tests/test_landing_budget.py`, against this build):
+- **`docs/internal/perf_budget.md` still passes** (`tests/test_landing_budget.py`, against this build):
 
 | Item | Budget | Now |
 |---|---|---|

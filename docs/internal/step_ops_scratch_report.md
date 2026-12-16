@@ -97,7 +97,7 @@ cores: 1-h sweep ≈ 30 s, 4-h ≈ 70 s with 2 workers; the V1 test file ≈ 125
 debris groups 74–1,157 per run (daily); `planet` 11; the 15 launch feeds 272 per run (45 runs) ≈ 1.4k rows/day.
 Observed total over the last 10 days: 310,057 rows = **31k rows/day** (laptop, with gaps and the 12-03 outage).
 An always-on VM runs `active` up to 8×/day; new epochs are bounded by what CelesTrak publishes, so the upper
-estimate is ≈ 60k rows/day (includes the republished duplicate sets, docs/iss_duplicate_element_sets.md).
+estimate is ≈ 60k rows/day (includes the republished duplicate sets, docs/internal/iss_duplicate_element_sets.md).
 
 **Cost per OMM row:** 1,246 B (row + TOAST) + ≈ 93 B indexes ≈ 1.34 KB. `raw_payload` is 545 B of it and is
 byte-identical to `omm` in all 380,344 OMM rows; nothing reads it.

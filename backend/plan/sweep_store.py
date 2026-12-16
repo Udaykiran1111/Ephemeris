@@ -1,5 +1,5 @@
 """
-Persistence of Plan V2 sweeps (step B6, migration 011; design: docs/plan_v2_b6_persistence.md).
+Persistence of Plan V2 sweeps (step B6, migration 011; design: docs/internal/plan_v2_b6_persistence.md).
 
 * One row per finished sweep job; the summary is gzip-compressed JSON (summary_gzip).
 * Visible only to the user who started it (owner_user_id); an owner-scope sweep is never returned in

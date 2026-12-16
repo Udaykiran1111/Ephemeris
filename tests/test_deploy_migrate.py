@@ -1,5 +1,5 @@
 """deploy/migrate.py: order, idempotence, baseline for a restored seed, refusals. Offline (fake connection).
-The real runs (empty DB -> 001..014, live-shaped schema at 012 -> 014) are in docs/PLAN_AND_STATE.md item 2."""
+The real runs (empty DB -> 001..014, live-shaped schema at 012 -> 014) are in docs/internal/PLAN_AND_STATE.md item 2."""
 import asyncio
 import re
 import unittest

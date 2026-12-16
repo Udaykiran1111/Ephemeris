@@ -1,7 +1,7 @@
 """
 Provided Trajectory V2: launch-relative, Earth-fixed input (Plan V2, Step B1).
 
-Design: docs/plan_v2_design.md section 1. V1 (`ProvidedTrajectory`, TEME, locked launch
+Design: docs/internal/plan_v2_design.md section 1. V1 (`ProvidedTrajectory`, TEME, locked launch
 time) is unchanged; V2 is a separate format recognised by its `format` field.
 
 A V2 file describes the vehicle relative to the rotating Earth (ITRF), with time counted

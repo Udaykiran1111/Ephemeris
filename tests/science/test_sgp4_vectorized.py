@@ -3,7 +3,7 @@
 Deterministic: fixed TLEs and a fixed UTC instant; no DB, network or wall clock.
 Checks that the repo's scalar and vectorized wrappers return exactly what the
 installed sgp4 library returns. This is wrapper consistency, NOT an independent
-accuracy oracle (see arectretrue/PHASE2B_SCIENTIFIC_VALIDATION.md section 4).
+accuracy oracle (see docs/internal/audit_2026-11/PHASE2B_SCIENTIFIC_VALIDATION.md section 4).
 """
 import unittest
 from datetime import datetime, timezone

@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = {n: (ROOT / "docs" / n).read_text(encoding="utf-8")
+INTERNAL = ("RUNBOOK.md", "LAUNCH_CHECKLIST.md", "MONITORING.md")
+DOCS = {n: (ROOT / "docs" / ("internal" if n in INTERNAL else "") / n).read_text(encoding="utf-8")
         for n in ("DEPLOY_ORACLE.md", "RUNBOOK.md", "LAUNCH_CHECKLIST.md", "MONITORING.md")}
 RUNTIME = ("deploy/.env.production", "deploy/seed", "deploy/backups", "deploy/rclone")   # made on the VM, not in git
 

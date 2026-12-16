@@ -9,7 +9,6 @@ application or the test suite, and nothing here should be executed.**
 | `tmp_2026/DESTRUCTIVE_do_not_run/` | Scripts that **write to or delete from the database, run migrations, or start FastAPI with background jobs**. Kept only as a record of what was done to the DB. |
 | `root_2026/` | Loose scripts/outputs formerly at the repository root. |
 | `ingestion_v2/` | Unused `entities_v2` migration/ingestion one-offs. |
-| `ephemeris_report_bundle_2026-11-18/` | Portable copy of `arectretrue/` (which remains the source of truth). |
 
 Per-file classification and reasons: [`docs/tmp_classification.md`](../docs/tmp_classification.md).
 Exact move ledger: [`docs/moves_step2.tsv`](../docs/moves_step2.tsv).

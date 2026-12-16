@@ -16,7 +16,7 @@ import { OBJECT_COLORS, WHITE_DOT_OUTLINE } from "../lib/objectColors";
 /**
  * Landing-page hero globe (Step 12): our own live globe, real positions from the API.
  *
- * Performance budget (docs/perf_budget.md):
+ * Performance budget (docs/internal/perf_budget.md):
  *  - positions: one /entities/positions/compact request per POLL_MS (30 s), only while the hero is on
  *    screen AND the tab is visible (~113 KB gzip for 16.6k objects); it reads the server-warmed cache
  *    key (active, 20 000) — 5 000 on narrow screens;

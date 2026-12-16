@@ -8,7 +8,7 @@ alias dc='docker compose -f /opt/ephemeris/deploy/docker-compose.prod.yml --env-
 cd /opt/ephemeris
 ```
 
-First installation: [DEPLOY_ORACLE.md](DEPLOY_ORACLE.md). Secrets never go into chat, tickets, git or logs.
+First installation: [DEPLOY_ORACLE.md](../DEPLOY_ORACLE.md). Secrets never go into chat, tickets, git or logs.
 
 ---
 
@@ -89,7 +89,7 @@ When the VM is gone (reclaimed, deleted, disk lost) or a fresh host is wanted. N
 `deploy/.env.production` (password manager), the age private key, and either the object-storage backups or the
 seed file.
 
-1. Create the VM, network, DNS and Docker exactly as in [DEPLOY_ORACLE.md](DEPLOY_ORACLE.md) steps 1–6.
+1. Create the VM, network, DNS and Docker exactly as in [DEPLOY_ORACLE.md](../DEPLOY_ORACLE.md) steps 1–6.
    If the public IP changed, update the DNS A record first and wait until `dig +short $DOMAIN` shows it.
 2. `sudo git clone <repo> /opt/ephemeris && sudo chown -R ubuntu: /opt/ephemeris`, check out the release tag.
 3. Put `deploy/.env.production` back (`chmod 600`), and `deploy/rclone/rclone.conf` (`chmod 600`) if backups are
@@ -164,7 +164,7 @@ dc exec db psql -U ephemeris -d ephemeris -c "UPDATE ingestion_scheduler SET hal
 ```
 
 - Watch the next tick: `dc logs -f scheduler` (Ctrl-C to leave). A stuck "running" row is handled by
-  `dc exec api python -m pipeline.scheduler --recover-stuck` (dry run; add `--apply`); see docs/scheduler.md.
+  `dc exec api python -m pipeline.scheduler --recover-stuck` (dry run; add `--apply`); see docs/internal/scheduler.md.
 
 To stop ingestion completely: set `EPHEMERIS_SCHEDULER_ENABLED=false` and run `dc up -d scheduler`.
 

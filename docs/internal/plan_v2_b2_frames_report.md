@@ -14,7 +14,7 @@ venv\Scripts\python.exe -m tools.plan_v2.validate_frames --out logs/planv2_b2_fr
 
 **Input data:** random inputs use a fixed seed (20261126). The synthetic ascent is the labelled kinematic generator in `tests/fixtures/synthetic_ascent.py`, **not a real vehicle**.
 
-**Tolerances:** those of `docs/plan_v2_design.md` § 2.4, namely position ≤ 1 m and velocity ≤ 1 mm/s against the references, and ≤ 1 mm for round trips.
+**Tolerances:** those of `docs/internal/plan_v2_design.md` § 2.4, namely position ≤ 1 m and velocity ≤ 1 mm/s against the references, and ≤ 1 mm for round trips.
 
 ## 1. Every validation result
 
@@ -101,7 +101,7 @@ The design doc has been corrected (§ 2.3, § 2.5, the result example, D1 row). 
 | `tests/test_plan_v2_frames.py` | 21 tests asserting the tolerances. The astropy checks skip with a visible reason if astropy is absent. |
 | `requirements-dev.txt` | `astropy==8.0.3`, `astropy-iers-data==0.2026.11.23.0.35.53` (test-only; not in `requirements.txt`, which a test enforces) |
 | `tests/fixtures/synthetic_ascent.py` | smootherstep profile + `make_profile` (finding 3) |
-| `docs/plan_v2_design.md` | no-EOP wording corrected (§ 2) |
+| `docs/internal/plan_v2_design.md` | no-EOP wording corrected (§ 2) |
 
 Not built (B3 onward): the conversion is not yet used by any endpoint or screen.
 

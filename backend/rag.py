@@ -262,7 +262,7 @@ def filter_relevant(results: dict, max_distance: float) -> list[dict]:
 
 
 # ─── Hybrid relevance (Step 13) ──────────────────────────────────────────────
-# Offline evaluation (tests/data/assistant_eval.json, docs/step13_rag_eval.md) showed that embedding
+# Offline evaluation (tests/data/assistant_eval.json, docs/internal/step13_rag_eval.md) showed that embedding
 # distance alone cannot separate answerable from unanswerable questions on this corpus: correct records
 # sat at 0.385-0.618, while "Did North Korea test an anti-satellite weapon in 2015?" (no such record) was
 # 0.399 from the Nudol record. A record is therefore accepted only with lexical evidence:

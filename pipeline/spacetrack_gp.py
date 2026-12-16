@@ -1,6 +1,6 @@
 """Space-Track GP merge into tle_history (Step 15). OFFLINE-BUILT: never run against live data yet.
 
-Merge rules (docs/step14_spacetrack_plan.md section 2.3):
+Merge rules (docs/internal/step14_spacetrack_plan.md section 2.3):
   1. Newest epoch wins: nothing to do here; the usable "latest" is the newest-epoch row whatever its source.
   2. Same object + same epoch already stored  -> keep the existing row (never overwrite, never delete);
      count duplicate_same_epoch; if the mean elements differ beyond rounding, also count

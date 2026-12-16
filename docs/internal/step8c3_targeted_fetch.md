@@ -1,7 +1,7 @@
 # Step 8c-3 — Targeted element-set fetch for the screening blockers
 
 Date: 2026-11-24. Owner-approved: one request per group for the groups covering the 77 blockers in
-`docs/step8c2_satcat_refresh.md`. 14-day rule unchanged; nothing excluded.
+`docs/internal/step8c2_satcat_refresh.md`. 14-day rule unchanged; nothing excluded.
 
 ## Requests (4; OMM pipeline, User-Agent `Ephemeris/0.3 (orbital-awareness research prototype; python-httpx)`,
 no retry, no cache fallback; `python -m pipeline.run --group <g>`)

@@ -2,7 +2,7 @@
 
 Run 2026-11-25 against the live database through the **offline resolver only**
 (`backend.assistant._ask_mock`), inside a read-only transaction, embedding model from the local cache.
-No language-model provider was called. Numbers: `docs/step13_rag_eval.json`; re-run with
+No language-model provider was called. Numbers: `docs/internal/step13_rag_eval.json`; re-run with
 `python -m backend.assistant_eval [--set tests/data/assistant_eval_holdout.json]`.
 
 ## 1. What is indexed

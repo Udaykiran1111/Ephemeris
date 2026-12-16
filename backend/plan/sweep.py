@@ -1,5 +1,5 @@
 """
-Plan V2 window sweep engine (Step B5). Design: docs/plan_v2_design.md section 3.
+Plan V2 window sweep engine (Step B5). Design: docs/internal/plan_v2_design.md section 3.
 
 For a Provided Trajectory V2 and a liftoff window [W0, W1] (W1 may equal W0: a single liftoff),
 every liftoff second L = W0 + k (k = 0..K) is screened.

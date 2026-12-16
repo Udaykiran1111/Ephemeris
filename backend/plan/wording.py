@@ -4,7 +4,7 @@ exports and the frontend via GET /plan/wording). Do not copy these strings elsew
 """
 from __future__ import annotations
 
-# docs/step14_spacetrack_plan.md section 4, unchanged.
+# docs/internal/step14_spacetrack_plan.md section 4, unchanged.
 CONJUNCTION_ASSESSMENT_WARNING = (
     "Not for conjunction assessment. Ephemeris screens against public general-perturbations element sets "
     "(TLE/OMM). Their accuracy is not sufficient for conjunction assessment or collision-avoidance decisions. "

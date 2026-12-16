@@ -145,7 +145,7 @@ class EvaluationSet(unittest.TestCase):
 
     def test_recorded_before_after_results(self):
         """The committed evaluation reports must keep matching the documented numbers."""
-        root = EVAL_FILE.parents[2] / "docs" / "step13_rag_eval.json"
+        root = EVAL_FILE.parents[2] / "docs" / "internal" / "step13_rag_eval.json"
         rep = json.loads(root.read_text(encoding="utf-8"))
         self.assertEqual(rep["main"]["before"]["correct"], 16)
         self.assertEqual(rep["main"]["after"]["correct"], 25)

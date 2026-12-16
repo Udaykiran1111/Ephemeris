@@ -23,7 +23,7 @@ Status (2026-11-27): **on**. Migration 008 applied; registered with Windows Task
 - Visible state: `GET /ingestion/scheduler`; footer shows "Scheduler off (kill switch)" / "on · next active
   HH:MM UTC" / "halted".
 
-## Per-launch feeds (Step 17, `docs/step17_launch_fetch.md`)
+## Per-launch feeds (Step 17, `docs/internal/step17_launch_fetch.md`)
 | job | how often | request |
 |---|---|---|
 | `intdes:<yyyy-nnn>` (15 launches, fixed order, 1999-025 last) | once per 72 h each | `gp.php?INTDES=<yyyy-nnn>&FORMAT=json` |

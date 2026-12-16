@@ -31,7 +31,7 @@ PRODUCER = "Ephemeris synthetic ascent generator — not a real vehicle"
 MU_KM3_S2 = 398600.4418
 OMEGA_EARTH = 7.292115146706979e-5
 
-# Default site: the example coordinates used in docs/plan_v2_design.md (Cape Canaveral area).
+# Default site: the example coordinates used in docs/internal/plan_v2_design.md (Cape Canaveral area).
 DEFAULT_SITE = {"lat_deg": 28.5618, "lon_deg": -80.5772, "alt_m": 3.0}
 
 

@@ -1,6 +1,6 @@
 /**
  * Plan V2 window strip: pure logic (no React, no DOM), so it can be checked without a browser.
- * Design: docs/plan_v2_design.md section 6.1.
+ * Design: docs/internal/plan_v2_design.md section 6.1.
  *
  *   Tier A  < 10 km          dense cross-hatch
  *   Tier B  10–25 km         diagonal hatch

@@ -6,7 +6,7 @@
 # Starts a throwaway Postgres container (the production db image) on its own network, restores the backup into it
 # with the tools image (sha256 check, age decrypt, pg_restore), runs the migration runner's status, compares row
 # counts with the backup's .json manifest, prints the timings, then removes the container and network.
-# Run monthly and after any change to backup.sh / restore.sh (docs/RUNBOOK.md). Needs only Docker.
+# Run monthly and after any change to backup.sh / restore.sh (docs/internal/RUNBOOK.md). Needs only Docker.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 KEY=""; DIR=deploy/backups; FILE=latest

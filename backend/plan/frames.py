@@ -1,7 +1,7 @@
 """
 ITRF <-> TEME frame conversion (Plan V2, Step B2).
 
-Design: docs/plan_v2_design.md section 2. The convention is SGP4's own TEME, as defined
+Design: docs/internal/plan_v2_design.md section 2. The convention is SGP4's own TEME, as defined
 in Vallado, Crawford, Hujsak & Kelso (2006), "Revisiting Spacetrack Report #3",
 AIAA 2006-6753: TEME and the pseudo-Earth-fixed frame (PEF) differ only by a rotation
 about z through GMST (IAU-82), and PEF differs from ITRF by polar motion.
@@ -24,7 +24,7 @@ when no leap second falls inside the span; `check_no_leap_second()` refuses such
 and refuses anything after the leap-second table's expiry (no runtime network check).
 
 Validated in tests/test_plan_v2_frames.py and tools/plan_v2/validate_frames.py
-(results in metres: docs/plan_v2_b2_frames_report.md).
+(results in metres: docs/internal/plan_v2_b2_frames_report.md).
 """
 from __future__ import annotations
 

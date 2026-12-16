@@ -190,7 +190,7 @@ def rev_at_epoch(rec: Mapping[str, Any] | Any) -> int | None:
     return None
 
 
-# --- Republished element sets (docs/iss_duplicate_element_sets.md, owner-approved 2026-12-06) ---------------------
+# --- Republished element sets (docs/internal/iss_duplicate_element_sets.md, owner-approved 2026-12-06) ---------------------
 # CelesTrak sometimes republishes the SAME element set (same ELEMENT_SET_NO and REV_AT_EPOCH) at TLE precision a few
 # hours later; the epoch then moves by one 8-decimal day-fraction step (0.864 ms; largest seen 1.73 ms), so the
 # (entity_id, epoch) key does not catch it. Such a copy is skipped on ingest and collapsed on read. Rows are never

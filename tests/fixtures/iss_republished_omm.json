@@ -1,5 +1,5 @@
 {
- "_source": "tle_history rows 1438292 and 1457537 (CelesTrak active feed, normalize runs 492 and 507), read-only 2026-12-06; docs/iss_duplicate_element_sets.md",
+ "_source": "tle_history rows 1438292 and 1457537 (CelesTrak active feed, normalize runs 492 and 507), read-only 2026-12-06; docs/internal/iss_duplicate_element_sets.md",
  "first": {
   "ARG_OF_PERICENTER": 95.9538,
   "BSTAR": 0.0001389626,

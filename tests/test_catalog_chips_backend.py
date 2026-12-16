@@ -108,7 +108,7 @@ class EpochPerPosition(unittest.TestCase):
         self.assertEqual(set(out["fresh"]), {"f", "s"})
         self.assertIn("3 d", out["fresh_rule"])
         size = len(gzip.compress(ent.compact_positions(self.rows(20000), NOW), 6))
-        self.assertLessEqual(size, 250 * KB, f"compact gzip {size} bytes")       # docs/perf_budget.md
+        self.assertLessEqual(size, 250 * KB, f"compact gzip {size} bytes")       # docs/internal/perf_budget.md
 
 
 class ElementSourceLabel(unittest.TestCase):

@@ -17,7 +17,7 @@ Date: 2026-11-24 (snapshot 14:01 UTC). Branch `remediation/audit-2026-11`.
   future-dated (NORAD 25989, +7.96 h, inside the 24 h rule); SGP4 non-zero errors 214 (all TLE; codes 1/6
   = decayed-type; youngest failing set 35.9 d); OMM rejections 2 (epoch too far in future); ingestion OK.
 
-## Controlled scheduler (built, OFF) — see docs/scheduler.md
+## Controlled scheduler (built, OFF) — see docs/internal/scheduler.md
 `pipeline/scheduler.py`: `active` every 3 h (≥ 2 h gap), four debris/planet groups and SATCAT daily, one
 request per tick, pipeline only, stop on 403/429/5xx (403/429 halt), never touches alerts; kill switch
 env `EPHEMERIS_SCHEDULER_ENABLED` + DB flag (migration 008), both off; footer state.
@@ -38,7 +38,7 @@ exists; untouched.
 
 ## _to_delete/ (gitignored; nothing deleted)
 70 files, 7.6 MB: `root/` 9 (incl. `ephemeris_report.zip` 7.4 MB, `run.js`, `server.js`, `tmp_*` probes),
-`tmp/` 58 one-off probes/benchmarks (classified REMOVE in `docs/tmp_classification.md`), `step8c/` the
+`tmp/` 58 one-off probes/benchmarks (classified REMOVE in `docs/internal/tmp_classification.md`), `step8c/` the
 retired scrubber placeholder. Awaiting owner review.
 
 ## NO-GO (plainly)

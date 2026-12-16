@@ -40,7 +40,7 @@ black, `lib/objectColors.ts` and the glass panels are unchanged.
   - the data-sources content, owner-only Space-Track and no URL;
   - the rim glow is present.
 - Full suite **549/549** (`ENABLE_BACKGROUND_JOBS=false SEED_DEMO_DATA=false`); `npm run build` (checks + `tsc -b` + Vite) OK.
-- `docs/perf_budget.md` passes (`tests/test_landing_budget.py`):
+- `docs/internal/perf_budget.md` passes (`tests/test_landing_budget.py`):
 
 | Item | Budget | Now |
 |---|---|---|

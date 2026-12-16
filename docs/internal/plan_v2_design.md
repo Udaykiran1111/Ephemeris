@@ -2,7 +2,7 @@
 
 Status: **decisions D1–D9 taken by the owner on 2026-11-26** (section 8.2). B1 (V2 input) and B2 (frame conversion) are built; B3 onward wait for review. Written 2026-11-26 on branch `remediation/audit-2026-11`, after migrations 009 and 010 were applied on live.
 
-Inputs read: `docs/PLAN_AND_STATE.md` (standing rules), `docs/step14_spacetrack_plan.md`, `docs/step16_report.md`, `docs/step9_final_report.md`, plus the current Plan code (`backend/plan/provided_screen.py`, `conjunction.py`, `models.py`, `backend/propagation.py`, migration 007).
+Inputs read: `docs/internal/PLAN_AND_STATE.md` (standing rules), `docs/internal/step14_spacetrack_plan.md`, `docs/internal/step16_report.md`, `docs/internal/step9_final_report.md`, plus the current Plan code (`backend/plan/provided_screen.py`, `conjunction.py`, `models.py`, `backend/propagation.py`, migration 007).
 
 ---
 
@@ -111,7 +111,7 @@ v_TEME = R3(−θ) · (v_PEF + ω⊕ × r_PEF)            ω⊕ = 7.292115146706
 
 **EOP source (open decision D1):**
 
-- **Option A, no EOP. Chosen (D1).** DUT1 = 0, xp = yp = 0. The bound is 0.9 s × ω⊕ × r plus 0.6″ × r, where r is the trajectory's largest distance from the Earth's centre. It is **about 0.48 km at r = 7,000 km (about 620 km altitude) and 0.57 km at 2,000 km altitude.** **Every V2 result states the computed bound** (`frames.no_eop_bound`). *Correction found in B2:* the earlier wording "≤ 0.5 km in LEO" holds only below about 900 km altitude; see `docs/plan_v2_b2_frames_report.md`.
+- **Option A, no EOP. Chosen (D1).** DUT1 = 0, xp = yp = 0. The bound is 0.9 s × ω⊕ × r plus 0.6″ × r, where r is the trajectory's largest distance from the Earth's centre. It is **about 0.48 km at r = 7,000 km (about 620 km altitude) and 0.57 km at 2,000 km altitude.** **Every V2 result states the computed bound** (`frames.no_eop_bound`). *Correction found in B2:* the earlier wording "≤ 0.5 km in LEO" holds only below about 900 km altitude; see `docs/internal/plan_v2_b2_frames_report.md`.
 - **Option B (not chosen), one approved download of IERS `finals2000A.all` (Bulletin A, including predictions).**
   - Stored under `data/raw/iers/` and recorded in `ingestion_runs` like any other fetch.
   - Refreshed weekly by the scheduler, only after separate approval.
@@ -124,7 +124,7 @@ v_TEME = R3(−θ) · (v_PEF + ω⊕ × r_PEF)            ω⊕ = 7.292115146706
 
 | Check | Reference | Tolerance |
 |---|---|---|
-| **Published test vector** | Vallado 2006, the ITRF ↔ TEME worked example (2004-04-06 07:51:28.386 UTC, with the paper's xp, yp and DUT1). Done in B2: the state vectors were transcribed from astropy's copy of the paper's Appendix C example (the paper itself was not opened, no network), and the example's EOP values were recalled from Vallado's Example 3-15; the 6-mm match is the evidence they are right (`docs/plan_v2_b2_frames_report.md`). | position ≤ **1 m**, velocity ≤ **1 mm/s** |
+| **Published test vector** | Vallado 2006, the ITRF ↔ TEME worked example (2004-04-06 07:51:28.386 UTC, with the paper's xp, yp and DUT1). Done in B2: the state vectors were transcribed from astropy's copy of the paper's Appendix C example (the paper itself was not opened, no network), and the example's EOP values were recalled from Vallado's Example 3-15; the 6-mm match is the evidence they are right (`docs/internal/plan_v2_b2_frames_report.md`). | position ≤ **1 m**, velocity ≤ **1 mm/s** |
 | **Second implementation** | astropy `ITRS → TEME` (dev-only, offline, bundled IERS-B), 1,000 random states between 0 and 3,000 km altitude, with times spread over 2020–2026 | ≤ **1 m** and ≤ 1 mm/s with the same EOP fed to both |
 | **Round trip** | ITRF → TEME → ITRF | ≤ 1 mm |
 | **Physical sanity** | A point fixed on the pad: its TEME speed must equal ω⊕ × r × cos φ (about 0.408 km/s at Cape Canaveral) and turn through 360° in one sidereal day | ≤ 1 mm/s; ≤ 1 m after 1 day |
@@ -191,7 +191,7 @@ V2 proposal:
 
 If the owner prefers no interpolation (V1's principle), the alternative is to **require 1-s sampling in V2 files**. The same guarantee then holds without our interpolating anything.
 
-### 3.4 Cost estimate (measured in B4: see `docs/plan_v2_b4_report.md`)
+### 3.4 Cost estimate (measured in B4: see `docs/internal/plan_v2_b4_report.md`)
 
 > **B4 measured (2026-11-26):** SGP4 0.20 µs per object-time (estimate below: 1–2 µs). 2-h window, 14,831 objects: 12.8 s on 10 workers, 19.9 s on 2 performance cores, 40.5 s on 2 efficiency cores; 6 h: 39.4 s on 10 workers. Worker working set 163 MB each; set `OPENBLAS_NUM_THREADS=1`. The estimates below are kept for comparison; the proposed final limits are in the B4 report § 7.
 
@@ -236,7 +236,7 @@ B4 reports **both** estimated and measured times for this machine (12 cores) and
 ```json
 {
   "label": "Planning pre-check — TLE-based screening, not operational",
-  "warning": "<18 SDS wording from docs/step14_spacetrack_plan.md §4>",
+  "warning": "<18 SDS wording from docs/internal/step14_spacetrack_plan.md §4>",
   "trajectory_sha256": "…", "synthetic": false,
   "window_utc": {"start": "…", "end": "…"}, "liftoff_step_s": 1, "screen_step_s": 1,
   "frame_conversion": {"eop": "none", "position_bound_m": 480, "statement": "…"},
@@ -277,7 +277,7 @@ The intervals between blocked intervals are called **"no approach inside the scr
 
 ## 4. Screening radius
 
-> **Adopted 2026-11-26 (D5 = option A): radius-v3.** R = max(75 km, 2 × q99(class, regime, age bin) + 8 km), from the versioned table `backend/plan/data/radius_v3.json` (B8 consistency run). Never below 75 km. Station-keeping constellations / crewed stations and perigee < 400 km are unresolved ("manoeuvring or drag-affected: public element set cannot bound position"), as are objects whose radius would exceed 300 km. Every result names its radius model. Implementation and live before/after: `docs/plan_v2_radius_v3_report.md`. The text below is the original proposal.
+> **Adopted 2026-11-26 (D5 = option A): radius-v3.** R = max(75 km, 2 × q99(class, regime, age bin) + 8 km), from the versioned table `backend/plan/data/radius_v3.json` (B8 consistency run). Never below 75 km. Station-keeping constellations / crewed stations and perigee < 400 km are unresolved ("manoeuvring or drag-affected: public element set cannot bound position"), as are objects whose radius would exceed 300 km. Every result names its radius model. Implementation and live before/after: `docs/internal/plan_v2_radius_v3_report.md`. The text below is the original proposal.
 
 ### 4.1 Proposal: keep 75 km as a floor gate, make only the age term empirical
 
@@ -531,6 +531,6 @@ So even when 99.8 % of the window is blocked, the tiers separate the seconds; th
 | **B6** | Migration **011** (V2 trajectories, sweep results, scope columns): SQL shown, scratch-tested, fresh dump, then **wait for approval**; API persistence | After approval |
 | **B7** | UI (section 6), wording lint, headless screenshots | No |
 | **B8** | Radius analysis: read-only consistency table (shared scope); the radius-v3 proposal with numbers; the model change only after approval | Read-only |
-| **B9** | End-to-end on live with the **synthetic** ascent (approved), final report, `PLAN_AND_STATE.md` update. **Done read-only** (2026-11-27): `docs/plan_v2_b9_report.md` | Read-only |
+| **B9** | End-to-end on live with the **synthetic** ascent (approved), final report, `PLAN_AND_STATE.md` update. **Done read-only** (2026-11-27): `docs/internal/plan_v2_b9_report.md` | Read-only |
 
 Standing rules apply throughout: no network without approval (IERS, SOCRATES, history), never delete, migration SQL shown before live, dump first, `ENABLE_BACKGROUND_JOBS=false`, secret scan, one commit per step.

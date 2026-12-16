@@ -1,8 +1,8 @@
 """ITRF <-> TEME conversion and WGS 84 geodesy (Plan V2, Step B2). Offline: no DB, no network.
 
 Each check is computed by tools/plan_v2/validate_frames.py (the same numbers go into
-docs/plan_v2_b2_frames_report.md) and asserted here against the tolerances in
-docs/plan_v2_design.md section 2.4. astropy is a dev-only reference (D2): its checks skip with a
+docs/internal/plan_v2_b2_frames_report.md) and asserted here against the tolerances in
+docs/internal/plan_v2_design.md section 2.4. astropy is a dev-only reference (D2): its checks skip with a
 visible reason when it is not installed, and run with downloads off and sockets refused."""
 import pathlib
 import re

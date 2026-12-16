@@ -6,7 +6,7 @@ import {
 } from "./sweepStripModel";
 
 /**
- * Plan V2 window strip (design: docs/plan_v2_design.md section 6.1).
+ * Plan V2 window strip (design: docs/internal/plan_v2_design.md section 6.1).
  * Row 1: closest approach per liftoff second by resolved objects, tiers by hatch density + text.
  * Row 2: closest approach by unresolved objects (stale, manoeuvring or drag-affected): low confidence.
  * Colour is a secondary cue only; no green; the words are never "safe" or "cleared".

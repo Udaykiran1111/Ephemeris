@@ -8,7 +8,7 @@
 | Offline parts | **Built**: client, `redact()`, timing guard, merge counters, mocked-transport tests (section 2.5). |
 | Private-data boundary | **Built** (Step 16): scope helper, lint test, per-scope caches, owner-only screens, export guard, Oracle refusal. Migration 010 written and scratch-tested, **not applied**. |
 | Requests to space-track.org | One: the approved ISS dry run (login, one GP query, logout). |
-| ISS dry run (section 2.6, step 2) | **Done** 2026-11-26 07:10 UTC, ledger 84–85, no element write (`docs/step16_report.md`). |
+| ISS dry run (section 2.6, step 2) | **Done** 2026-11-26 07:10 UTC, ledger 84–85, no element write (`docs/internal/step16_report.md`). |
 | Scheduler | No Space-Track job is wired in yet. |
 
 ## 0. Credentials
@@ -261,7 +261,7 @@ After one full pull (estimate; it will be measured at step 2.6/4):
 |---|---|
 | Public and other users | **No change.** They stay on `shared`. |
 | Owner | Usable in-orbit objects rise towards the GP count, about 28,000–33,000 (estimate). |
-| Owner: Global tab | More points, with the "Includes Space-Track data: owner only" badge. Positions payload and compute roughly double for the owner scope; `docs/perf_budget.md` to be rechecked for that scope. |
+| Owner: Global tab | More points, with the "Includes Space-Track data: owner only" badge. Positions payload and compute roughly double for the owner scope; `docs/internal/perf_budget.md` to be rechecked for that scope. |
 | Owner: Plan screening | More objects screened, so verdicts may change. Those screens are owner-only and cannot be exported. |
 | Owner: "Not screened" line | Falls from 15,821 to the residual: classified, lost, NEA/NIE, not Earth orbit, most NORAD > 99,999. |
 | Shared screens and alerts | Unchanged, because they never use Space-Track-only sets. |

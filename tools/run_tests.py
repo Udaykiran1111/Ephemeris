@@ -3,7 +3,7 @@
     venv\\Scripts\\python.exe tools\\run_tests.py
 
 Runs every offline suite: tests/, the Provided-Trajectory suite and the
-preserved arectretrue/ fixture suites. Forces safe settings so nothing can
+preserved docs/internal/audit_2026-11/ fixture suites. Forces safe settings so nothing can
 start background jobs or seed data. Never touches tmp/, archive/ or _to_delete/.
 No suite here may open a database or network connection.
 """
@@ -22,8 +22,8 @@ os.environ.setdefault("DATABASE_URL", "postgresql://offline-test/unused")
 SUITES = [
     ("tests", lambda l: l.discover(str(ROOT / "tests"), pattern="test_*.py", top_level_dir=str(ROOT))),
     ("provided-trajectory", lambda l: l.loadTestsFromName("backend.plan.test_provided_trajectory")),
-    ("maneuver-fixtures (phase3)", lambda l: l.discover(str(ROOT / "arectretrue" / "phase3_offline"), pattern="test_*.py")),
-    ("maneuver-provenance (phase4a)", lambda l: l.discover(str(ROOT / "arectretrue" / "phase4a_offline"), pattern="test_*.py")),
+    ("maneuver-fixtures (phase3)", lambda l: l.discover(str(ROOT / "docs" / "internal" / "audit_2026-11" / "phase3_offline"), pattern="test_*.py")),
+    ("maneuver-provenance (phase4a)", lambda l: l.discover(str(ROOT / "docs" / "internal" / "audit_2026-11" / "phase4a_offline"), pattern="test_*.py")),
 ]
 
 

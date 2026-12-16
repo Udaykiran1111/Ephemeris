@@ -23,7 +23,7 @@ only (no branding, names, icons or assets; `design_ref/` is gitignored).
 
 ## Globe (`components/Globe.tsx`)
 - NASA Blue Marble (day) + Black Marble (night) with a day/night terminator, atmosphere glow, white dashed
-  orbit ring for the selection. Sources and credit: `docs/earth_textures.md`.
+  orbit ring for the selection. Sources and credit: `docs/internal/earth_textures.md`.
 - **Bug fixed — objects were mirrored east–west.** ECI → scene used (x, z, y), a reflection; the textured
   Earth uses a right-handed frame. Now (x, z, −y). Check against API sub-points (5 live objects): new mapping
   longitude = API longitude exactly; old mapping put the ISS at +86.6° instead of −142.5°.

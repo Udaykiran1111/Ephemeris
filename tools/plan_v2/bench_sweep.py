@@ -9,7 +9,7 @@ Plan V2, step B4: measure SGP4 cost and memory for the window sweep on the live 
 * No network.
 * Trajectory: the labelled SYNTHETIC ascent (tests/fixtures/synthetic_ascent.py, not a real
   vehicle), 550 km, 900 s, resampled to 1 s by the B3 code.
-* The sweep kernel here is a BENCHMARK PROTOTYPE of the algorithm in docs/plan_v2_design.md
+* The sweep kernel here is a BENCHMARK PROTOTYPE of the algorithm in docs/internal/plan_v2_design.md
   section 3.1 (objects converted to the Earth-fixed frame once per second, one KD-tree over the
   fixed trajectory curve). It counts candidate pairs; it is not the B5 engine and produces no
   verdicts.

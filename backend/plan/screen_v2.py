@@ -1,7 +1,7 @@
 """
 Single-liftoff screen for a Provided Trajectory V2 (Plan V2, Step B3).
 
-Design: docs/plan_v2_design.md sections 2, 3.3 and 5. For one liftoff time L inside the
+Design: docs/internal/plan_v2_design.md sections 2, 3.3 and 5. For one liftoff time L inside the
 supplier's declared window:
 
   1. refuse if L is outside `valid_liftoff_window_utc`, if [L, L + duration] contains a

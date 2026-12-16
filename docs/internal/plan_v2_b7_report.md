@@ -1,6 +1,6 @@
 # Plan V2, step B7: window strip in the Plan tab (2026-11-26)
 
-Design: `docs/plan_v2_design.md` § 6.1. Built in the frontend.
+Design: `docs/internal/plan_v2_design.md` § 6.1. Built in the frontend.
 
 The backend changed only for fields the UI needs, all in the sweep summary:
 - `low_confidence_closest_per_second`: the closest **unresolved** approach per second, including station-keeping objects;

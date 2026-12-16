@@ -45,7 +45,7 @@ def build(src: dict) -> dict:
         "created_utc": "2026-11-26",
         "decision": "Owner decision D5 = option A (2026-11-26): R = max(75 km, 2 x q99(class, regime, age bin) + 8 km); "
                     "never below 75 km.",
-        "method": ("Element-set consistency (docs/plan_v2_b8_radius_report.md): for each older public element set, the "
+        "method": ("Element-set consistency (docs/internal/plan_v2_b8_radius_report.md): for each older public element set, the "
                    "first newer set of the same object in each age bin; the older set propagated by SGP4 to the newer "
                    "epoch and compared with the newer set at its epoch. Consistency, not truth: successive sets share "
                    "observations, the newer set has its own error, manoeuvres between epochs inflate the tail."),

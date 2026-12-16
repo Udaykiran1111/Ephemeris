@@ -1,4 +1,4 @@
-"""Republished duplicate element sets (owner-approved 2026-12-06; docs/iss_duplicate_element_sets.md).
+"""Republished duplicate element sets (owner-approved 2026-12-06; docs/internal/iss_duplicate_element_sets.md).
 
 An incoming OMM row is skipped when the same entity already has a row from the same source with the same
 ELEMENT_SET_NO and REV_AT_EPOCH and an epoch within 2 ms; never when either number differs or is missing.

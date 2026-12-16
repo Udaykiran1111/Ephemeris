@@ -5,7 +5,7 @@ Date: 2026-11-24 (Asia/Kolkata).
 ## Finding: the IMAGE / KUIPER-00502 "3.42 km" alerts were synthetic
 Alerts 396844, 396846, 396847, 396848, 396849 were **not produced by the conjunction monitor**. They were
 inserted into the live database on 2026-08-14 (10:44, 10:45, 11:10 UTC) by
-`archive/tmp_2026/DESTRUCTIVE_do_not_run/test_forced_correlation.py` (last edited 11:08:50 UTC).
+`docs/internal/archive/tmp_2026/DESTRUCTIVE_do_not_run/test_forced_correlation.py` (last edited 11:08:50 UTC).
 
 Evidence:
 - The script hard-codes `trigger_value = 3.42`, `threshold_value = 5.0`, `closest_approach_time = now()`;

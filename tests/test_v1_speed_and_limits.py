@@ -4,7 +4,7 @@ Speed: evaluate_launch_conjunctions builds the SGP4 objects once per screen inst
 unchanged: (1) the prepared propagation returns exactly the states propagate_positions_vectorized returned;
 (2) the vectorised candidate pre-filter never changes a report (compared with the pre-filter disabled, for
 radius-v3, radius-v2 and the legacy rule); (3) Satrec objects are built O(objects), not O(objects x samples).
-End-to-end identity on the live catalogue snapshot is recorded in docs/PLAN_AND_STATE.md.
+End-to-end identity on the live catalogue snapshot is recorded in docs/internal/PLAN_AND_STATE.md.
 Limits: <= MAX_SCREEN_POINTS (2,000) points (422) and one running screen per user (409). Offline."""
 import asyncio
 import json

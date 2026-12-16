@@ -1,6 +1,6 @@
 # Step 17: CelesTrak per-launch fetch (first tick)
 
-Owner GO 2026-11-27. Branch `remediation/audit-2026-11`. Plan: `docs/step16_report.md` § 3, changed by the owner's rules below.
+Owner GO 2026-11-27. Branch `remediation/audit-2026-11`. Plan: `docs/internal/step16_report.md` § 3, changed by the owner's rules below.
 Result: **one live request** (launch 2022-151), HTTP 200, 610 valid records, 609 rows inserted. **609 of the 14,854** "outside our feeds" objects gained a shared element set. The other 14 launches are built and scheduled but **switched off** pending review. No schema change.
 
 ---
@@ -105,7 +105,7 @@ One of the 610 records was a same-epoch duplicate of a row already stored, and w
 
 1. **TLS interception seen on this network.** Ledger rows 76 (2026-11-26 06:05 UTC) and 114 (2026-11-27 09:30 UTC, `active`) failed with `CERTIFICATE_VERIFY_FAILED: self-signed certificate in certificate chain`. Something on the path to celestrak.org presented its own certificate: a captive portal, a hotspot filter, or interception. Verification refused it and nothing was stored. The 13:31 and 13:40 UTC requests verified normally. A launch hitting this fails closed, is recorded, and pauses launches for 2 h. It does **not** halt the scheduler, because it is not a 403 or 429.
 2. **Ingestion status DEGRADED** at the time of the tick, from row 113 (`fengyun-1c-debris`, 08:10 UTC, "All connection attempts failed"). The existing schedule retries it; launch rows become supplementary feeds in the status (freshness still comes from `active` only).
-3. **`docs/scheduler.md` is not updated in this commit.** The behaviour is described in the `pipeline/scheduler.py` docstring and here.
+3. **`docs/internal/scheduler.md` is not updated in this commit.** The behaviour is described in the `pipeline/scheduler.py` docstring and here.
 
 ## 6. Tests and build
 

@@ -37,7 +37,7 @@ Written for the owner, in plain language. Details are in the linked documents.
 - The ISS errors were compared with the radius radius-v3 gives a 400–800 km payload of the same age. All age
   bins are covered, so no change to radius-v3 is proposed. Table under "Known limitations".
 - Cutover notes were added to `docs/DEPLOY_ORACLE.md` ("Go-live order", free DuckDNS/sslip.io host name, seed
-  rebuilt on deploy day, step 10a smoke test) and `docs/RUNBOOK.md` (10 the VM scheduler's first 24 h, 11 retire
+  rebuilt on deploy day, step 10a smoke test) and `docs/internal/RUNBOOK.md` (10 the VM scheduler's first 24 h, 11 retire
   the laptop task `Ephemeris\IngestionTick`, 12 smoke test failed).
 
 **2026-12-08 (session S3, the security, accuracy and smoke-test session):**

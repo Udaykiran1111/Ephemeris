@@ -1,5 +1,5 @@
 """Plan V2 B6: saved sweeps (migration 011, backend/plan/sweep_store.py). Offline: no DB.
-The real table was exercised on a scratch copy by tools/db/verify_migration_011.py (see docs/plan_v2_b6_persistence.md)."""
+The real table was exercised on a scratch copy by tools/db/verify_migration_011.py (see docs/internal/plan_v2_b6_persistence.md)."""
 import asyncio
 import json
 import os

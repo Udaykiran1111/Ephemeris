@@ -2,7 +2,7 @@
 Worker processes for Plan screens (Plan V2, Step B5).
 
 Screens are CPU-bound. Run on the API's event loop, they block every other request
-(docs/plan_v2_b4_report.md section 0). Everything here runs them in separate processes and
+(docs/internal/plan_v2_b4_report.md section 0). Everything here runs them in separate processes and
 only waits for them from a thread, so the event loop stays free.
 
 * Worker processes are started with OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1: by default

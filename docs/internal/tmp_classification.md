@@ -1,11 +1,11 @@
 # tmp/ and root-script classification (static review only; nothing was executed)
 
-Generated 2026-11-24. KEEP = promote into tests/ or data/. ARCHIVE = move to archive/tmp_2026/ as historical evidence. REMOVE = move to _to_delete/ (never deleted).
+Generated 2026-11-24. KEEP = promote into tests/ or data/. ARCHIVE = move to docs/internal/archive/tmp_2026/ as historical evidence. REMOVE = move to _to_delete/ (never deleted).
 DESTRUCTIVE = can write to or delete from the live DB, or start FastAPI background jobs. Never run these.
 
-Applied in remediation Step 2 (2026-11-24). Every move is listed in `docs/moves_step2.tsv`. Nothing was deleted or executed.
+Applied in remediation Step 2 (2026-11-24). Every move is listed in `docs/internal/moves_step2.tsv`. Nothing was deleted or executed.
 
-Destinations: KEEP → `data/cache/` or `tests/`; ARCHIVE → `archive/tmp_2026/`; ARCHIVE ⚠DESTRUCTIVE → `archive/tmp_2026/DESTRUCTIVE_do_not_run/`; REMOVE → `_to_delete/tmp/` (gitignored, kept on disk).
+Destinations: KEEP → `data/cache/` or `tests/`; ARCHIVE → `docs/internal/archive/tmp_2026/`; ARCHIVE ⚠DESTRUCTIVE → `docs/internal/archive/tmp_2026/DESTRUCTIVE_do_not_run/`; REMOVE → `_to_delete/tmp/` (gitignored, kept on disk).
 
 ## tmp/ (170 files)
 
@@ -188,8 +188,8 @@ Destinations: KEEP → `data/cache/` or `tests/`; ARCHIVE → `archive/tmp_2026/
 |---|---|---|---|
 | `Dockerfile`, `docker-compose.yml`, `requirements.txt`, `.gitignore`, `.dockerignore` | KEEP | root | Build/runtime configuration. |
 | `db_round2.sql` | KEEP | `tools/db/` | Read-only (SELECT-only) DB health query set. |
-| `audit_error.txt`, `audit_output.json`, `audit_step1.py`, `compare_*.py/json/txt`, `do_compare.py`, `run_all_v2_verification.py`, `run_v2_tests.py`, `run_test1.py`, `verification_results.txt`, `db_health_report.md`, `round2.txt`, `check_environment.bat` | ARCHIVE | `archive/root_2026/` | Earlier audit/verification runs and their outputs. |
-| `fast_calc.py`, `mini.py`, `run_audit.bat`, `fix_guidance_test.py`, `run_plan_audit_direct.py`, `run_test.py`, `test_option_a.py`, `test_option_a_result.txt`, `test_physics_telemetry.py`, `test_run.py`, `sim_test.js`, `sim_result.txt` | ARCHIVE | `archive/root_2026/` | Vehicle-simulator experiments (simulator is parked). |
+| `audit_error.txt`, `audit_output.json`, `audit_step1.py`, `compare_*.py/json/txt`, `do_compare.py`, `run_all_v2_verification.py`, `run_v2_tests.py`, `run_test1.py`, `verification_results.txt`, `db_health_report.md`, `round2.txt`, `check_environment.bat` | ARCHIVE | `docs/internal/archive/root_2026/` | Earlier audit/verification runs and their outputs. |
+| `fast_calc.py`, `mini.py`, `run_audit.bat`, `fix_guidance_test.py`, `run_plan_audit_direct.py`, `run_test.py`, `test_option_a.py`, `test_option_a_result.txt`, `test_physics_telemetry.py`, `test_run.py`, `sim_test.js`, `sim_result.txt` | ARCHIVE | `docs/internal/archive/root_2026/` | Vehicle-simulator experiments (simulator is parked). |
 | `tmp_db_test.py`, `tmp_port.py`, `tmp_port_check.py`, `tmp_try_conn.py`, `run.js`, `server.js` | REMOVE | `_to_delete/root/` | Port/connection probes and process-spawn helpers. |
 | `project-tree.txt`, `structure.txt` | REMOVE | `_to_delete/root/` | Regenerable 3.7 MB directory listings (never tracked). |
 | `ephemeris_report.zip` | REMOVE | `_to_delete/root/` | Duplicate of the `ephemeris_report/` bundle. |
@@ -200,5 +200,5 @@ Destinations: KEEP → `data/cache/` or `tests/`; ARCHIVE → `archive/tmp_2026/
 
 | From | To | Reason |
 |---|---|---|
-| `ingestion/ingest_v2.py`, `ingest_v2_fast.py`, `ingest_v2_local.py`, `run_local_v2.py` | `archive/ingestion_v2/` | Unused one-off `entities_v2` migration scripts with hard-coded DB URL and `tmp/` paths. |
-| `ephemeris_report/` | `archive/ephemeris_report_bundle_2026-11-18/` | Portable copy of `arectretrue/`; `arectretrue/` stays the source of truth. |
+| `ingestion/ingest_v2.py`, `ingest_v2_fast.py`, `ingest_v2_local.py`, `run_local_v2.py` | `docs/internal/archive/ingestion_v2/` | Unused one-off `entities_v2` migration scripts with hard-coded DB URL and `tmp/` paths. |
+| `ephemeris_report/` | `archive/ephemeris_report_bundle_2026-11-18/` | Portable copy of `docs/internal/audit_2026-11/`; `docs/internal/audit_2026-11/` stays the source of truth. |

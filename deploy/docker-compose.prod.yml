@@ -7,7 +7,7 @@
 #
 # Only Caddy publishes ports (80/443). The database is on an internal network with no route out and no published
 # port. Secrets come only from deploy/.env.production (chmod 600; template: deploy/.env.production.example).
-# Docs: docs/DEPLOY_ORACLE.md, docs/RUNBOOK.md.
+# Docs: docs/DEPLOY_ORACLE.md, docs/internal/RUNBOOK.md.
 name: ephemeris
 
 x-app: &app
@@ -145,7 +145,7 @@ services:
     cap_drop: [ALL]
     logging: *logging
 
-  # Restore (docs/RUNBOOK.md): the age PRIVATE key is mounted only for this run.
+  # Restore (docs/internal/RUNBOOK.md): the age PRIVATE key is mounted only for this run.
   #   AGE_KEY_FILE=/path/key.txt docker compose ... --profile ops run --rm restore latest ephemeris_restore_check
   restore:
     <<: *tools

@@ -1,6 +1,6 @@
 """Space-Track.org GP client (Step 15). OFFLINE-BUILT: no live request has been made with it.
 
-Rules enforced here (owner-supplied User Agreement and API Use Guidelines, docs/step14_spacetrack_plan.md):
+Rules enforced here (owner-supplied User Agreement and API Use Guidelines, docs/internal/step14_spacetrack_plan.md):
 
 * GP queries only at UTC minutes 10-20 or 40-50, and at most once per hour (`check_timing`);
   outside that the call is refused before any connection is opened.

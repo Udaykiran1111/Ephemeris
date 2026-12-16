@@ -99,7 +99,7 @@ def token_subject(authorization: str | None) -> str | None:
         return None
 
 
-# S-07 route budgets, per client IP per rolling minute. Costs measured on the laptop (docs/step_ops_scratch_report.md
+# S-07 route budgets, per client IP per rolling minute. Costs measured on the laptop (docs/internal/step_ops_scratch_report.md
 # section 2 and the S-07 timing run; an Ampere A1 core is assumed about 1.5x slower):
 #   positions bulk ~0.7-1.2 s on a cache miss (compact 0.05-0.8 s): 60/min, the time scrubber's designed maximum
 #     of one request per second (most scrubber requests hit the 60-s bucket cache);

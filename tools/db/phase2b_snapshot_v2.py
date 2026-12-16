@@ -1,6 +1,6 @@
 """Read-only Phase 2B catalogue snapshot, v2 (TLE + OMM aware).
 
-Successor to arectretrue/phase2b_live_snapshot.py (preserved unchanged as
+Successor to docs/internal/audit_2026-11/phase2b_live_snapshot.py (preserved unchanged as
 evidence). Differences: the latest element set per object is taken regardless
 of format (v1 silently skipped OMM rows because it required line1/line2), SGP4
 uses backend.elements.satrec_from_record, and OMM pipeline rejections plus the

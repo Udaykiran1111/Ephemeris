@@ -6,7 +6,7 @@
 # The age PRIVATE key is read from /run/secrets/age.key (mount it read-only for this one run; it never lives on
 # the VM otherwise). The sha256 beside the file is checked before decrypting. Without --replace the target must
 # not exist (a scratch restore: safe while the site runs). With --replace the target is dropped and recreated:
-# stop api, scheduler and monitors first (docs/RUNBOOK.md, "Restore"). Afterwards run the migration runner.
+# stop api, scheduler and monitors first (docs/internal/RUNBOOK.md, "Restore"). Afterwards run the migration runner.
 set -euo pipefail
 SRC="$1"; TARGET="$2"; MODE="${3:-}"
 KEY=${AGE_KEY_FILE:-/run/secrets/age.key}

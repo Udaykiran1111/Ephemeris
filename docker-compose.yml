@@ -16,7 +16,7 @@ services:
       # brought up to date by the migration runner, which applies 001 (db/schema.sql) .. 013 in order:
       #   DATABASE_URL=postgresql://ephemeris:ephemeris@127.0.0.1:5435/ephemeris python -m deploy.migrate up
       # It refuses out-of-order histories and never runs the one-time data actions (00x_data_*, 003b_quarantine_*).
-      # The live laptop database is migrated only by hand, after a dump and owner approval (docs/PLAN_AND_STATE.md § 4).
+      # The live laptop database is migrated only by hand, after a dump and owner approval (docs/internal/PLAN_AND_STATE.md § 4).
 
 volumes:
   ephemeris_pgdata:

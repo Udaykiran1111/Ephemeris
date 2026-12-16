@@ -10,7 +10,7 @@ import { OBJECT_COLORS, WHITE_DOT_OUTLINE, objectColor } from "../lib/objectColo
  * Earth: NASA Blue Marble: Next Generation (day, Dec 2004) and NASA Black Marble
  * 2016 (night lights), blended across the day/night terminator computed from a
  * low-precision solar position; thin atmosphere glow; white dashed orbit ring for
- * the selected object. Texture source and credit: docs/earth_textures.md.
+ * the selected object. Texture source and credit: docs/internal/earth_textures.md.
  *
  * Frame: ECI (x, y, z) maps to scene (x, z, -y). This is a proper rotation, so the
  * textured Earth (rotated by GMST about scene +y) and the plotted ECI positions

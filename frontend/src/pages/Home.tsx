@@ -26,7 +26,7 @@ import "./landing.css";
  * (public domain) and, when NASA marks it public domain, the APOD picture; credits in
  * docs/image_credits.md. No third-party photos, logos or text.
  *
- * Polling (docs/perf_budget.md): hero positions every 30 s while visible (HeroGlobe); counts and
+ * Polling (docs/internal/perf_budget.md): hero positions every 30 s while visible (HeroGlobe); counts and
  * ingestion status every 5 min; launches, news and APOD once per visit (server-cached endpoints).
  */
 export const STATS_REFRESH_MS = 5 * 60_000;

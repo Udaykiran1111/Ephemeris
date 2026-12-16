@@ -92,7 +92,7 @@ async def baseline(conn, log=print) -> None:
     applied = await applied_versions(conn)
     if has_tables and not applied:
         raise MigrationError("tables exist but schema_migrations does not: this database predates migration 003; "
-                             "bring it to 003 by hand first (see docs/PLAN_AND_STATE.md)")
+                             "bring it to 003 by hand first (see docs/internal/PLAN_AND_STATE.md)")
     if "003" in applied:
         for v, _, desc in MIGRATIONS[:2]:
             if v not in applied:

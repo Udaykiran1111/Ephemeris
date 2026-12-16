@@ -18,8 +18,8 @@ Time: about 1.5 hours, half of it waiting for builds and DNS.
   `.dump.manifest.json`.
 
 Terms used below: **VCN** = the VM's private network in Oracle; **security list** = Oracle's firewall for it.
-After launch, the day-to-day work is in [RUNBOOK.md](RUNBOOK.md) and [MONITORING.md](MONITORING.md); the
-go-live checks are in [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md).
+After launch, the day-to-day work is in [RUNBOOK.md](internal/RUNBOOK.md) and [MONITORING.md](internal/MONITORING.md); the
+go-live checks are in [LAUNCH_CHECKLIST.md](internal/LAUNCH_CHECKLIST.md).
 
 ## Go-live order (cutover from the laptop)
 
@@ -444,7 +444,7 @@ First, from the laptop, run the smoke test against the live site (deploy/rehears
 URL"): `deploy/smoke_test.sh --base-url https://<domain> --expect-scheduler off`, then the same with
 `--allow-writes --user <analyst>`. Every line must say PASS.
 
-Set up the two free UptimeRobot monitors in [MONITORING.md](MONITORING.md) (health + `ephemeris OK` keyword).
+Set up the two free UptimeRobot monitors in [MONITORING.md](internal/MONITORING.md) (health + `ephemeris OK` keyword).
 
 ## 14. Later: turn on the alert monitors (VM)
 
@@ -464,4 +464,4 @@ To turn them off again, use either switch: `UPDATE monitor_control SET enabled =
 
 ---
 
-Done. Go through [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md) before you tell anyone the address.
+Done. Go through [LAUNCH_CHECKLIST.md](internal/LAUNCH_CHECKLIST.md) before you tell anyone the address.
