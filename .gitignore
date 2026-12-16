@@ -51,3 +51,9 @@ deploy/rclone/
 deploy/.rehearsal/
 # real OEM files (not ours to publish); derived variants too
 testpack/real_local/
+
+# Owner source images and phone photos (never committed)
+devloper/
+
+# Local build-check output
+frontend/tsc_check.txt
