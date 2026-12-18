@@ -5,6 +5,7 @@ Silent 1280x720 recording of a local open-access run, with explanation cards and
 | File | What it is |
 |---|---|
 | `ephemeris_demo.mp4` | H.264, no audio |
+| `ephemeris_demo.gif` | 18 s, 800 px montage used at the top of the main README (made from the MP4 and the V2 heatmap still) |
 | `ephemeris_demo_preview.webp` | 640 px animated preview |
 | `ephemeris_demo_poster.png` | still image for the video |
 

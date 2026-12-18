@@ -328,7 +328,7 @@ venv\Scripts\python.exe -m unittest discover -s tests -t .
 cd frontend; npm run build
 ```
 
-The wider runner, `tools\run_tests.py`, also runs older suites kept outside `tests/`; two tests there currently fail.
+The wider runner, `tools\run_tests.py`, also runs older suites kept outside `tests/` (825 tests in total); two of them currently fail, one in the manoeuvre provenance suite and one in `backend/plan/test_provided_trajectory.py`.
 
 ## Repository layout
 
