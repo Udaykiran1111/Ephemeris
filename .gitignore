@@ -57,3 +57,6 @@ devloper/
 
 # Local build-check output
 frontend/tsc_check.txt
+
+# Claude Code local settings
+.claude/
