@@ -44,27 +44,211 @@ The public build needs no account. Anything you save belongs to your browser onl
 
 Every screening ends as **Close approach**, **Cannot be CLEAR** or **No qualifying encounter**.
 
-## How it works
+## How the whole system works
+
+Each part below is short and has one diagram. Details live in [FINAL_STATUS.md](docs/FINAL_STATUS.md) and the
+[internal notes](docs/internal/).
+
+### 1. The whole system, end to end
+
+Public element sets come in from CelesTrak, are checked and stored, then propagated with SGP4 and compared with
+your trajectory. FastAPI serves the result to a React and Vite web app with a three.js globe.
 
 ```mermaid
 flowchart LR
-    C[CelesTrak<br/>OMM and SATCAT] --> P[Ingestion pipeline<br/>fetch, validate, normalise]
-    P --> D[(PostgreSQL<br/>PostGIS)]
-    D --> S[SGP4<br/>propagation]
-    T[Your trajectory] --> X[Screening]
-    S --> X
-    X --> V[Verdict and<br/>unresolved objects]
-    V --> A[FastAPI]
-    D --> A
-    A --> F[React + Vite<br/>three.js globe]
+    A["CelesTrak: element sets and SATCAT"] --> B["Ingestion: fetch, validate, normalise"]
+    B --> C[("PostgreSQL with PostGIS")]
+    C --> D["SGP4 propagation"]
+    E["Your trajectory"] --> F["Screening"]
+    D --> F
+    F --> G["Verdict and unresolved objects"]
+    G --> H["FastAPI"]
+    C --> H
+    H --> I["React and Vite: globe, Plan, charts"]
 ```
 
-- A staged pipeline fetches public element sets, checks them and records where each one came from.
-- SGP4 propagates each element set to the times being screened.
 - The screening radius is at least 75 km and grows where the data is weaker. It is a chosen follow-up gate, not a collision threshold.
 - Objects that cannot be bounded (manoeuvring, drag-affected, stale, or needing more than 300 km) are listed as unresolved and block a CLEAR result.
-- OEM files in EME2000 are converted to TEME before screening.
-- FastAPI serves the results; the React frontend draws the globe and charts.
+
+### 2. What happens when you press Screen in Plan V1
+
+The file is checked first, and a bad file never reaches the screen. A stale catalogue gives "Cannot screen" instead
+of a verdict.
+
+```mermaid
+flowchart TD
+    A["Validate the file: TEME JSON or CCSDS OEM, km units, UTC, at most 2000 states"] --> B["Check frame and times"]
+    B --> C["EME2000 files are converted to TEME"]
+    C --> D["Choose the screening window: JSON at its own time, OEM a stated slice, 2 h by default"]
+    D --> E["Freshness gate on the catalogue"]
+    E --> F["Propagate the catalogue with SGP4"]
+    F --> G["Screen with radius-v3, excluding the screened object itself"]
+    G --> H{"Verdict, checked in this order"}
+    H -->|"approach inside the radius"| I["CLOSE_APPROACH"]
+    H -->|"an in-band object is unresolved"| J["CANNOT_SCREEN"]
+    H -->|"nothing inside, nothing unresolved"| K["CLEAR: no qualifying encounter"]
+    I --> L["Warnings: 18 SDS, Not screened N, SYNTHETIC if flagged"]
+    J --> L
+    K --> L
+```
+
+The catalogue freshness check runs before anything else. Screenshot of a V1 screen of NASA's public ISS ephemeris
+(2 h window from 2026-12-13 20:00 UTC) against the catalogue as loaded that day:
+
+![Catalogue freshness shown first: 13,100 objects reach the altitude band, 12,229 have no element set](docs/images/plan-freshness.jpg)
+
+*Freshness panel of a V1 screen: counts of objects by element-set age, and the objects with no element set (not screened). Data: NASA ISS ephemeris slice, local catalogue of 2026-12-13.*
+
+The result states what it excluded, so the list can be checked:
+
+![Data-quality notes naming the ISS modules and docked vehicles that were excluded](docs/images/plan-excluded.jpg)
+
+*The "Excluded" line and the screened slice (721 states, 10 s grid). Data: the same NASA ISS ephemeris slice.*
+
+The verdict, the screening radius and the reasons it cannot be CLEAR:
+
+![V1 result with a close approach inside the radius and the Cannot be CLEAR banner](docs/images/plan-v1-result.jpg)
+
+*A V1 result: closest approach inside the screening radius and the unresolved objects that block CLEAR. Data: NASA ISS ephemeris slice, catalogue of 2026-12-13.*
+
+The result also draws charts from the same screen:
+
+![Ground track with numbered encounter markers over a world map](docs/images/plan-ground-track.jpg)
+
+*Ground track of the screened slice, each encounter numbered. Data: NASA ISS ephemeris slice.*
+
+![Altitude, speed and encounter miss-distance charts](docs/images/plan-charts.jpg)
+
+*Altitude, speed and miss distance against time. Data: NASA ISS ephemeris slice.*
+
+### 3. V2: sliding-window sweeps
+
+V2 takes an ascent trajectory flown relative to the launch site (Earth-fixed) and tries every whole second of liftoff
+inside a window you choose. Each liftoff second is rotated into the catalogue frame and tested against the
+catalogue.
+
+```mermaid
+flowchart TD
+    A["Earth-fixed ascent file and a launch window"] --> B{"Window within the deployment limit?"}
+    B -->|"no"| X["Refused: 422"]
+    B -->|"yes"| C{"Free slot?"}
+    C -->|"one sweep already running and one queued"| Y["Refused"]
+    C -->|"yes"| D["Queued: one sweep runs at a time"]
+    D --> E["2 worker processes test every liftoff second"]
+    E --> F["Closest approach per liftoff second and object"]
+    F --> G["Heatmap: liftoff time against time after liftoff"]
+```
+
+- One sweep runs for the whole server and one waits; a third request is refused. Each browser may have one running or queued sweep, and at most 6 started per hour.
+- The window limit is set per deployment: 6 h by default, 4 h when the deployment is marked public. A longer window is refused with a plain message.
+- A sweep that runs longer than 300 s is stopped and no partial result is kept.
+- The 2 workers match the planned 2-core VM.
+
+![Heatmap of liftoff time against time after liftoff, with hatched cells inside the radius](docs/images/plan-v2-heatmap.jpg)
+
+*V2 heatmap: each cell is the closest sampled approach for a 6 s liftoff bin and a 15 s flight bin. Data: a synthetic ascent, not a real vehicle.*
+
+### 4. The verdict and honesty rules
+
+These rules are checked by a permanent test (`tests/test_honesty_lint.py`) over the API text, the frontend and generated PDFs.
+
+| Rule | What it means |
+|---|---|
+| Words never used | "safe", "cleared", "go/no-go", "window open", and any collision probability value |
+| The only verdicts | Close approach, Cannot be CLEAR, No qualifying encounter |
+| 18 SDS warning | Shown with every screening result, saved screen and export: not for conjunction assessment, contact the 18th Space Defense Squadron, not for safety-of-life use |
+| "Not screened: N" | Every Plan result counts the catalogued objects that have no element set and so were not part of the result |
+| SYNTHETIC banner | A file flagged synthetic carries "SYNTHETIC TRAJECTORY, not a real vehicle" on the result, the saved row and the export |
+| Unresolved reasons | Each unresolved object has a reason: element set older than 14 days, manoeuvring or drag-affected, radius would exceed 300 km, or epoch after the screen. Any of them blocks CLEAR |
+| Empty alerts | An empty alert list is never called safe |
+| Colour | Never the only cue; a word or hatch pattern always accompanies it |
+
+### 5. Ingestion and the scheduler
+
+A separate one-shot process fetches data; the API never calls CelesTrak. Each run makes at most one request.
+
+```mermaid
+flowchart TD
+    A["Timer every 30 minutes"] --> B{"Switches on and not halted?"}
+    B -->|"no"| Z["Do nothing"]
+    B -->|"yes"| C["Pick one due job"]
+    C --> D["active group: every 3 h"]
+    C --> E["3 debris groups, planet and SATCAT: every 24 h"]
+    C --> F["15 per-launch feeds: every 72 h each"]
+    D --> G["Fetch, validate, normalise, store"]
+    E --> G
+    F --> G
+    G --> H{"HTTP 403 or 429?"}
+    H -->|"yes"| I["Stop and halt until the owner clears it"]
+    H -->|"no"| J["Record the run in the ledger"]
+    J --> K["Freshness gate: a stale catalogue gives Cannot screen"]
+```
+
+- The active group is never fetched sooner than 2 hours after its last attempt.
+- On the per-launch feeds any 403 halts the scheduler. On group feeds, CelesTrak's "not updated" 403 is normal and is not a halt.
+- Both the environment switch and the database switch default to off.
+
+![Data sources panel listing each feed, its last success and the scheduler state](docs/images/data-sources.jpg)
+
+*The Data sources panel: feed freshness, scheduler state and NASA imagery credits. Data: the local database as captured on 2026-11-27.*
+
+### 6. Alerts and monitors
+
+Alerts come from two rule-based checks, an anomaly check (orbit decay, manoeuvre heuristic) and a conjunction check.
+They run as a separate one-shot process, never inside the API, and are **off by default**.
+
+```mermaid
+flowchart LR
+    A["Timer"] --> B{"Env switch and database switch both on?"}
+    B -->|"no"| C["Exit, nothing written"]
+    B -->|"yes"| D["Run due jobs: anomaly every 12 h, conjunction every 6 h"]
+    D --> E["Alerts and a monitor_runs row"]
+    E --> F["Alerts tab"]
+    C --> G["Alerts tab: monitors inactive, older alerts labelled historical"]
+```
+
+An empty Alerts list therefore usually means the monitors have not run, not that nothing is there. The tab says so
+and labels old alerts as historical.
+
+![Alerts tab with the monitors-inactive banner and alerts marked as historical](docs/images/alerts-historical.jpg)
+
+*The Alerts tab with the "Alert monitors inactive" banner. Data: the local database, newest alert 2026-10-19.*
+
+### 7. Open access and privacy
+
+```mermaid
+flowchart LR
+    A["Browser"] --> B["Random id cookie, HttpOnly, up to 180 days"]
+    B --> C["Server keeps a one-way hash of the id"]
+    C --> D["Your saved Plan items, cases and alert marks"]
+    D --> E["Visible only to this browser"]
+```
+
+- There are no accounts, sign-in, analytics or advertising.
+- The id is 128 random bits and holds no personal data. The server stores only a hash of it, next to your saved Plan items, cases and your own alert acknowledge and close marks.
+- Clear your cookies and those items can no longer be reached from your browser.
+- Per-IP, per-browser and global limits apply to anonymous use.
+- Space-Track data is never included and is refused on the public build.
+
+### 8. Planned deployment (planned, not live yet)
+
+**Nothing below is running.** No Oracle VM exists, and the full Docker stack has not been run as a whole.
+
+```mermaid
+flowchart LR
+    A["Visitor"] --> B["Caddy: automatic HTTPS"]
+    B --> C["Docker: web and FastAPI"]
+    C --> D[("PostgreSQL with PostGIS")]
+    E["Scheduler timer"] --> D
+    subgraph VM["Oracle Always Free Arm VM: 2 OCPU, 12 GB (planned)"]
+        B
+        C
+        D
+        E
+    end
+```
+
+The plan, with the go-live order and checks, is in [DEPLOY_ORACLE.md](docs/DEPLOY_ORACLE.md).
 
 ## Honest limits
 
