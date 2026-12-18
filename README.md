@@ -261,6 +261,18 @@ From [FINAL_STATUS.md](docs/FINAL_STATUS.md):
 - It is not deployed yet, and the production stack has not been run as a whole.
 - The assistant's live language-model path has not been tested.
 
+## How this differs from an operational launch screening (COLA)
+
+Ephemeris is a planning pre-check. It is not a replacement for an operational launch screening, and nothing here
+should be used as one.
+
+- **Public elements, not operator ephemerides.** It uses public element sets from CelesTrak. Operators' own ephemerides are not used.
+- **No covariance and no collision probability.** It never computes one. The screening radius is a chosen gate for follow-up, not a collision threshold.
+- **It cannot say a window is open.** It never reports a launch window as safe, cleared or open.
+- **Validated on one object only.** Accuracy was checked on the ISS against one NASA ephemeris file. That is a sanity check, not a calibration.
+- **Most LEO windows end as "Cannot be CLEAR".** Thousands of objects cannot be bounded with public data, so that is the common, honest answer.
+- **For a real conjunction assessment, contact the 18th Space Defense Squadron** (18 SDS) through Space-Track.org.
+
 ## Results
 
 | Check | Result | Source |
