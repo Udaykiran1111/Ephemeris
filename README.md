@@ -2,6 +2,12 @@
 
 **Screen a launch trajectory against the public satellite catalogue, and be told what could not be checked.**
 
+![Ephemeris demo: globe, ISS inspector, a Plan result with the Excluded line and charts, and a V2 sweep heatmap](docs/demo/ephemeris_demo.gif)
+
+**[Watch the full 2.5-minute demo](https://drive.google.com/file/d/10Wn_f3ZCZErXkZ0LqcUTmtocrYG9sRYp/view?usp=sharing)**
+
+*Clips from a local recording. The heatmap frame is from a synthetic ascent, not a real vehicle.*
+
 Ephemeris is a planning pre-check. It shows tracked objects in Earth orbit on a 3-D globe and screens a supplied
 launch trajectory against them, using public element sets from CelesTrak. When the public data cannot support an
 answer, the result says so instead of guessing. It is a research project: **not operational, not a collision
